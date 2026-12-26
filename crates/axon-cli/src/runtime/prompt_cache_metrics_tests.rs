@@ -140,6 +140,41 @@ fn channel_switch_escalates_even_without_shape_break() {
     assert!(switched.needs_attention());
 }
 
+/// 只有命中损失可观且不是预期换窗的前缀断裂才告警；高命中局部漂移与小请求零命中只走 DEBUG。
+#[test]
+fn attention_requires_material_cache_loss() {
+    let mut high_hit = sample("message_prefix_changed");
+    high_hit.total_input_tokens = 200_000;
+    high_hit.cached_input_tokens = 170_000;
+    high_hit.cache_hit_rate_basis_points = 8_500;
+    assert!(!high_hit.needs_attention(), "命中率 85% 的局部漂移不升告警");
+
+    let mut tiny = sample("message_prefix_changed");
+    tiny.total_input_tokens = 1_000;
+    tiny.cache_hit_rate_basis_points = 0;
+    assert!(!tiny.needs_attention(), "小请求零命中只是噪声");
+
+    let mut material = sample("message_prefix_changed");
+    material.total_input_tokens = 100_000;
+    material.cached_input_tokens = 70_000;
+    material.cache_hit_rate_basis_points = 7_000;
+    assert!(
+        material.needs_attention(),
+        "命中 70% 且未命中 3 万 token 必须告警"
+    );
+
+    let mut rewritten = sample("message_prefix_changed");
+    rewritten.total_input_tokens = 120_000;
+    rewritten.cache_hit_rate_basis_points = 0;
+    rewritten.conversation_rewritten = true;
+    assert!(!rewritten.needs_attention(), "换窗改写属于预期断点");
+
+    let mut system = sample("system_changed");
+    system.total_input_tokens = 120_000;
+    system.cache_hit_rate_basis_points = 0;
+    assert!(system.needs_attention(), "硬形状变化始终告警");
+}
+
 /// 同键连续请求才会互相比较：跨会话比较只会制造假断裂。
 #[test]
 fn shape_memory_is_partitioned_by_scope() {

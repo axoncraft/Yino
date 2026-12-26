@@ -6,9 +6,10 @@
 //! 上限 4 MiB，写入失败只告警、绝不影响主流程。
 //!
 //! 与 `resource-metrics` 的差别是「登记」按日志等级分流：样本恒落盘（体积小、是事后
-//! 唯一能按时间轴还原断裂点的证据），日志行则按断裂严重度选取级别，`first_request`
-//! 与 `history_appended` 属于正常路径，只走 DEBUG；一旦 system、tools、请求选项变化
-//! 或历史被改写，就升到 WARN，让默认日志级别也能直接看到「这一轮为什么没命中」。
+//! 唯一能按时间轴还原断裂点的证据），日志行则按断裂严重度选取级别。`first_request`、
+//! `history_appended`、`exact_replay` 与预期换窗（`conversation_rewritten`）只走 DEBUG；
+//! system、tools、模型、请求选项这类硬形状变化、中途换渠道，以及命中率低于 80% 且
+//! 未命中不少于 16Ki token 的非换窗断裂才升到 WARN，默认日志级别只留下真正值得追的退化。
 //!
 //! 体量有三道闸，避免遥测自己变成磁盘与内存负担：
 //! * 哈希只留 16 位指纹（关联用，不做完整性校验），单行几百字节；
@@ -42,6 +43,10 @@ const PROMPT_CACHE_MAX_SAMPLES_PER_DAY: u64 = 4_096;
 const PROMPT_CACHE_SHAPE_MEMORY_CAP: usize = 32;
 /// 会话哨兵上限：只用来识别渠道切换，按最近活跃会话滚动保留。
 const PROMPT_CACHE_RECENT_SCOPE_CAP: usize = 64;
+/// 真正值得告警的缓存退化命中率下限：低于 80% 才算显著损失。
+const PROMPT_CACHE_WARN_HIT_RATE_FLOOR_BASIS_POINTS: u16 = 8_000;
+/// 未命中 token 低于 16Ki 时，即便命中率跌破下限也只是小请求噪声，不升告警。
+const PROMPT_CACHE_WARN_MIN_UNCACHED_TOKENS: u64 = 16_384;
 
 /// 一次 provider 请求的缓存形状采样。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,9 +135,32 @@ impl PromptCacheSample {
         )
     }
 
-    /// 是否需要升到告警等级：形状断裂，或本会话刚换了渠道。
+    /// 是否需要升到告警等级。
+    ///
+    /// 只对真正值得追的退化告警：中途换渠道、硬形状变化（system/tools/模型/请求选项），
+    /// 以及命中率跌破下限且未命中量可观的非换窗前缀断裂。预期换窗（历史被改写）与高命中
+    /// 局部漂移只走 DEBUG，样本仍照常落盘供事后聚合。
     fn needs_attention(&self) -> bool {
-        self.is_prefix_break() || self.channel_switched
+        if self.channel_switched {
+            return true;
+        }
+        if !self.is_prefix_break() {
+            return false;
+        }
+        if matches!(
+            self.cache_break_reason.as_str(),
+            "system_changed" | "tools_changed" | "model_changed" | "request_options_changed"
+        ) {
+            return true;
+        }
+        if self.conversation_rewritten {
+            return false;
+        }
+        self.cache_hit_rate_basis_points < PROMPT_CACHE_WARN_HIT_RATE_FLOOR_BASIS_POINTS
+            && self
+                .total_input_tokens
+                .saturating_sub(self.cached_input_tokens)
+                >= PROMPT_CACHE_WARN_MIN_UNCACHED_TOKENS
     }
 }
 
