@@ -187,4 +187,12 @@ pub struct ThreadCompactionBoundary {
     /// 快照提交时该轮已落盘的最大 `provider_turn_id`；该轮中它之后产生的项才需要重放。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_turn_id: Option<u64>,
+    /// 换窗发生在该轮完整交付之后（post-turn 空闲压缩）：整轮已并入交接摘要与回复摘要，
+    /// 恢复时不重放该轮任何项，只接其后的轮次。旧快照缺省为 false（轮中换窗）。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub completed_turn: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }

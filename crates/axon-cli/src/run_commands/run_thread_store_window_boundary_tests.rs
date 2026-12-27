@@ -431,6 +431,7 @@ fn cas_retry_keeps_the_boundary_pinned_to_the_first_snapshot() {
             recorded_at_ms: 700,
             boundary: None,
         },
+        false,
     )
     .unwrap();
     let pinned_item_count = prepared
@@ -548,5 +549,148 @@ fn resumed_active_turn_exposes_next_provider_turn_epoch() {
 
     let next = mirror_session_started(&config_path, &record).unwrap();
     assert_eq!(next, Some(8), "续跑必须从既有最大轮号之后编号");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// post-turn 换窗恢复：`completed_turn` 边界轮整轮已归档，恢复时跳过整轮（含快照后收口追加的答复），
+/// 只接该轮之后的轮次；轮中断点（`completed_turn=false`）仍按断点续接。
+#[test]
+fn completed_turn_boundary_skips_boundary_turn_but_keeps_later_turns() {
+    let records = vec![
+        session_record("旧问题-不应重放", "旧答复-不应重放", 100),
+        session_record("新问题-必须保留", "新答复-必须保留", 300),
+    ];
+    let mut detail = thread_detail_from_records(&records).unwrap();
+    let digest = axon_agent_runtime::AgentModelMessage::runtime_note(
+        axon_agent_runtime::AgentRuntimeNoteKind::RolloverDigest,
+        "换窗前最后一条回复：旧答复-不应重放",
+    );
+    let boundary_turn_id = detail.turns[0].turn_id.clone();
+    let through_sequence = detail.turns[0].sequence;
+    let boundary = axon_session::ThreadCompactionBoundary {
+        turn_id: boundary_turn_id,
+        item_count: 1,
+        provider_turn_id: None,
+        completed_turn: true,
+    };
+    detail.compacted_history = Some(ThreadCompaction {
+        history_json: serde_json::to_string(&vec![
+            axon_agent_runtime::AgentModelMessage::conversation_checkpoint("摘要"),
+            digest,
+        ])
+        .unwrap(),
+        through_sequence,
+        checkpoint_text: "摘要".to_owned(),
+        recorded_at_ms: 200,
+        boundary: Some(boundary.clone()),
+    });
+
+    let history: Vec<AgentModelMessage> =
+        serde_json::from_str(&thread_model_history_json(&detail).unwrap()).unwrap();
+    assert!(
+        !history
+            .iter()
+            .any(|m| m.role == "user" && m.content == "旧问题-不应重放")
+            && !history
+                .iter()
+                .any(|m| m.role == "assistant" && m.content == "旧答复-不应重放"),
+        "已完结 boundary 轮不得重放任何 user/assistant 项：{history:?}"
+    );
+    let later_index = history
+        .iter()
+        .position(|m| m.role == "user" && m.content == "新问题-必须保留")
+        .expect("boundary 之后的新轮 user 必须可见");
+    assert_eq!(history[later_index + 1].content, "新答复-必须保留");
+
+    detail.compacted_history.as_mut().unwrap().boundary =
+        Some(axon_session::ThreadCompactionBoundary {
+            completed_turn: false,
+            ..boundary
+        });
+    let in_turn: Vec<AgentModelMessage> =
+        serde_json::from_str(&thread_model_history_json(&detail).unwrap()).unwrap();
+    assert!(
+        in_turn
+            .iter()
+            .any(|m| m.role == "assistant" && m.content == "旧答复-不应重放"),
+        "对照组：轮中 boundary（completed_turn=false）仍按 item_count 续接其后项"
+    );
+}
+
+/// `prepare_active_compaction_projection` 把 post-turn 标记落盘进 boundary，且旧 JSON 缺字段反序列化为 false。
+#[test]
+fn post_turn_projection_writes_completed_turn_and_legacy_json_defaults_false() {
+    use super::super::compaction_projection::{
+        install_prepared_active_compaction, prepare_active_compaction_projection,
+    };
+    let root = temp_root("post-turn-completed-boundary");
+    std::fs::create_dir_all(&root).unwrap();
+    let service = ThreadService::new(JsonlThreadEventStore);
+    let record = session_record("当前提问", "当前答复", 400);
+    let thread_id = record.session_id.as_str();
+    service
+        .start_empty_thread(
+            &root,
+            StartEmptyThreadCommand {
+                thread_id: thread_id.to_owned(),
+                session_root_id: thread_id.to_owned(),
+                parent_thread_id: None,
+                forked_from_thread_id: None,
+                source: ThreadSource::CliRun,
+                ephemeral: false,
+                settings: settings_from_record(&record),
+                created_at_ms: record.created_at_ms,
+            },
+        )
+        .unwrap();
+    let mut active_turn = turn_from_record(&record, 0).unwrap();
+    active_turn.turn_id = format!("{thread_id}-turn-assistant-post-turn");
+    active_turn.sequence = 1;
+    active_turn.status = TurnStatus::Active;
+    active_turn.completed_at_ms = None;
+    service
+        .start_turn(
+            &root,
+            StartTurnCommand {
+                thread_id: thread_id.to_owned(),
+                recorded_at_ms: record.created_at_ms,
+                turn: active_turn,
+            },
+        )
+        .unwrap();
+
+    let expected_sequence = thread_event_sequence_snapshot(&root, thread_id).unwrap();
+    let prepared = prepare_active_compaction_projection(
+        &root,
+        thread_id,
+        "assistant-post-turn",
+        ThreadCompaction {
+            history_json: "[]".to_owned(),
+            through_sequence: 0,
+            checkpoint_text: "checkpoint".to_owned(),
+            recorded_at_ms: 700,
+            boundary: None,
+        },
+        true,
+    )
+    .unwrap();
+    install_prepared_active_compaction(&root, thread_id, expected_sequence, prepared).unwrap();
+
+    let detail = service.read_thread(&root, thread_id).unwrap();
+    let compaction = detail.compacted_history.expect("投影已落盘");
+    let boundary = compaction.boundary.expect("边界已落盘");
+    assert!(
+        boundary.completed_turn,
+        "post-turn 投影必须持久化 completed_turn"
+    );
+    assert_eq!(
+        boundary.turn_id,
+        format!("{thread_id}-turn-assistant-post-turn")
+    );
+
+    let legacy = r#"{"turnId":"t","itemCount":3,"providerTurnId":7}"#;
+    let parsed: axon_session::ThreadCompactionBoundary =
+        serde_json::from_str(legacy).expect("旧快照缺少 completedTurn 字段仍可反序列化");
+    assert!(!parsed.completed_turn);
     let _ = std::fs::remove_dir_all(root);
 }

@@ -281,38 +281,72 @@ fn run_response_from_turn_report_preserves_runtime_fields() {
     let response = agent_run_response_from_turn_report(AgentRunCompletedInput {
         report: AgentTurnRuntimeReport {
             content: "done".to_owned(),
+            content_turn_id: 7,
             http_status: 200,
             token_usage: None,
             tool_receipts: vec!["receipt".to_owned()],
-            turn_reports: vec![AgentTurnIterationReport {
-                turn_id: axon_domain::TurnId(7),
-                transport_report: crate::ProviderStreamingTransportReport {
-                    runner_report: crate::ProviderStreamingRunnerReport {
-                        deltas: Vec::new(),
-                        content: "done".to_owned(),
-                        end_turn: Some(true),
-                        http_status: 200,
-                        provider_event_count: 1,
-                        token_usage: None,
-                        reasoning_content: Some("分析路径".to_owned()),
-                        tool_calls: Vec::new(),
-                        server_conversation_state_ref: None,
-                        max_tokens_truncated: false,
+            // 终态 content 来自迭代 7、最后一个迭代是便签刷新轮 9（无正文与推理）：
+            // assistant_part_id 必须跟随 content_turn_id 指回 assistant-part:7。
+            turn_reports: vec![
+                AgentTurnIterationReport {
+                    turn_id: axon_domain::TurnId(7),
+                    transport_report: crate::ProviderStreamingTransportReport {
+                        runner_report: crate::ProviderStreamingRunnerReport {
+                            deltas: Vec::new(),
+                            content: "done".to_owned(),
+                            end_turn: Some(true),
+                            http_status: 200,
+                            provider_event_count: 1,
+                            token_usage: None,
+                            reasoning_content: Some("分析路径".to_owned()),
+                            tool_calls: Vec::new(),
+                            server_conversation_state_ref: None,
+                            max_tokens_truncated: false,
+                            remote_provider_payload_allowed: false,
+                            reasons: Vec::new(),
+                        },
+                        cache_shape: crate::ProviderVisibleCacheShape::from_serialized_request(
+                            crate::ProviderStreamProtocol::OpenAiCompatible,
+                            r#"{"model":"model-a","tools":[],"messages":[]}"#,
+                        )
+                        .unwrap(),
+                        attempt_count: 1,
+                        request_body_bytes: None,
+                        remote_request_body_allowed: false,
                         remote_provider_payload_allowed: false,
                         reasons: Vec::new(),
                     },
-                    cache_shape: crate::ProviderVisibleCacheShape::from_serialized_request(
-                        crate::ProviderStreamProtocol::OpenAiCompatible,
-                        r#"{"model":"model-a","tools":[],"messages":[]}"#,
-                    )
-                    .unwrap(),
-                    attempt_count: 1,
-                    request_body_bytes: None,
-                    remote_request_body_allowed: false,
-                    remote_provider_payload_allowed: false,
-                    reasons: Vec::new(),
                 },
-            }],
+                AgentTurnIterationReport {
+                    turn_id: axon_domain::TurnId(9),
+                    transport_report: crate::ProviderStreamingTransportReport {
+                        runner_report: crate::ProviderStreamingRunnerReport {
+                            deltas: Vec::new(),
+                            content: String::new(),
+                            end_turn: Some(true),
+                            http_status: 200,
+                            provider_event_count: 1,
+                            token_usage: None,
+                            reasoning_content: None,
+                            tool_calls: Vec::new(),
+                            server_conversation_state_ref: None,
+                            max_tokens_truncated: false,
+                            remote_provider_payload_allowed: false,
+                            reasons: Vec::new(),
+                        },
+                        cache_shape: crate::ProviderVisibleCacheShape::from_serialized_request(
+                            crate::ProviderStreamProtocol::OpenAiCompatible,
+                            r#"{"model":"model-a","tools":[],"messages":[]}"#,
+                        )
+                        .unwrap(),
+                        attempt_count: 1,
+                        request_body_bytes: None,
+                        remote_request_body_allowed: false,
+                        remote_provider_payload_allowed: false,
+                        reasons: Vec::new(),
+                    },
+                },
+            ],
             turn_events: Vec::new(),
             max_tokens_truncated: false,
             folded_tool_call_ids: Vec::new(),

@@ -33,9 +33,18 @@ impl FreshWindowContext {
     /// 从已规范化的 provider-visible 历史捕获稳定消息与活动 turn 尾部。
     ///
     /// 调用方必须传入与归档、token 计量同源的规范化历史，本函数不再重复规范化。
-    pub(super) fn capture_from_normalized(provider_messages: &[AgentModelMessage]) -> Self {
+    pub(super) fn capture_from_normalized(
+        provider_messages: &[AgentModelMessage],
+        post_turn: bool,
+    ) -> Self {
         let stable_messages = collect_window_stable_messages(provider_messages);
-        let mut active_turn_tail = active_turn_tail(provider_messages);
+        // post-turn 空闲压缩时当前轮已完整交付：请求与答复由 checkpoint 与 rollover-digest
+        // 承接，不再把已答 user 请求留在新窗口尾部；轮中换窗才保留未完成请求的上下文。
+        let mut active_turn_tail = if post_turn {
+            Vec::new()
+        } else {
+            active_turn_tail(provider_messages)
+        };
         prepend_carried_workspace_context(
             provider_messages,
             &stable_messages,
@@ -51,7 +60,7 @@ impl FreshWindowContext {
     #[cfg(test)]
     pub(super) fn capture(messages: &[AgentModelMessage], supports_vision: bool) -> Self {
         let normalized = normalize_provider_history(messages, supports_vision);
-        Self::capture_from_normalized(normalized.messages.as_ref())
+        Self::capture_from_normalized(normalized.messages.as_ref(), false)
     }
 }
 

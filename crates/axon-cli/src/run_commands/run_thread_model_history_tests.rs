@@ -546,6 +546,7 @@ fn boundary_turn_replays_only_items_after_the_rollover_cut() {
                 turn_id: "turn-boundary".to_owned(),
                 item_count: 1,
                 provider_turn_id: None,
+                completed_turn: false,
             }),
         }),
     );
@@ -598,6 +599,7 @@ fn boundary_outside_turn_snapshot_falls_back_to_whole_turn() {
                 turn_id: "turn-boundary".to_owned(),
                 item_count: 99,
                 provider_turn_id: None,
+                completed_turn: false,
             }),
         }),
     );
@@ -618,6 +620,7 @@ fn boundary_cut_prefers_provider_turn_id_over_item_position() {
         turn_id: "turn-x".to_owned(),
         item_count: 3,
         provider_turn_id: Some(7),
+        completed_turn: false,
     };
     let injected = ThreadHistoryItem::InjectedContext {
         sequence: 99,

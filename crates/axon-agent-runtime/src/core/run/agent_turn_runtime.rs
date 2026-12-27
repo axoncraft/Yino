@@ -486,7 +486,7 @@ impl AgentTurnRuntime {
                 {
                     // 空闲压缩换窗前必须先把便签刷新一遍：不做任何内容检测，只用一轮
                     // 专用回合保证交接内容反映当前阶段，下一轮再真正执行换窗。
-                    if checkpoint_refresh.enter_once(&content) {
+                    if checkpoint_refresh.enter_once(&content, turn_id) {
                         if !content.trim().is_empty() {
                             messages
                                 .make_mut()
@@ -519,7 +519,7 @@ impl AgentTurnRuntime {
                     if !checkpoint_refresh.active && !content.trim().is_empty() {
                         idle_history.push(AgentModelMessage::text("assistant", content.clone()));
                     }
-                    let outcome = active.maybe_compress_requested(
+                    let outcome = active.maybe_compress_post_turn(
                         &mut idle_history,
                         current_context_tokens,
                         turn_id,
@@ -539,8 +539,11 @@ impl AgentTurnRuntime {
                         .runner_report
                         .max_tokens_truncated
                 });
+                let (content, content_turn_id) =
+                    checkpoint_refresh.finalize_content(content, turn_id);
                 return Ok(AgentTurnRuntimeReport {
-                    content: checkpoint_refresh.finalize_content(content),
+                    content,
+                    content_turn_id,
                     http_status,
                     token_usage: token_usage_option(token_usage_total),
                     tool_receipts,
@@ -638,8 +641,11 @@ impl AgentTurnRuntime {
                             .runner_report
                             .max_tokens_truncated
                     });
+                    let (content, content_turn_id) =
+                        checkpoint_refresh.finalize_content(content, turn_id);
                     return Ok(AgentTurnRuntimeReport {
-                        content: checkpoint_refresh.finalize_content(content),
+                        content,
+                        content_turn_id,
                         http_status,
                         token_usage: token_usage_option(token_usage_total),
                         tool_receipts,

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::compaction_projection::boundary_matches_snapshot;
 use axon_agent_runtime::{
     AgentModelLocalFileRef, AgentModelLocalImageRef, AgentModelMessage, AgentModelMessageKind,
     AgentModelMessageSource, AgentRunToolOutputPolicy, AgentRunToolResultReceipt,
@@ -149,6 +150,7 @@ pub(crate) fn missing_projection_empty_compaction(detail: &ThreadDetail) -> Thre
                     .iter()
                     .filter_map(|item| item.provider_turn_id())
                     .max(),
+                completed_turn: false,
             }),
         ),
         None => (0, None),
@@ -217,28 +219,6 @@ fn visible_turn_messages(
         .iter()
         .filter(|turn| turn.sequence >= through_sequence);
     collect_turn_model_messages(recent_turns, &detail.folded_tool_call_ids)
-}
-
-/// 断点必须落在合法范围内：轮次没有早于窗口边界、项数不越界、轮号不超过实际最大值。
-fn boundary_matches_snapshot(
-    turn: &Turn,
-    boundary: &ThreadCompactionBoundary,
-    through_sequence: u64,
-) -> bool {
-    let item_count = u64::try_from(turn.history_items.len()).unwrap_or(u64::MAX);
-    let max_provider_turn_id = turn
-        .history_items
-        .iter()
-        .filter_map(|item| item.provider_turn_id())
-        .max();
-    if turn.sequence < through_sequence || boundary.item_count > item_count {
-        return false;
-    }
-    match (boundary.provider_turn_id, max_provider_turn_id) {
-        (Some(covered), Some(max)) => covered <= max,
-        (Some(_), None) => false,
-        (None, _) => true,
-    }
 }
 
 /// 解析真正生效的窗口边界，修正两类会让历史装配失真的快照。
@@ -435,7 +415,7 @@ fn model_messages_from_turn_after(
     boundary: &ThreadCompactionBoundary,
 ) -> Vec<AgentModelMessage> {
     model_messages_from_turn_filtered(turn, |index, item| {
-        item_is_after_boundary(index, item, boundary)
+        !boundary.completed_turn && item_is_after_boundary(index, item, boundary)
     })
 }
 

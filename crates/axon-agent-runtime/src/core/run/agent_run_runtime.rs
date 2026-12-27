@@ -378,7 +378,7 @@ fn prompt_cache_wire_format_for_protocol(
 pub fn agent_run_response_from_turn_report<ToolReceipt>(
     input: AgentRunCompletedInput<ToolReceipt>,
 ) -> AgentRunResponse<ToolReceipt> {
-    let assistant_part_id = agent_run_final_assistant_part_id(&input.report.turn_reports);
+    let assistant_part_id = agent_run_assistant_part_id(input.report.content_turn_id);
     let reasoning_messages = agent_run_reasoning_messages(&input.report.turn_reports);
     let tool_calls = input
         .report
@@ -401,13 +401,6 @@ pub fn agent_run_response_from_turn_report<ToolReceipt>(
         max_tokens_truncated: input.report.max_tokens_truncated,
         folded_tool_call_ids: input.report.folded_tool_call_ids,
     }
-}
-
-fn agent_run_final_assistant_part_id(turn_reports: &[AgentTurnIterationReport]) -> String {
-    let turn_id = turn_reports
-        .last()
-        .map_or(1, |turn_report| turn_report.turn_id.0);
-    agent_run_assistant_part_id(turn_id)
 }
 
 fn agent_run_reasoning_messages(

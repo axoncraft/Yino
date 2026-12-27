@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use axon_session::{
-    CompactThreadCommand, JsonlThreadEventStore, ThreadCompaction, ThreadDetail, ThreadService,
-    TurnStatus,
+    CompactThreadCommand, JsonlThreadEventStore, ThreadCompaction, ThreadCompactionBoundary,
+    ThreadDetail, ThreadService, Turn, TurnStatus,
 };
 
 /// 换窗投影的当前轮快照：`through_sequence` 与轮内断点在归档前一次钉死，
@@ -23,6 +23,7 @@ pub(in crate::run_commands) fn prepare_active_compaction_projection(
     thread_id: &str,
     assistant_part_id: &str,
     mut compaction: ThreadCompaction,
+    completed_turn: bool,
 ) -> Result<PreparedActiveCompaction, String> {
     let service = ThreadService::new(JsonlThreadEventStore);
     // 当前轮由 turn_id 后缀精确命中（`{thread_id}-turn-{assistant_part_id}`），找不到再退回
@@ -88,6 +89,7 @@ pub(in crate::run_commands) fn prepare_active_compaction_projection(
             .iter()
             .filter_map(|item| item.provider_turn_id())
             .max(),
+        completed_turn,
     });
     Ok(PreparedActiveCompaction {
         detail,
@@ -172,7 +174,39 @@ pub(in crate::run_commands) fn install_active_compaction_projection(
     expected_sequence: u64,
     compaction: ThreadCompaction,
 ) -> Result<u64, String> {
-    let prepared =
-        prepare_active_compaction_projection(root, thread_id, assistant_part_id, compaction)?;
+    let prepared = prepare_active_compaction_projection(
+        root,
+        thread_id,
+        assistant_part_id,
+        compaction,
+        false,
+    )?;
     install_prepared_active_compaction(root, thread_id, expected_sequence, prepared)
+}
+
+/// 断点必须落在合法范围内：轮次没有早于窗口边界、项数不越界、轮号不超过实际最大值。
+///
+/// `completed_turn` 表示该轮在换窗前已完整交付，整轮均已并入摘要，只校验轮次未早于边界。
+pub(super) fn boundary_matches_snapshot(
+    turn: &Turn,
+    boundary: &ThreadCompactionBoundary,
+    through_sequence: u64,
+) -> bool {
+    if boundary.completed_turn {
+        return turn.sequence >= through_sequence;
+    }
+    let item_count = u64::try_from(turn.history_items.len()).unwrap_or(u64::MAX);
+    let max_provider_turn_id = turn
+        .history_items
+        .iter()
+        .filter_map(|item| item.provider_turn_id())
+        .max();
+    if turn.sequence < through_sequence || boundary.item_count > item_count {
+        return false;
+    }
+    match (boundary.provider_turn_id, max_provider_turn_id) {
+        (Some(covered), Some(max)) => covered <= max,
+        (Some(_), None) => false,
+        (None, _) => true,
+    }
 }

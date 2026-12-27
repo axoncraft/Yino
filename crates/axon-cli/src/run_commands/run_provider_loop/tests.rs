@@ -613,6 +613,7 @@ fn tool_lifecycle_turn_events_share_receipt_part_id() {
     };
     let report = axon_agent_runtime::AgentTurnRuntimeReport {
         content: String::new(),
+        content_turn_id: 1,
         http_status: 200,
         token_usage: None,
         tool_receipts: vec![receipt],

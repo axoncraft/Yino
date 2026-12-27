@@ -104,6 +104,8 @@ pub(super) struct InlineWindowRollover<'request, 'sink> {
     active_turn_id: Option<String>,
     /// 便签门禁拒绝属于可自愈的推迟，不是失败：这类收尾不发布失败事实。
     deferred: bool,
+    /// 本次换窗是否发生在当前轮完整交付之后（post-turn 空闲压缩）。
+    post_turn: bool,
 }
 
 impl<'request, 'sink> InlineWindowRollover<'request, 'sink> {
@@ -123,6 +125,7 @@ impl<'request, 'sink> InlineWindowRollover<'request, 'sink> {
             active_lifecycle_id: None,
             active_turn_id: None,
             deferred: false,
+            post_turn: false,
         }
     }
 
@@ -285,6 +288,10 @@ impl WindowRolloverTransaction for InlineWindowRollover<'_, '_> {
             .and_then(|notes| notes.current_window_id)
             .unwrap_or_else(|| DEFAULT_WINDOW_ID.to_owned());
         Some(window_id)
+    }
+
+    fn set_post_turn(&mut self, post_turn: bool) {
+        self.post_turn = post_turn;
     }
 
     fn commit(
@@ -469,6 +476,7 @@ impl InlineWindowRollover<'_, '_> {
                 &self.request.run_session_id,
                 &super::super::run_session_store::run_persistence_assistant_part_id(self.request),
                 compaction,
+                self.post_turn,
             )
             .map_err(|error| {
                 axon_logger::warning(&format!(
