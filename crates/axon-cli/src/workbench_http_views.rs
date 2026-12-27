@@ -82,6 +82,9 @@ pub struct InteractionView {
     /// 读者不必先展开这一轮才看得见它做过什么。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tool_names: Vec<String>,
+    /// 本轮可见内容项（运行中追问与多段助手回复）；常规单问单答省略，零额外字节。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub content_items: Vec<TurnContentItemView>,
     /// 已收口轮次的墙钟用时（毫秒）；读不到时间事实时为空。
     ///
     /// 只给没有 `turn_metrics` 事件的老记录兜底：有指标事件的轮次由 `metrics` 给出完整
@@ -94,6 +97,19 @@ pub struct InteractionView {
     /// 不必为了显示一行指标去回放整轮正文。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<TurnMetricsView>,
+}
+
+/// 索引轮的单个可见内容项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnContentItemView {
+    /// 角色：`user` 或 `assistant`。
+    pub role: String,
+    /// 可见正文。
+    pub text: String,
+    /// 记录时间（毫秒）；缺失时缺省。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 /// 一轮的读数载荷：字段与 `turn_metrics` 事件一一对应，未测得的一律缺省。

@@ -12,12 +12,15 @@ fn overflow() -> ProviderStreamingTransportOutcome {
 fn oversized_request_is_not_rejected_by_transport_layer() {
     let input = test_transport_input();
     let mut calls = 0;
-    let error = WindowRequest { input: &input }
-        .send(|_| {
-            calls += 1;
-            overflow()
-        })
-        .unwrap_err();
+    let error = WindowRequest {
+        input: &input,
+        suppress_assistant_text: false,
+    }
+    .send(|_| {
+        calls += 1;
+        overflow()
+    })
+    .unwrap_err();
     assert_eq!(calls, 1);
     assert!(format!("{error:?}").contains("1048576"));
 }
@@ -27,12 +30,15 @@ fn provider_overflow_returns_without_rewriting_history_or_retrying() {
     let input = test_transport_input();
     let original = input.messages.clone();
     let mut calls = 0;
-    let error = WindowRequest { input: &input }
-        .send(|_| {
-            calls += 1;
-            overflow()
-        })
-        .unwrap_err();
+    let error = WindowRequest {
+        input: &input,
+        suppress_assistant_text: false,
+    }
+    .send(|_| {
+        calls += 1;
+        overflow()
+    })
+    .unwrap_err();
     assert_eq!(calls, 1);
     assert_eq!(input.messages, original);
     assert!(format!("{error:?}").contains("1048576"));
@@ -42,7 +48,11 @@ fn provider_overflow_returns_without_rewriting_history_or_retrying() {
 fn visible_output_is_never_replayed_after_overflow() {
     let input = test_transport_input();
     let mut calls = 0;
-    let result = WindowRequest { input: &input }.send(|_| {
+    let result = WindowRequest {
+        input: &input,
+        suppress_assistant_text: false,
+    }
+    .send(|_| {
         calls += 1;
         overflow().with_visible_output()
     });
@@ -56,12 +66,15 @@ fn context_window_does_not_add_a_second_send_gate() {
     input.context_window = 1_000;
     let mut calls = 0;
     assert!(
-        WindowRequest { input: &input }
-            .send(|_| {
-                calls += 1;
-                overflow()
-            })
-            .is_err()
+        WindowRequest {
+            input: &input,
+            suppress_assistant_text: false,
+        }
+        .send(|_| {
+            calls += 1;
+            overflow()
+        })
+        .is_err()
     );
     assert_eq!(calls, 1);
 }

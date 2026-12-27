@@ -19,6 +19,8 @@ use super::interaction_turn_generation_watch::TurnGenerationWatch;
 use crate::application::egress_bridge::CommittedEventEgress;
 use crate::application::event_stream_bridge::LiveStreamEvent;
 
+#[path = "interaction_turn_event_content_items.rs"]
+mod content_items;
 #[path = "interaction_turn_event_frame_class.rs"]
 mod frame_class;
 #[path = "interaction_turn_event_replay_copy.rs"]
@@ -73,6 +75,8 @@ pub(super) struct RuntimeTurnEventSink<'a, S, P, C> {
     /// 这一轮自己解压一遍」凑工具名，等于把 O(轮长) 的读放进写路径。这里改成随帧累积，
     /// 收口时直接把结果塞进终态载荷，投影侧不必再回读事件日志。
     tool_names: Mutex<Vec<String>>,
+    /// 本轮可见内容项（运行中追问与多段助手回复），收口时按需写入终态载荷。
+    content_items: Mutex<Vec<content_items::RecordedContentItem>>,
     /// 已落库的用量快照：同值不再重复写，省掉一次事务。
     last_committed_usage: Mutex<Option<Value>>,
     /// 本轮生成账本：provider 流式窗口与累计输出。
@@ -159,6 +163,7 @@ impl<'a, S, P, C> RuntimeTurnEventSink<'a, S, P, C> {
             last_usage_payload: Mutex::new(None),
             pending_replay_copy: Mutex::new(None),
             tool_names: Mutex::new(Vec::new()),
+            content_items: Mutex::new(Vec::new()),
             last_committed_usage: Mutex::new(None),
             generation_watch: Mutex::new(TurnGenerationWatch::default()),
             started_at_ms: std::time::SystemTime::now()
@@ -341,6 +346,7 @@ impl<'a, S, P, C> RuntimeTurnEventSink<'a, S, P, C> {
         for event in events {
             self.observe_generation_event(event);
             self.observe_tool_name(event);
+            content_items::observe(&self.content_items, self.interaction_id.as_str(), event);
             match classify_frame(&event.payload_json) {
                 FrameClass::LivePart { key, kind } => {
                     self.publish_live_frame(event, Some((key, kind)))?;
@@ -378,7 +384,8 @@ impl<'a, S, P, C> RuntimeTurnEventSink<'a, S, P, C> {
                     };
                     // 终态帧带上本轮累积的工具名，投影侧因此不再回扫这一轮的帧。
                     let committed = if terminal {
-                        self.terminal_frame_with_tool_names(event)?
+                        let with_tools = self.terminal_frame_with_tool_names(event)?;
+                        content_items::annotate_terminal(&self.content_items, &with_tools)?
                     } else {
                         event.clone()
                     };

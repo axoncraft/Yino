@@ -119,6 +119,9 @@ pub struct InteractionSummary {
     /// 索引轮的过程抬头据此立起与实时同一句动作摘要，读者不必先展开才知道它做过什么。
     #[serde(default)]
     pub tool_names: Vec<String>,
+    /// 本轮可见内容项（运行中追问与多段助手回复）；常规单问单答缺省为空。
+    #[serde(default)]
+    pub content_items: Vec<TurnContentItemReading>,
     /// 已收口轮次的墙钟用时（毫秒）；只在没有指标事件的老记录上出现。
     #[serde(default)]
     pub elapsed_ms: Option<u64>,
@@ -128,6 +131,19 @@ pub struct InteractionSummary {
     /// 不必为了显示一行指标去回放整轮正文。读不到任何事实时为空。
     #[serde(default)]
     pub metrics: Option<TurnMetricsReading>,
+}
+
+/// 索引轮的单个可见内容项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnContentItemReading {
+    /// 角色：`user` 或 `assistant`。
+    pub role: String,
+    /// 可见正文。
+    pub text: String,
+    /// 记录时间（毫秒）；缺失时缺省。
+    #[serde(default)]
+    pub at_ms: Option<u64>,
 }
 
 /// 一轮的读数：字段与 `turn_metrics` 事件一一对应，未测得的一项缺省。

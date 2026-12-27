@@ -647,3 +647,6 @@ mod agent_turn_runtime_continuation_tests;
 
 #[path = "agent_turn_runtime_pre_final_guard_tests.rs"]
 mod agent_turn_runtime_pre_final_guard_tests;
+
+#[path = "agent_turn_runtime_checkpoint_refresh_tests.rs"]
+mod agent_turn_runtime_checkpoint_refresh_tests;

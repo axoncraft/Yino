@@ -236,6 +236,7 @@ Authorization: Bearer <token>
 - `GET /api/v1/interactions/<interactionId>/events` 的单页帧数同时受请求 `limit` 与响应体字节预算（4 MiB）约束：达到预算即提前封页，`nextAfter` 停在最后一条已下发帧的序号、`hasMore` 为真；按 `nextAfter` 续读即可读全，不会漏帧。
 - 历史页按界面重放口径下发：连续 `usageUpdate` 只保留每段最后一条；同一 `partId` 的运行中 `toolResult` 进度快照（`status=running`）被后续帧覆盖时只保留最后一条，完成/失败回执原样保留。`tail=1` 的 `hasEarlier` 与 `tailCursor` 语义不变。
 - 扩展路由的 JSON 响应支持 gzip 协商：请求带 `Accept-Encoding: gzip` 且响应体达到阈值时返回 `Content-Encoding: gzip` 与 `Vary: Accept-Encoding`；未声明时原样返回明文。
+- 索引页 `GET /api/v1/sessions/<sessionId>/interactions` 在同轮存在运行中追问、多段助手回复，或单段助手正文与终态 `response` 不一致时，为该条记录附带 `contentItems`（`[{role,text,atMs?}]`，`role` 为 `user` 或 `assistant`，按发生顺序排列）；常规单问单答省略该键。
 
 人格状态（只读；桌面设置 › 人设 的状态面板经此读取）：
 

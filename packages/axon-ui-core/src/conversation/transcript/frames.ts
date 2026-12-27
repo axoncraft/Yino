@@ -196,6 +196,7 @@ function applyFrame(
       interactionId?: string;
       response?: string;
       status?: string;
+      recordedAtMs?: number;
       generation?: GenerationMetricsPayload;
       usage?: WireUsageUpdate;
     }>(frame.payloadJson);
@@ -220,6 +221,11 @@ function applyFrame(
       // 终态载荷里的结构化失败优先；没有时由正文里的回执解读兜底。
       failureReportFromPayload(payload),
       completedOwner,
+      typeof payload?.recordedAtMs === 'number' &&
+        Number.isFinite(payload.recordedAtMs) &&
+        payload.recordedAtMs > 0
+        ? payload.recordedAtMs
+        : null,
     );
   }
   if (frame.eventType === EVENT_TYPE_TURN_FAILED) {

@@ -25,6 +25,7 @@ pub(crate) struct RunProgressStreamNormalizer {
     reasoning_part_serial: u64,
     reasoning_part_ended: bool,
     tool_diff_preview: RunProgressStreamingDiffPreview,
+    suppress_assistant_text: bool,
 }
 
 impl RunProgressStreamNormalizer {
@@ -51,7 +52,13 @@ impl RunProgressStreamNormalizer {
                 workspace_root,
                 provider_turn_id,
             ),
+            suppress_assistant_text: false,
         }
+    }
+
+    /// 内部整理回合抑制助手正文增量投递，但仍继续处理工具预览与推理状态。
+    pub(crate) fn set_suppress_assistant_text(&mut self, suppress: bool) {
+        self.suppress_assistant_text = suppress;
     }
 
     pub(crate) fn consume_line(&mut self, line: &str, sink: &RunProgressSink<'_>) -> bool {
@@ -74,7 +81,7 @@ impl RunProgressStreamNormalizer {
         let mut generated = !report.reasoning_deltas.is_empty();
         for delta in report.deltas {
             let visible = self.text_tool_call_projection.consume(&delta.content_delta);
-            if !visible.is_empty() {
+            if !visible.is_empty() && !self.suppress_assistant_text {
                 generated = true;
                 sink.assistant_delta(
                     self.assistant_part_id.clone(),
@@ -123,7 +130,7 @@ impl RunProgressStreamNormalizer {
     /// 结束实时投影，将未形成合法工具调用的缓冲内容按正文发出。
     pub(crate) fn finish(&mut self, sink: &RunProgressSink<'_>) -> bool {
         let visible = std::mem::take(&mut self.text_tool_call_projection).finish();
-        if visible.is_empty() {
+        if visible.is_empty() || self.suppress_assistant_text {
             return false;
         }
         sink.assistant_delta(

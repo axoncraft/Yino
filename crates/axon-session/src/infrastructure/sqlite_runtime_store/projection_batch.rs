@@ -236,9 +236,10 @@ fn split_evenly(items: usize, steps: usize) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// 一片逐轮事实的载荷估算：答案正文、工具名与读数 JSON。
+/// 一片逐轮事实的载荷估算：答案正文、内容项、工具名与读数 JSON。
 fn activity_bytes(activity: &TurnActivity) -> usize {
     activity.answer_text.as_ref().map_or(0, String::len)
+        + activity.content_items_json.as_ref().map_or(0, String::len)
         + activity.metrics_json.as_ref().map_or(0, String::len)
         + activity.tool_names.iter().map(String::len).sum::<usize>()
 }

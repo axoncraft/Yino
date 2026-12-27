@@ -33,8 +33,10 @@ struct PendingActivity {
     finalized: bool,
     /// 本批覆盖到的首个事件序号；跨批由写入侧的 MIN 合并。
     first_seq: Option<u64>,
-    /// 本批覆盖到的末个事件序号；跨批由写入侧的 MAX 合并。
+    /// 本批覆盖到的末条事件序号；跨批由写入侧的 MAX 合并。
     last_seq: Option<u64>,
+    /// 本轮可见内容项 JSON；常规单问单答保持 `None`。
+    content_items_json: Option<String>,
 }
 
 impl PendingActivity {
@@ -47,6 +49,7 @@ impl PendingActivity {
             finalized: false,
             first_seq: None,
             last_seq: None,
+            content_items_json: None,
         }
     }
 
@@ -126,6 +129,9 @@ pub(super) fn prepare_turn_activities(
                 if answer_text.is_some() {
                     entry.answer_text = answer_text;
                 }
+                if let Some(items_json) = parse_content_items_json(&payload) {
+                    entry.content_items_json = Some(items_json);
+                }
                 entry.tool_names = tool_names;
                 entry.finalized = true;
                 last_terminal_id = Some(interaction_id.to_owned());
@@ -183,9 +189,49 @@ pub(super) fn prepare_turn_activities(
             finalized: row.finalized,
             first_seq: row.first_seq,
             last_seq: row.last_seq,
+            content_items_json: row.content_items_json,
         });
     }
     Ok(activities)
+}
+
+/// 从 `turn_completed` 载荷校验并提取 `contentItems` JSON 数组。
+fn parse_content_items_json(payload: &serde_json::Value) -> Option<String> {
+    let items = payload.get("contentItems")?.as_array()?;
+    let valid: Vec<serde_json::Value> = items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let role = obj.get("role")?.as_str()?;
+            if role != "user" && role != "assistant" {
+                return None;
+            }
+            let text = obj.get("text")?.as_str()?;
+            if text.trim().is_empty() {
+                return None;
+            }
+            let mut clean = serde_json::Map::new();
+            clean.insert(
+                "role".to_owned(),
+                serde_json::Value::String(role.to_owned()),
+            );
+            clean.insert(
+                "text".to_owned(),
+                serde_json::Value::String(text.to_owned()),
+            );
+            if let Some(at_ms) = obj
+                .get("atMs")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|v| *v > 0)
+            {
+                clean.insert("atMs".to_owned(), serde_json::Value::Number(at_ms.into()));
+            }
+            Some(serde_json::Value::Object(clean))
+        })
+        .collect();
+    (!valid.is_empty())
+        .then(|| serde_json::to_string(&valid).ok())
+        .flatten()
 }
 
 fn upsert_pending<'a>(

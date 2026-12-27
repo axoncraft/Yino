@@ -4,7 +4,6 @@ use super::*;
 
 use axon_agent_runtime::ShellCommandToolRuntime;
 use axon_agent_runtime::job_runtime::{JOB_REASON_USER_STOP, JobId, JobRuntime, JobSpec};
-use axon_session::EventLogStore as _;
 use std::sync::Arc;
 
 /// 需要人工收口的命令：给停止入口留出操作窗口。

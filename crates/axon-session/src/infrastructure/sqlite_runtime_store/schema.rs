@@ -21,7 +21,7 @@ use schema_notification::NOTIFICATION_INBOX_MIGRATION;
 mod schema_location;
 use schema_location::{
     CLIENT_LOCATION_INBOX_MIGRATION, PROJECTION_LOG_IDENTITY_DDL, PROJECTION_STATE_DDL,
-    SESSION_TITLE_LOCK_MIGRATION, TURN_ACTIVITY_V22_MIGRATION,
+    SESSION_TITLE_LOCK_MIGRATION, TURN_ACTIVITY_V22_MIGRATION, TURN_ACTIVITY_V23_MIGRATION,
 };
 
 use rusqlite::{Connection, TransactionBehavior};
@@ -63,7 +63,8 @@ impl SchemaKind {
             // 20：sessions 增 title_locked：人工改过的标题不再被轮后自动标题覆盖。
             // 21：inbox 增 client_location_json：保留客户端按需采集并上报的地理位置。
             // 22：turn_activity 增 finalized / first_seq / last_seq，消除历史轮次误回扫。
-            Self::Control => 22,
+            // 23：turn_activity 增 content_items_json，索引页直接还原追问与多段回复。
+            Self::Control => 23,
             // 2：三张保留期表各增一个以 expires_at_ms 前导的清理索引，清批不再整索引扫描。
             Self::Outbox => 2,
         }
@@ -93,6 +94,7 @@ impl SchemaKind {
                 (19, &[SESSION_TITLE_LOCK_MIGRATION]),
                 (20, &[CLIENT_LOCATION_INBOX_MIGRATION]),
                 (21, TURN_ACTIVITY_V22_MIGRATION),
+                (22, &[TURN_ACTIVITY_V23_MIGRATION]),
             ],
             Self::Outbox => &[],
         }
@@ -393,6 +395,7 @@ const CONTROL_DDL: &str = "
             session_id TEXT NOT NULL, interaction_id TEXT NOT NULL, received_at_ms INTEGER NOT NULL,
             answer_text TEXT, tool_names_json TEXT, metrics_json TEXT, updated_at_ms INTEGER NOT NULL,
             finalized INTEGER NOT NULL DEFAULT 0, first_seq INTEGER, last_seq INTEGER,
+            content_items_json TEXT,
             PRIMARY KEY (session_id, interaction_id));
         CREATE TABLE IF NOT EXISTS schedules (
             schedule_id TEXT PRIMARY KEY, session_id TEXT, kind TEXT NOT NULL,

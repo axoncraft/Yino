@@ -10,7 +10,7 @@
  * 前面，缺了它正文会先少一格气泡。
  */
 
-import type { TurnMetricsReading } from '../types';
+import type { TurnContentItem, TurnMetricsReading } from '../types';
 import { completedFrame, interactionStillRunning, statusFrame, wireFrame } from './historyProjection';
 import type { InteractionFrames } from './interactionReplay';
 import { visibleUserText } from './references';
@@ -29,9 +29,17 @@ export interface HistoryEntry {
   metrics?: TurnMetricsReading | null;
   /** 这一轮用过的工具名；索引轮据此立起动作摘要。 */
   toolNames?: readonly string[];
+  /** 本轮可见内容项（运行中追问与多段助手回复）；常规单问单答缺省。 */
+  contentItems?: readonly TurnContentItem[];
   attachments?: readonly string[];
   channel?: string;
   client?: string;
+}
+
+/** 计算索引轮合成收口帧的完成时间戳（避免回复时间误显为开场时间）。 */
+function completionAtMsOf(entry: HistoryEntry): number {
+  const elapsedMs = entry.metrics?.activeMs ?? entry.elapsedMs ?? 0;
+  return elapsedMs > 0 ? entry.receivedAtMs + elapsedMs : entry.receivedAtMs;
 }
 
 /**
@@ -62,8 +70,34 @@ export function provisionalFrames(entry: HistoryEntry): ConversationStreamEvent[
     // 失败与中断是两种结论：都必须在骨架上落地，否则会读成「已完成但没有回答」。
     // 网关的失败终态词是 `rejected`；老记录若写 `failed`，同样按失败收口。
     frames.push(statusFrame(entry.interactionId, 1_000, 'rejected'));
-  } else if (answer.length > 0) {
-    frames.push(completedFrame(entry.interactionId, answer));
+  } else {
+    const completionAtMs = completionAtMsOf(entry);
+    const contentItems = entry.contentItems ?? [];
+    for (let index = 0; index < contentItems.length; index += 1) {
+      const item = contentItems[index];
+      if (!item || item.text.trim().length === 0) continue;
+      if (item.role === 'user') {
+        frames.push(
+          wireFrame(entry.interactionId, item.atMs ?? entry.receivedAtMs, 'userMessage', {
+            partId: `local-steer:${entry.interactionId}:${index}`,
+            messageId: `${entry.interactionId}:steer:${index}`,
+            content: visibleUserText(item.text),
+          }),
+        );
+      } else {
+        frames.push(
+          wireFrame(entry.interactionId, item.atMs ?? completionAtMs, 'assistantMessage', {
+            partId: `local-assistant:${entry.interactionId}:${index}`,
+            messageId: `${entry.interactionId}:assistant:${index}`,
+            content: item.text,
+            delta: false,
+          }),
+        );
+      }
+    }
+    if (answer.length > 0 || contentItems.length > 0) {
+      frames.push(completedFrame(entry.interactionId, answer, completionAtMs));
+    }
   }
   return frames;
 }

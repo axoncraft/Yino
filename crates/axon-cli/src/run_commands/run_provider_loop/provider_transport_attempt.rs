@@ -91,6 +91,7 @@ pub(super) fn send_provider_transport_request(
         transport_request.turn_id.0,
         request.cwd.clone(),
     );
+    normalizer.set_suppress_assistant_text(transport_request.suppress_assistant_text);
     let connected = Cell::new(false);
     let generating = Cell::new(false);
     let provider_started_at_ms = crate::run_commands::run_execution::now_ms();

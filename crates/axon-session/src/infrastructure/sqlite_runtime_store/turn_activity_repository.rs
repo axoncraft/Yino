@@ -37,6 +37,8 @@ pub struct TurnActivity {
     pub first_seq: Option<u64>,
     /// 本轮在事件日志中的末条已知序号。
     pub last_seq: Option<u64>,
+    /// 本轮可见内容项 JSON（运行中追问与多段助手回复）；常规单问单答为 `None`。
+    pub content_items_json: Option<String>,
 }
 
 /// 写入或更新一轮的活动事实。
@@ -50,29 +52,30 @@ pub(super) fn upsert_activity(
     connection
         .execute(
             "INSERT INTO turn_activity (
-                 session_id, interaction_id, received_at_ms, answer_text, tool_names_json,
-                 metrics_json, updated_at_ms, finalized, first_seq, last_seq
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(session_id, interaction_id) DO UPDATE SET
-                 received_at_ms = CASE
-                     WHEN turn_activity.received_at_ms > 0 THEN turn_activity.received_at_ms
-                     ELSE excluded.received_at_ms
-                 END,
-                 answer_text = COALESCE(excluded.answer_text, turn_activity.answer_text),
-                 tool_names_json = COALESCE(excluded.tool_names_json, turn_activity.tool_names_json),
-                 metrics_json = COALESCE(excluded.metrics_json, turn_activity.metrics_json),
-                 updated_at_ms = excluded.updated_at_ms,
-                 finalized = MAX(turn_activity.finalized, excluded.finalized),
-                 first_seq = CASE
-                     WHEN turn_activity.first_seq IS NULL THEN excluded.first_seq
-                     WHEN excluded.first_seq IS NULL THEN turn_activity.first_seq
-                     ELSE MIN(turn_activity.first_seq, excluded.first_seq)
-                 END,
-                 last_seq = CASE
-                     WHEN turn_activity.last_seq IS NULL THEN excluded.last_seq
-                     WHEN excluded.last_seq IS NULL THEN turn_activity.last_seq
-                     ELSE MAX(turn_activity.last_seq, excluded.last_seq)
-                 END",
+                session_id, interaction_id, received_at_ms, answer_text, tool_names_json,
+                metrics_json, updated_at_ms, finalized, first_seq, last_seq, content_items_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            ON CONFLICT(session_id, interaction_id) DO UPDATE SET
+                received_at_ms = CASE
+                    WHEN turn_activity.received_at_ms > 0 THEN turn_activity.received_at_ms
+                    ELSE excluded.received_at_ms
+                END,
+                answer_text = COALESCE(excluded.answer_text, turn_activity.answer_text),
+                tool_names_json = COALESCE(excluded.tool_names_json, turn_activity.tool_names_json),
+                metrics_json = COALESCE(excluded.metrics_json, turn_activity.metrics_json),
+                updated_at_ms = excluded.updated_at_ms,
+                finalized = MAX(turn_activity.finalized, excluded.finalized),
+                first_seq = CASE
+                    WHEN turn_activity.first_seq IS NULL THEN excluded.first_seq
+                    WHEN excluded.first_seq IS NULL THEN turn_activity.first_seq
+                    ELSE MIN(turn_activity.first_seq, excluded.first_seq)
+                END,
+                last_seq = CASE
+                    WHEN turn_activity.last_seq IS NULL THEN excluded.last_seq
+                    WHEN excluded.last_seq IS NULL THEN turn_activity.last_seq
+                    ELSE MAX(turn_activity.last_seq, excluded.last_seq)
+                END,
+                content_items_json = COALESCE(excluded.content_items_json, turn_activity.content_items_json)",
             params![
                 activity.session_id,
                 activity.interaction_id,
@@ -91,6 +94,7 @@ pub(super) fn upsert_activity(
                 i64::from(activity.finalized),
                 first_seq,
                 last_seq,
+                activity.content_items_json,
             ],
         )
         .map_err(storage)?;
@@ -115,7 +119,7 @@ pub(super) fn activities_for(
             let placeholders = vec!["?"; chunk.len()].join(",");
             let sql = format!(
                 "SELECT interaction_id, received_at_ms, answer_text, tool_names_json,
-                        metrics_json, finalized, first_seq, last_seq
+                        metrics_json, finalized, first_seq, last_seq, content_items_json
                    FROM turn_activity
                   WHERE session_id = ?1 AND interaction_id IN ({placeholders})"
             );
@@ -135,6 +139,7 @@ pub(super) fn activities_for(
                     row.get::<_, i64>(5)?,
                     row.get::<_, Option<i64>>(6)?,
                     row.get::<_, Option<i64>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             })?;
             for row in rows {
@@ -147,6 +152,7 @@ pub(super) fn activities_for(
                     finalized,
                     first_seq,
                     last_seq,
+                    content_items_json,
                 ) = row?;
                 found.insert(
                     interaction_id.clone(),
@@ -163,6 +169,7 @@ pub(super) fn activities_for(
                         finalized: finalized != 0,
                         first_seq: first_seq.and_then(|value| u64::try_from(value).ok()),
                         last_seq: last_seq.and_then(|value| u64::try_from(value).ok()),
+                        content_items_json,
                     },
                 );
             }

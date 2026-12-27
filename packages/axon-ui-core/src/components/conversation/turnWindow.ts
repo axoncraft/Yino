@@ -8,7 +8,7 @@
  * 于是未变化的轮次可以整块跳过重建，增量帧只需要花在真正变化的那一轮上。
  */
 
-import type { TurnState } from '../../conversation/transcript/state';
+import type { TranscriptCell, TurnState } from '../../conversation/transcript/state';
 
 /**
  * 历史轮最多同时保留多少条。
@@ -21,6 +21,36 @@ const HISTORY_TURN_LIMIT = 120;
 
 /** 与正文渲染一致的过程单元集合：最新一轮默认仅直接展开尾部 10 行，其余收成一行占位。 */
 const WINDOW_PROCESS_ROLES = new Set(['reasoning', 'tool', 'fileChange', 'history']);
+
+/**
+ * 按预算收起一轮里的前导单元：优先撤下过程行，保住用户消息与助手正文。
+ *
+ * 只有把所有过程行都撤掉后仍超预算（例如极端纯正文长轮次），才按时间顺序从头部截断内容行，
+ * 既防止手动展开历史长轮次时把提问和回复切掉，也保住 DOM 数量上界。
+ */
+export function applyHiddenCells(
+  cells: readonly TranscriptCell[],
+  hiddenCells: number,
+): TranscriptCell[] {
+  if (hiddenCells <= 0) return cells as TranscriptCell[];
+  let toDrop = Math.min(hiddenCells, cells.length);
+  const dropped = new Set<number>();
+  for (let index = 0; index < cells.length && toDrop > 0; index += 1) {
+    if (WINDOW_PROCESS_ROLES.has(cells[index].role)) {
+      dropped.add(index);
+      toDrop -= 1;
+    }
+  }
+  if (toDrop > 0) {
+    for (let index = 0; index < cells.length && toDrop > 0; index += 1) {
+      if (!dropped.has(index)) {
+        dropped.add(index);
+        toDrop -= 1;
+      }
+    }
+  }
+  return cells.filter((_, index) => !dropped.has(index));
+}
 
 /** 估算一轮在当前视口窗口里的实际渲染单元代价。 */
 function effectiveTurnCost(turn: TurnState, isLatest: boolean): number {

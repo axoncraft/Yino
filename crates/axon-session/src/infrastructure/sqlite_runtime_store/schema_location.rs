@@ -23,6 +23,13 @@ pub(super) const TURN_ACTIVITY_V22_MIGRATION: &[&str] = &[
     "ALTER TABLE turn_activity ADD COLUMN last_seq INTEGER",
 ];
 
+/// 22 升 23：`turn_activity` 增可见内容项列表（追问与多段助手回复）。
+///
+/// 常规单问单答保持 `NULL`（零额外体积），仅在存在运行中追问或多段叙述时落盘，
+/// 读侧继续走单次主键区间查询，不回扫事件日志。
+pub(super) const TURN_ACTIVITY_V23_MIGRATION: &str =
+    "ALTER TABLE turn_activity ADD COLUMN content_items_json TEXT";
+
 /// 投影水位：每个会话「已投影到哪一帧」。
 ///
 /// 异步投影要靠它判断补齐起点；同步投影阶段它可以只写不读，等投影 worker 落地后转为

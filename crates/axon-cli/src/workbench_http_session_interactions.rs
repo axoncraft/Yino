@@ -226,6 +226,11 @@ fn collect_batch_views(
                 .get(&interaction_id)
                 .cloned()
                 .unwrap_or_default();
+            let content_items = facts
+                .content_items
+                .get(&interaction_id)
+                .cloned()
+                .unwrap_or_default();
             // 注入到别处的追加消息没有自己的逐字稿，不占一格历史。
             if is_injected_elsewhere(record, &answer_text, &tool_names, reading) {
                 return None;
@@ -233,6 +238,7 @@ fn collect_batch_views(
             Some(InteractionView {
                 answer_text,
                 tool_names,
+                content_items,
                 metrics: reading
                     .filter(|reading| reading.has_facts())
                     .map(|reading| TurnMetricsView {

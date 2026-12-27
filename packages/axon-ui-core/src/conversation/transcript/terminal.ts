@@ -249,6 +249,7 @@ export function applyTurnCompleted(
   generation: GenerationMetricsPayload | null,
   failure: FailureReport | null,
   interactionId: string | null = null,
+  completedAtMs: number | null = null,
 ): ConversationState {
   const position = targetTurnIndex(state, interactionId);
   const current = state.turns[position];
@@ -314,8 +315,12 @@ export function applyTurnCompleted(
       const summarized = appendTurnSummary(settleTurn(concluded, 'failed', elapsed), elapsed);
       return generation === null ? summarized : withGenerationMetrics(summarized, generation);
     }
-    // 收口补齐的正文：时间取本轮最后一条 durable 事件的记录时间，回放时才是历史时间。
-    const settled = closeAssistant(turn, response, turn.lastEventAtMs ?? turn.firstEventAtMs ?? nowMs);
+    // 收口补齐的正文：索引骨架显式给出完成时刻时优先使用，否则取本轮最后一条 durable 事件时间。
+    const settled = closeAssistant(
+      turn,
+      response,
+      completedAtMs ?? turn.lastEventAtMs ?? turn.firstEventAtMs ?? nowMs,
+    );
     const elapsed = durationFromEvents(turn, nowMs);
     /*
      * 持久化负载里的生成指标要落在分割线之后：

@@ -270,13 +270,23 @@ export function wireFrame(
 export function completedFrame(
   interactionId: string,
   response: string,
+  recordedAtMs?: number,
 ): ConversationStreamEvent {
+  const payload: {
+    interactionId: string;
+    response: string;
+    status: string;
+    recordedAtMs?: number;
+  } = { interactionId, response, status: 'completed' };
+  if (recordedAtMs !== undefined && Number.isFinite(recordedAtMs) && recordedAtMs > 0) {
+    payload.recordedAtMs = recordedAtMs;
+  }
   return {
     kind: 'frame',
     subscribeId: `interaction:${interactionId}`,
     eventType: 'turn_completed',
     cursor: null,
-    payloadJson: JSON.stringify({ interactionId, response, status: 'completed' }),
+    payloadJson: JSON.stringify(payload),
   };
 }
 
@@ -300,7 +310,13 @@ export function statusFrame(
 export function insertControlAfterInput(turn: TurnState, control: TranscriptCell): TurnState {
   const cells: TranscriptCell[] = [...turn.cells];
   let lead = 0;
-  while (lead < cells.length && cells[lead].role === 'user') lead += 1;
+  while (
+    lead < cells.length &&
+    cells[lead].role === 'user' &&
+    !cells[lead].id.startsWith('local-steer:')
+  ) {
+    lead += 1;
+  }
   cells.splice(lead, 0, control);
   const index: Record<string, number> = {};
   cells.forEach((cell, position) => {

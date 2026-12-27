@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { turnWindow } from '../src/components/conversation/turnWindow.ts';
+import { applyHiddenCells, turnWindow } from '../src/components/conversation/turnWindow.ts';
 import { emptyTurn } from '../src/conversation/transcript/turns.ts';
 
 /*
@@ -137,4 +137,50 @@ test('传入更大 turnLimit 时可逐步展开超出默认 120 轮的折叠历�
     const expanded = turnWindow(turns, 480, 160);
     assert.equal(expanded.turns.length, 140);
     assert.equal(expanded.hiddenCells, 0);
+});
+
+test('applyHiddenCells 优先撤下过程行，保住用户消息与助手正文', () => {
+    const tool = (id) => ({
+        id,
+        role: 'tool',
+        toolName: 'read_file',
+        toolKind: 'read_file',
+        command: '',
+        arguments: '',
+        intent: '',
+        status: 'completed',
+        summary: '',
+        output: '',
+        durationMs: null,
+        startedAtMs: null,
+        exitCode: null,
+        jobId: null,
+        jobStatus: null,
+        fullOutputAvailable: false,
+        filesystemWritePerformed: false,
+        editPath: null,
+        added: 0,
+        removed: 0,
+        diff: null,
+    });
+    const cells = [
+        { id: 'u1', role: 'user', text: '提问', atMs: 1, attachments: [] },
+        { id: 'r1', role: 'reasoning', text: '思考', done: true, durationMs: null, startedAtMs: null },
+        { id: 'a1', role: 'assistant', text: '先查一下', streaming: false, atMs: 2 },
+        tool('t1'),
+        tool('t2'),
+        { id: 'a2', role: 'assistant', text: '最终结论', streaming: false, atMs: 3 },
+    ];
+    const trimmed = applyHiddenCells(cells, 2);
+    assert.deepEqual(
+        trimmed.map((cell) => cell.id),
+        ['u1', 'a1', 't2', 'a2'],
+        '优先丢弃最早的两条过程行，不切开场提问与前段叙述',
+    );
+    const heavyTrim = applyHiddenCells(cells, 4);
+    assert.deepEqual(
+        heavyTrim.map((cell) => cell.id),
+        ['a1', 'a2'],
+        '撤完过程行仍超预算时，才从头部裁内容行以保住 DOM 上界',
+    );
 });

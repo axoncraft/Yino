@@ -437,6 +437,13 @@ export interface InteractionSummary {
    */
   toolNames?: string[];
   /**
+   * 本轮可见内容项（运行中追问与多段助手回复）。
+   *
+   * 常规单问单答缺省，由 `answerText` 承载；存在追问或多段叙述时随索引直接下发，
+   * 重开历史折叠态即可还原全部用户消息与助手正文。
+   */
+  contentItems?: TurnContentItem[];
+  /**
    * 这一轮的读数（用时、token、首字、速率）。
    *
    * 事实源是该轮自己的 `turn_metrics` 事件，与整条会话的累计投影同源：索引页因此
@@ -445,6 +452,13 @@ export interface InteractionSummary {
   metrics?: TurnMetricsReading | null;
   /** 已收口轮次的墙钟用时（毫秒）；只在没有指标事件的老记录上出现。 */
   elapsedMs?: number | null;
+}
+
+/** 索引轮的单个可见内容项。 */
+export interface TurnContentItem {
+  role: 'user' | 'assistant';
+  text: string;
+  atMs?: number | null;
 }
 
 /** 一轮的读数：字段与 `turn_metrics` 事件一一对应，未测得的一项缺省。 */

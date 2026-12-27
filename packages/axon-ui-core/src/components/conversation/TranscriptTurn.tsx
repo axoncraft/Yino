@@ -7,7 +7,7 @@ import { ChangedFilesCard } from './ChangedFilesCard';
 import { DisclosureRow } from './DisclosureRow';
 import { foldJobReads } from './jobFolding';
 import { NoticeBlock, TranscriptCellView } from './Transcript';
-import { LATEST_PROCESS_ROW_LIMIT, hiddenProcessRows } from './turnWindow';
+import { LATEST_PROCESS_ROW_LIMIT, applyHiddenCells, hiddenProcessRows } from './turnWindow';
 
 /*
  * 一轮的正文块。
@@ -163,7 +163,7 @@ export const TurnBlock = React.memo<TurnBlockProps>(
     mobile = false,
   }) => {
     const files = changedFilesOf(turn.changes);
-    const cells = orderTurnCells(hiddenCells > 0 ? turn.cells.slice(hiddenCells) : turn.cells);
+    const cells = orderTurnCells(applyHiddenCells(turn.cells, hiddenCells));
     /*
      * 移动端把轮次收尾的指标单元整块撤下：它不是对话内容，九段读数在窄屏里只会
      * 把正文顶走。桌面端仍按原样平铺。

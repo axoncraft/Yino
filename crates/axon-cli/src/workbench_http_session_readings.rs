@@ -23,6 +23,7 @@ use axon_eventlog::TurnMetrics;
 use axon_session::JsonlThreadEventStore;
 
 use super::runtime_store;
+use crate::workbench_http_adapter::workbench_http_views::TurnContentItemView;
 
 /// `latest_turn_facts` 4 MiB 尾窗回源的进程内缓存上限。
 const LATEST_TURN_FACTS_CACHE_LIMIT: usize = 128;
@@ -145,12 +146,16 @@ pub(super) struct PageFacts {
     pub answers: HashMap<String, String>,
     /// 逐轮用过的工具名，按出现顺序、已去重。
     pub tool_names: HashMap<String, Vec<String>>,
+    /// 逐轮可见内容项（追问与多段助手回复）；常规单问单答为空。
+    pub content_items: HashMap<String, Vec<TurnContentItemView>>,
     /// 已由投影标记收口的轮次集合（含空回答、失败轮或注入消息），投影追齐时不再回扫日志。
     pub finalized: HashSet<String>,
     /// 投影行自带正文的轮次；读侧补进来的正文不在这里。
     pub(super) projected_answers: HashSet<String>,
     /// 投影行自带工具名的轮次。
     pub(super) projected_tool_names: HashSet<String>,
+    /// 投影行自带可见内容项的轮次。
+    pub(super) projected_content_items: HashSet<String>,
     /// 投影行自带读数的轮次。
     pub(super) projected_readings: HashSet<String>,
     /// 会话级后台作业清单：启动与终态各一条事件，属于整条会话而不是某一轮。
@@ -225,6 +230,17 @@ fn page_facts_within(
                     .insert((*interaction_id).to_owned(), row.tool_names.clone());
                 facts
                     .projected_tool_names
+                    .insert((*interaction_id).to_owned());
+            }
+            if let Some(items_json) = row.content_items_json.as_deref()
+                && let Ok(items) = serde_json::from_str::<Vec<TurnContentItemView>>(items_json)
+                && !items.is_empty()
+            {
+                facts
+                    .content_items
+                    .insert((*interaction_id).to_owned(), items);
+                facts
+                    .projected_content_items
                     .insert((*interaction_id).to_owned());
             }
             if let Some(metrics_json) = row.metrics_json.as_deref()

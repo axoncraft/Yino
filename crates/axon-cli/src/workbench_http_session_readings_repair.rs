@@ -20,6 +20,7 @@ use super::{
     PageFacts, SessionJobFact, SessionPlanFact, TurnReadings, clamp_answer_text, collect_job_fact,
     plan_snapshot, tool_call_name,
 };
+use crate::workbench_http_adapter::workbench_http_views::TurnContentItemView;
 
 /// 自愈回填的尝试记录上限：超过就整体清空，丢掉记录只意味着多试一次写库。
 const BACKFILL_ATTEMPT_LIMIT: usize = 4096;
@@ -272,6 +273,14 @@ fn collect_tail_window(
                         .entry(interaction_id.to_owned())
                         .or_insert(names);
                 }
+                if let Some(items) = payload_content_items(&record.payload)
+                    && !items.is_empty()
+                {
+                    facts
+                        .content_items
+                        .entry(interaction_id.to_owned())
+                        .or_insert(items);
+                }
             }
             "turn_metrics" => {
                 // `turn_metrics` 在日志中紧跟在 `turn_completed` 之后；倒序扫描时它会先于所属轮次的
@@ -503,6 +512,14 @@ fn collect_directed(
                         .entry(entry.interaction_id.clone())
                         .or_insert(names);
                 }
+                if let Some(items) = payload_content_items(&entry.record.payload)
+                    && !items.is_empty()
+                {
+                    facts
+                        .content_items
+                        .entry(entry.interaction_id.clone())
+                        .or_insert(items);
+                }
                 let Some(answer) = entry
                     .record
                     .payload
@@ -550,6 +567,19 @@ fn payload_tool_names(payload: &serde_json::Value) -> Option<Vec<String>> {
         })
 }
 
+/// 从 `turn_completed` 载荷中读取可见内容项列表。
+fn payload_content_items(payload: &serde_json::Value) -> Option<Vec<TurnContentItemView>> {
+    let items = payload.get("contentItems")?.as_array()?;
+    let parsed: Vec<TurnContentItemView> = items
+        .iter()
+        .filter_map(|item| serde_json::from_value(item.clone()).ok())
+        .filter(|item: &TurnContentItemView| {
+            (item.role == "user" || item.role == "assistant") && !item.text.trim().is_empty()
+        })
+        .collect();
+    (!parsed.is_empty()).then_some(parsed)
+}
+
 /// 将冷读回源完成的历史已收口轮次一次性回填为 `finalized = true`，
 /// 避免存量注入消息、空回答或无指标历史轮次在后续打开时反复触发事件日志回扫。
 ///
@@ -595,6 +625,14 @@ fn persist_backfilled_finalized(
         {
             continue;
         }
+        if facts
+            .content_items
+            .get(interaction_id)
+            .is_some_and(|items| !items.is_empty())
+            && !facts.projected_content_items.contains(interaction_id)
+        {
+            continue;
+        }
         let has_both = facts.answers.contains_key(interaction_id)
             && facts.readings.contains_key(interaction_id);
         if !directed_complete && !has_both {
@@ -610,6 +648,7 @@ fn persist_backfilled_finalized(
             finalized: true,
             first_seq: None,
             last_seq: None,
+            content_items_json: None,
         });
         facts.finalized.insert(interaction_id.clone());
     }

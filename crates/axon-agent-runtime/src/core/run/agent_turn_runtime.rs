@@ -33,7 +33,10 @@ use tool_failure_loop_guard::ToolLoopGuard;
 pub use types::{
     AgentTurnIterationReport, AgentTurnRuntimeReport, AgentTurnSteerSource, AgentTurnToolDecision,
 };
-use types::{checkpoint_refresh_note, pre_final_guard_note, provider_generated_prefix_len};
+use types::{
+    CheckpointRefreshGuard, checkpoint_refresh_note, pre_final_guard_note,
+    provider_generated_prefix_len,
+};
 
 mod turn_id_serde {
     use axon_domain::TurnId;
@@ -129,7 +132,7 @@ impl AgentTurnRuntime {
 
         // 空闲压缩换窗前必须先让模型刷新一次交接便签：本 turn 只强制一轮，
         // 模型写完（或写失败）后下一轮才真正执行换窗，避免反复追加回合。
-        let mut checkpoint_refresh_forced = false;
+        let mut checkpoint_refresh = CheckpointRefreshGuard::default();
         // 连续空转轮计数：只有「既不收口也不产出动作」的轮次才累加，任何一次真正推进
         // （工具执行、运行中追加被注入）都归零，因此长任务不会因为轮数多而被误判。
         let mut idle_continue_rounds = 0_u32;
@@ -273,6 +276,7 @@ impl AgentTurnRuntime {
 
             let send_result = request_window::WindowRequest {
                 input: &request_input,
+                suppress_assistant_text: checkpoint_refresh.active,
             }
             .send(&mut transport);
             let ProviderStreamingTransportResult {
@@ -371,6 +375,7 @@ impl AgentTurnRuntime {
                     .map(AgentTurnSteerSource::close_and_drain)
                     .unwrap_or_default();
                 if !steered_inputs.is_empty() {
+                    checkpoint_refresh.clear_on_steer();
                     if !report.runner_report.content.trim().is_empty() {
                         messages.make_mut().push(AgentModelMessage::text(
                             "assistant",
@@ -481,8 +486,7 @@ impl AgentTurnRuntime {
                 {
                     // 空闲压缩换窗前必须先把便签刷新一遍：不做任何内容检测，只用一轮
                     // 专用回合保证交接内容反映当前阶段，下一轮再真正执行换窗。
-                    if !checkpoint_refresh_forced {
-                        checkpoint_refresh_forced = true;
+                    if checkpoint_refresh.enter_once(&content) {
                         if !content.trim().is_empty() {
                             messages
                                 .make_mut()
@@ -512,7 +516,7 @@ impl AgentTurnRuntime {
                         continue;
                     }
                     let mut idle_history = messages.clone();
-                    if !content.trim().is_empty() {
+                    if !checkpoint_refresh.active && !content.trim().is_empty() {
                         idle_history.push(AgentModelMessage::text("assistant", content.clone()));
                     }
                     let outcome = active.maybe_compress_requested(
@@ -536,7 +540,7 @@ impl AgentTurnRuntime {
                         .max_tokens_truncated
                 });
                 return Ok(AgentTurnRuntimeReport {
-                    content,
+                    content: checkpoint_refresh.finalize_content(content),
                     http_status,
                     token_usage: token_usage_option(token_usage_total),
                     tool_receipts,
@@ -597,8 +601,12 @@ impl AgentTurnRuntime {
                     idle_continue_rounds = 0;
                     if let Some(source) = steer_source {
                         let inputs = source.drain();
+                        let has_inputs = !inputs.is_empty();
                         let projected = project_steer_inputs(inputs, &messages, &request_input);
                         messages.make_mut().extend(projected);
+                        if has_inputs {
+                            checkpoint_refresh.clear_on_steer();
+                        }
                     }
                     turn_reports.push(AgentTurnIterationReport {
                         turn_id,
@@ -631,7 +639,7 @@ impl AgentTurnRuntime {
                             .max_tokens_truncated
                     });
                     return Ok(AgentTurnRuntimeReport {
-                        content,
+                        content: checkpoint_refresh.finalize_content(content),
                         http_status,
                         token_usage: token_usage_option(token_usage_total),
                         tool_receipts,

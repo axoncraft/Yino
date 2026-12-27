@@ -217,10 +217,11 @@ fn a_lower_version_database_is_migrated_with_its_rows_intact() {
                  ALTER TABLE inbox DROP COLUMN payload_json; \
                  ALTER TABLE inbox DROP COLUMN dismissed_at_ms; \
                  ALTER TABLE inbox DROP COLUMN client_location_json; \
-                 ALTER TABLE turn_activity DROP COLUMN finalized; \
-                 ALTER TABLE turn_activity DROP COLUMN first_seq; \
-                 ALTER TABLE turn_activity DROP COLUMN last_seq; \
-                 PRAGMA user_version = 15;",
+                ALTER TABLE turn_activity DROP COLUMN finalized; \
+                ALTER TABLE turn_activity DROP COLUMN first_seq; \
+                ALTER TABLE turn_activity DROP COLUMN last_seq; \
+                ALTER TABLE turn_activity DROP COLUMN content_items_json; \
+                PRAGMA user_version = 15;",
             )
             .expect("构造旧版本库");
     }
@@ -267,6 +268,7 @@ fn a_lower_version_database_is_migrated_with_its_rows_intact() {
         ("turn_activity", "finalized"),
         ("turn_activity", "first_seq"),
         ("turn_activity", "last_seq"),
+        ("turn_activity", "content_items_json"),
     ] {
         let has_col: i64 = migrated
             .with_read_connection(|connection| {
@@ -318,10 +320,11 @@ fn version_20_database_migrates_client_location_column_and_round_trips() {
         connection
             .execute_batch(
                 "ALTER TABLE inbox DROP COLUMN client_location_json; \
-                 ALTER TABLE turn_activity DROP COLUMN finalized; \
-                 ALTER TABLE turn_activity DROP COLUMN first_seq; \
-                 ALTER TABLE turn_activity DROP COLUMN last_seq; \
-                 PRAGMA user_version = 20;",
+                ALTER TABLE turn_activity DROP COLUMN finalized; \
+                ALTER TABLE turn_activity DROP COLUMN first_seq; \
+                ALTER TABLE turn_activity DROP COLUMN last_seq; \
+                ALTER TABLE turn_activity DROP COLUMN content_items_json; \
+                PRAGMA user_version = 20;",
             )
             .expect("构造 v20 库");
     }
@@ -373,22 +376,23 @@ fn version_19_database_migrates_across_multiple_steps_to_v21() {
             .execute_batch(
                 "ALTER TABLE sessions DROP COLUMN title_locked; \
                  ALTER TABLE inbox DROP COLUMN client_location_json; \
-                 ALTER TABLE turn_activity DROP COLUMN finalized; \
-                 ALTER TABLE turn_activity DROP COLUMN first_seq; \
-                 ALTER TABLE turn_activity DROP COLUMN last_seq; \
-                 PRAGMA user_version = 19;",
+                ALTER TABLE turn_activity DROP COLUMN finalized; \
+                ALTER TABLE turn_activity DROP COLUMN first_seq; \
+                ALTER TABLE turn_activity DROP COLUMN last_seq; \
+                ALTER TABLE turn_activity DROP COLUMN content_items_json; \
+                PRAGMA user_version = 19;",
             )
             .expect("构造 v19 库");
     }
 
     let migrated = SqliteRuntimeStore::new(&db_path);
-    migrated.initialize().expect("v19 必须跨多步升级到 v22");
+    migrated.initialize().expect("v19 必须跨多步升级到 v23");
     let version: i64 = migrated
         .with_read_connection(|connection| {
             connection.query_row("PRAGMA user_version", [], |row| row.get(0))
         })
         .expect("读版本");
-    assert_eq!(version, 22);
+    assert_eq!(version, 23);
 
     for (table, column) in [
         ("sessions", "title_locked"),
@@ -396,6 +400,7 @@ fn version_19_database_migrates_across_multiple_steps_to_v21() {
         ("turn_activity", "finalized"),
         ("turn_activity", "first_seq"),
         ("turn_activity", "last_seq"),
+        ("turn_activity", "content_items_json"),
     ] {
         let has_col: i64 = migrated
             .with_read_connection(|connection| {
@@ -406,7 +411,7 @@ fn version_19_database_migrates_across_multiple_steps_to_v21() {
                 )
             })
             .expect("读表列信息");
-        assert_eq!(has_col, 1, "v19 -> v22 必须补齐 {table}.{column}");
+        assert_eq!(has_col, 1, "v19 -> v23 必须补齐 {table}.{column}");
     }
 }
 
@@ -427,13 +432,14 @@ fn version_21_database_migrates_turn_activity_columns_and_round_trips() {
                 "ALTER TABLE turn_activity DROP COLUMN finalized; \
                  ALTER TABLE turn_activity DROP COLUMN first_seq; \
                  ALTER TABLE turn_activity DROP COLUMN last_seq; \
+                 ALTER TABLE turn_activity DROP COLUMN content_items_json; \
                  PRAGMA user_version = 21;",
             )
             .expect("构造 v21 库");
     }
 
     let migrated = SqliteRuntimeStore::new(&db_path);
-    migrated.initialize().expect("v21 必须自动升到 v22");
+    migrated.initialize().expect("v21 必须自动升到 v23");
     let activity = TurnActivity {
         session_id: "01J8XQ7K3M4N5P6Q7R8S9T0V1W".to_owned(),
         interaction_id: "interaction-v22-1".to_owned(),
@@ -444,6 +450,10 @@ fn version_21_database_migrates_turn_activity_columns_and_round_trips() {
         finalized: true,
         first_seq: Some(10),
         last_seq: Some(25),
+        content_items_json: Some(
+            "[{\"role\":\"user\",\"text\":\"追问\"},{\"role\":\"assistant\",\"text\":\"完成\"}]"
+                .to_owned(),
+        ),
     };
     migrated
         .upsert_turn_activity(&activity, 200)
@@ -455,6 +465,7 @@ fn version_21_database_migrates_turn_activity_columns_and_round_trips() {
     assert!(row.finalized);
     assert_eq!(row.first_seq, Some(10));
     assert_eq!(row.last_seq, Some(25));
+    assert_eq!(row.content_items_json, activity.content_items_json);
     assert_eq!(
         migrated
             .turn_activity_seq_bounds(&activity.session_id, &activity.interaction_id)

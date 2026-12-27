@@ -3,6 +3,7 @@
 use super::*;
 pub(super) struct WindowRequest<'a> {
     pub input: &'a ProviderStreamingTransportInput,
+    pub suppress_assistant_text: bool,
 }
 
 impl WindowRequest<'_> {
@@ -10,7 +11,11 @@ impl WindowRequest<'_> {
     where
         F: FnMut(&ProviderStreamingTransportRequest) -> ProviderStreamingTransportOutcome,
     {
-        ProviderStreamingTransportRuntime.run_with_transport(self.input, transport)
+        ProviderStreamingTransportRuntime.run_with_transport_internal(
+            self.input,
+            transport,
+            self.suppress_assistant_text,
+        )
     }
 }
 

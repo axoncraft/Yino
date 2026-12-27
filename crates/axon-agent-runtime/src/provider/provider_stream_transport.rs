@@ -144,6 +144,8 @@ pub struct ProviderStreamingTransportRequest {
     pub request: ProviderStreamingHttpRequestPlan,
     /// 第几次尝试。
     pub attempt_index: usize,
+    /// 内部整理阶段（如换窗前刷新交接便签）抑制向用户界面流式输出助手正文。
+    pub suppress_assistant_text: bool,
 }
 
 /// Provider streaming transport loop 完成报告。
@@ -203,7 +205,20 @@ impl ProviderStreamingTransportRuntime {
     pub fn run_with_transport<F>(
         &self,
         input: &ProviderStreamingTransportInput,
+        transport: F,
+    ) -> AxonResult<ProviderStreamingTransportResult>
+    where
+        F: FnMut(&ProviderStreamingTransportRequest) -> ProviderStreamingTransportOutcome,
+    {
+        self.run_with_transport_internal(input, transport, false)
+    }
+
+    /// 执行 provider streaming loop，并在内部整理回合按需抑制助手正文输出。
+    pub(crate) fn run_with_transport_internal<F>(
+        &self,
+        input: &ProviderStreamingTransportInput,
         mut transport: F,
+        suppress_assistant_text: bool,
     ) -> AxonResult<ProviderStreamingTransportResult>
     where
         F: FnMut(&ProviderStreamingTransportRequest) -> ProviderStreamingTransportOutcome,
@@ -254,6 +269,7 @@ impl ProviderStreamingTransportRuntime {
                 cache_shape: cache_shape.clone(),
                 request,
                 attempt_index,
+                suppress_assistant_text,
             });
             if let ProviderStreamingTransportOutcome::Error(error) = &outcome {
                 last_transport_error = Some(error.clone());

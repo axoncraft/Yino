@@ -364,3 +364,76 @@ test('多轮会话按位置逐轮折叠，最新一轮保持完整', () => {
     );
     assert.equal(settled[2].cells.length, 2, '最新一轮的正文一格都不能少');
 });
+
+test('索引轮还原 contentItems 保序且不重复，追问落在过程控件之后，回复时间取完成时刻', () => {
+    const INTERACTION = '01CONTENTITEMSPARITY0000000';
+    let state = conversationReducer(INITIAL_CONVERSATION, {
+        type: 'open-turn',
+        turnId: INTERACTION,
+        nowMs: 0,
+    });
+    state = conversationReducer(state, {
+        type: 'frames',
+        frames: provisionalFrames({
+            interactionId: INTERACTION,
+            receivedAtMs: 1_000,
+            status: 'completed',
+            content: '开场问题',
+            answerText: '最终结论',
+            elapsedMs: 65_000,
+            toolNames: ['read_file'],
+            contentItems: [
+                { role: 'assistant', text: '先查日志。', atMs: 12_000 },
+                { role: 'user', text: '顺便看内存。', atMs: 30_000 },
+                { role: 'assistant', text: '最终结论', atMs: 66_000 },
+            ],
+        }),
+        nowMs: 66_000,
+    });
+    const indexTurn = insertControlAfterInput(
+        state.turns[0],
+        outlineControl(
+            state.turns[0].id,
+            INTERACTION,
+            1_000,
+            65_000,
+            summaryFromIndexFacts(['read_file'], 0),
+        ),
+    );
+    assert.deepEqual(
+        indexTurn.cells.map((cell) => cell.role),
+        ['user', 'folded', 'assistant', 'user', 'assistant', 'summary'],
+        '过程控件必须紧跟开场输入，而不是插到运行中追问之后',
+    );
+    assert.deepEqual(
+        indexTurn.cells
+            .filter((cell) => cell.role === 'user' || cell.role === 'assistant')
+            .map((cell) => `${cell.role}:${cell.text}`),
+        ['user:开场问题', 'assistant:先查日志。', 'user:顺便看内存。', 'assistant:最终结论'],
+        '开场问题与最终结论均不得重复出现',
+    );
+    const assistants = indexTurn.cells.filter((cell) => cell.role === 'assistant');
+    assert.equal(assistants[0].atMs, 12_000);
+    assert.equal(assistants[1].atMs, 66_000);
+
+    // 无 contentItems 的常规单问单答：合成收口帧仍应带 receivedAtMs + activeMs 作为完成时间。
+    let simple = conversationReducer(INITIAL_CONVERSATION, {
+        type: 'open-turn',
+        turnId: '01SIMPLECOMPLETIONAT0000000',
+        nowMs: 0,
+    });
+    simple = conversationReducer(simple, {
+        type: 'frames',
+        frames: provisionalFrames({
+            interactionId: '01SIMPLECOMPLETIONAT0000000',
+            receivedAtMs: 10_000,
+            status: 'completed',
+            content: '简单问题',
+            answerText: '简单回答',
+            metrics: { activeMs: 42_000 },
+        }),
+        nowMs: 52_000,
+    });
+    const simpleAssistant = simple.turns[0].cells.find((cell) => cell.role === 'assistant');
+    assert.equal(simpleAssistant.atMs, 52_000, '完成时间应取 receivedAtMs + activeMs');
+});

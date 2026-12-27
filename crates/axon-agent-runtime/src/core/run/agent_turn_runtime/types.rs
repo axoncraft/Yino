@@ -99,6 +99,41 @@ pub(super) fn checkpoint_refresh_note() -> String {
         .to_owned()
 }
 
+/// 换窗前交接便签刷新阶段的状态：避免刷新确认句覆盖已交付的正式回复。
+#[derive(Debug, Default)]
+pub(super) struct CheckpointRefreshGuard {
+    /// 本轮是否已经强制触发过一次刷新，防止重复追加回合。
+    pub(super) forced: bool,
+    /// 当前是否仍处于刷新便签的内部回合（运行中收到新追问时立即退出）。
+    pub(super) active: bool,
+    /// 触发刷新前已交付给用户的正式回复正文。
+    preserved_content: Option<String>,
+}
+
+impl CheckpointRefreshGuard {
+    /// 首次进入刷新阶段时记录正式回复并开启内部抑制标记。
+    pub(super) fn enter_once(&mut self, content: &str) -> bool {
+        if self.forced {
+            return false;
+        }
+        self.forced = true;
+        self.active = true;
+        self.preserved_content = (!content.trim().is_empty()).then(|| content.to_owned());
+        true
+    }
+
+    /// 刷新期间收到新的用户追问：切回正常用户回合，允许新答复成为终态正文。
+    pub(super) fn clear_on_steer(&mut self) {
+        self.active = false;
+        self.preserved_content = None;
+    }
+
+    /// 终态收口时优先还原正式回复，避免被刷新确认句覆盖。
+    pub(super) fn finalize_content(&mut self, fallback: String) -> String {
+        self.preserved_content.take().unwrap_or(fallback)
+    }
+}
+
 pub(super) fn provider_generated_prefix_len(messages: &[AgentModelMessage]) -> usize {
     messages
         .iter()
