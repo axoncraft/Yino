@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isAbsoluteMediaPath, mediaKindOf } from '../src/components/conversation/media.ts';
+import {
+  attachmentKindOf,
+  isAbsoluteMediaPath,
+  mediaKindOf,
+} from '../src/components/conversation/media.ts';
 
 test('正文媒体按后缀分流，图片与普通文件不误判', () => {
     for (const path of ['a.mp3', 'a.wav', 'a.m4a', 'a.aac', 'a.ogg', 'a.flac', 'a.opus']) {
@@ -29,4 +33,21 @@ test('只有本机绝对路径才交给自定义协议', () => {
     assert.equal(isAbsoluteMediaPath('\\\\server\\share\\clip.mp4'), true);
     assert.equal(isAbsoluteMediaPath('attachments/clip.mp4'), false);
     assert.equal(isAbsoluteMediaPath('https://example.com/clip.mp4'), false);
+});
+
+test('附件后缀按白名单分流，图片与音视频不误判', () => {
+    for (const path of [
+        'app.apk', 'report.pdf', 'doc.docx', 'sheet.xlsx', 'slides.pptx',
+        'bundle.zip', 'book.epub', 'pack.7z', 'log.gz', 'archive.tar',
+        'notes.md', 'readme.txt', 'data.json', 'table.csv', 'run.log',
+    ]) {
+        assert.equal(attachmentKindOf(path), 'download', path);
+    }
+    assert.equal(attachmentKindOf('a.APK?download=1'), 'download');
+    assert.equal(attachmentKindOf('C:\\build\\app.apk'), 'download');
+    assert.equal(attachmentKindOf('https://example.com/report.pdf#page=2'), 'download');
+    assert.equal(attachmentKindOf('a.png'), null);
+    assert.equal(attachmentKindOf('a.mp4'), null);
+    assert.equal(attachmentKindOf('setup.exe'), null);
+    assert.equal(attachmentKindOf('README'), null);
 });

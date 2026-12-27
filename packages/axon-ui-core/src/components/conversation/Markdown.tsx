@@ -4,6 +4,7 @@ import { CodeBlock } from './CodeBlock';
 import { CheckIcon } from '../../icons';
 import { renderInline, type MarkdownArt } from './MarkdownInline';
 import { isImagePath } from './localImage';
+import { openWebLink } from '../../conversation/openWebLink';
 
 /*
  * 极简 Markdown 渲染器。
@@ -225,6 +226,9 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = ({
       resolvePath: actions?.resolvePath,
       workspaceRoot: actions?.workspaceRoot ?? null,
       hoverThumbnail: actions !== null,
+      openLink: (url) => {
+        void openWebLink(url);
+      },
     }),
     [actions],
   );

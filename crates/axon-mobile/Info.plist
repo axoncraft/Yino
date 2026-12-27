@@ -6,6 +6,18 @@
 	<string>Axon</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>taobao</string>
+		<string>tmall</string>
+		<string>tbopen</string>
+		<string>openapp.jdmobile</string>
+		<string>weixin</string>
+		<string>alipays</string>
+		<string>pinduoduo</string>
+		<string>dingtalk</string>
+		<string>qq</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Axon 需要访问局域网，以发现并直连您电脑上运行的 Axon 网关服务。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

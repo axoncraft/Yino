@@ -1,8 +1,9 @@
-//! 附件媒体的 Range 流式路由：`GET /api/v1/media`。
+//! 附件媒体与可下载文件的 Range 流式路由：`GET /api/v1/media`。
 //!
 //! 移动端 `<video>` 不能带 `Authorization` header，只能把凭据放在 URL 上；
 //! `/api/v1/*` 的非管理路由本来就接受查询串凭据，这里沿用同一条通道。
-//! 路径只接受「媒体后缀 + 存在的文件」，并限制在调用方给出的根目录内。
+//! 路径只接受「白名单后缀 + 存在的文件 + 魔数一致」，并限制在调用方给出的根目录内。
+//! 带 `download=1` 时按 `Content-Disposition: attachment` 全量流式下发，供正文附件卡片下载。
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -69,12 +70,13 @@ pub(super) async fn media_stream(
             may_have_body,
         );
     };
-    let Some((path, mime, total, modified)) = resolve_media(&root, &name) else {
+    let Some(entry) = resolve_media(&root, &name) else {
         return close_if_unread_body(
             json_error_with_message(404, "not_found", "媒体不存在或不是可播放的文件"),
             may_have_body,
         );
     };
+    let download = query.download;
     let range_header = parts
         .headers
         .get(header::RANGE)
@@ -93,10 +95,9 @@ pub(super) async fn media_stream(
         .map(str::to_owned);
     run_blocking(&state, BlockingClass::Read, move || {
         open_media_reader(
-            path,
-            mime,
-            total,
-            modified,
+            entry,
+            download,
+            &name,
             origin.as_deref(),
             range_header.as_deref(),
             if_range.as_deref(),
@@ -113,6 +114,8 @@ struct MediaQuery {
     root: Option<String>,
     /// 目录内的文件名。
     path: Option<String>,
+    /// 是否按附件下载（`download=1` 或 `download=true`）。
+    download: bool,
 }
 
 impl MediaQuery {
@@ -124,6 +127,9 @@ impl MediaQuery {
                 match key.as_ref() {
                     "root" => query.root = Some(value.into_owned()),
                     "path" => query.path = Some(value.into_owned()),
+                    "download" => {
+                        query.download = matches!(value.as_ref(), "1" | "true" | "yes");
+                    }
                     _ => {}
                 }
             }
@@ -212,9 +218,12 @@ impl MediaChunkQuery {
 
 /// 读取一段媒体字节并返回 base64 回执。
 fn read_chunk_response(root: &str, name: &str, offset: u64, limit: usize) -> Response {
-    let Some((path, mime, total, _modified)) = resolve_media(root, name) else {
+    let Some(entry) = resolve_media(root, name) else {
         return json_error_with_message(404, "not_found", "媒体不存在或不是可播放的文件");
     };
+    let path = entry.canonical;
+    let mime = entry.mime;
+    let total = entry.total;
     if offset > total {
         return json_error_with_message(416, "range_not_satisfiable", "请求的偏移超出文件总长度");
     }
@@ -264,6 +273,7 @@ const MEDIA_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
 struct CachedMedia {
     canonical: PathBuf,
     mime: &'static str,
+    download: bool,
     total: u64,
     modified: u64,
     checked_at: std::time::SystemTime,
@@ -273,8 +283,17 @@ static MEDIA_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, CachedMedia>>,
 > = std::sync::OnceLock::new();
 
-/// 校验媒体路径：只接受根目录内的单个文件名，且后缀必须是已知媒体。
-fn resolve_media(root: &str, name: &str) -> Option<(PathBuf, &'static str, u64, u64)> {
+/// 一次路径解析的结果；`download` 区分播放器媒体与附件下载。
+struct MediaEntry {
+    canonical: PathBuf,
+    mime: &'static str,
+    download: bool,
+    total: u64,
+    modified: u64,
+}
+
+/// 校验媒体路径：只接受根目录内的单个文件名，且后缀与魔数必须一致。
+fn resolve_media(root: &str, name: &str) -> Option<MediaEntry> {
     if name.is_empty() || name.contains("..") || name.contains('/') || name.contains('\\') {
         return None;
     }
@@ -288,19 +307,23 @@ fn resolve_media(root: &str, name: &str) -> Option<(PathBuf, &'static str, u64, 
             .map(|elapsed| elapsed < MEDIA_CACHE_TTL)
             .unwrap_or(false)
     {
-        return Some((
-            entry.canonical.clone(),
-            entry.mime,
-            entry.total,
-            entry.modified,
-        ));
+        return Some(MediaEntry {
+            canonical: entry.canonical.clone(),
+            mime: entry.mime,
+            download: entry.download,
+            total: entry.total,
+            modified: entry.modified,
+        });
     }
     let canonical_root = Path::new(root).canonicalize().ok()?;
     let path = canonical_root.join(name).canonicalize().ok()?;
     if !path.starts_with(&canonical_root) {
         return None;
     }
-    let mime = media_mime(&path)?;
+    let (mime, download) = match media_mime(&path) {
+        Some(mime) => (mime, false),
+        None => (attachment_mime(&path)?, true),
+    };
     let metadata = std::fs::metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() == 0 {
         return None;
@@ -323,13 +346,20 @@ fn resolve_media(root: &str, name: &str) -> Option<(PathBuf, &'static str, u64, 
             CachedMedia {
                 canonical: path.clone(),
                 mime,
+                download,
                 total: metadata.len(),
                 modified,
                 checked_at: std::time::SystemTime::now(),
             },
         );
     }
-    Some((path, mime, metadata.len(), modified))
+    Some(MediaEntry {
+        canonical: path,
+        mime,
+        download,
+        total: metadata.len(),
+        modified,
+    })
 }
 
 /// 扩展名与内容魔数一致性校验：只放行确实是对应媒体的文件。
@@ -338,12 +368,28 @@ fn media_magic_matches(path: &Path, mime: &str) -> bool {
     let Ok(mut file) = File::open(path) else {
         return false;
     };
-    let mut head = [0u8; 16];
+    let mut head = [0u8; 512];
     let Ok(read) = file.read(&mut head) else {
         return false;
     };
     let head = &head[..read];
     match mime {
+        "application/vnd.android.package-archive"
+        | "application/zip"
+        | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        | "application/epub+zip" => {
+            head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06")
+        }
+        "application/pdf" => head.starts_with(b"%PDF-"),
+        "application/x-7z-compressed" => head.starts_with(b"7z\xBC\xAF\x27\x1C"),
+        "application/gzip" => head.starts_with(&[0x1F, 0x8B]),
+        "application/x-tar" => head.len() >= 262 && &head[257..262] == b"ustar",
+        "text/markdown; charset=utf-8"
+        | "text/plain; charset=utf-8"
+        | "application/json; charset=utf-8"
+        | "text/csv; charset=utf-8" => !head.contains(&0) && std::str::from_utf8(head).is_ok(),
         "audio/mpeg" => {
             head.starts_with(b"ID3")
                 || (head.len() >= 2 && head[0] == 0xFF && (head[1] & 0xE0) == 0xE0)
@@ -361,7 +407,7 @@ fn media_magic_matches(path: &Path, mime: &str) -> bool {
         "audio/flac" => head.starts_with(b"fLaC"),
         "audio/opus" => head.starts_with(b"OggS") || head.starts_with(b"OpusHead"),
         "video/webm" => head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
-        _ => true,
+        _ => false,
     }
 }
 
@@ -389,6 +435,10 @@ fn media_mime(path: &Path) -> Option<&'static str> {
     }
 }
 
+#[path = "gateway_http_attachment.rs"]
+mod attachment;
+use attachment::{attachment_disposition, attachment_mime};
+
 /// 允许读取媒体路由的页面来源：只认 Tauri 自身页面。
 fn is_trusted_media_origin(origin: &str) -> bool {
     matches!(
@@ -397,17 +447,23 @@ fn is_trusted_media_origin(origin: &str) -> bool {
     )
 }
 
-/// 打开媒体文件并返回流式响应；无 Range 时只给首段 206，播放器会继续按区间拉取。
+/// 打开媒体文件并返回流式响应；播放器无 Range 时只给首段 206，附件下载给完整 200 流式。
 fn open_media_reader(
-    path: PathBuf,
-    mime: &'static str,
-    total: u64,
-    modified: u64,
+    entry: MediaEntry,
+    download: bool,
+    name: &str,
     origin: Option<&str>,
     range_header: Option<&str>,
     if_range: Option<&str>,
     media_guard: MediaGuard,
 ) -> Response {
+    let MediaEntry {
+        canonical: path,
+        mime,
+        download: _attachment,
+        total,
+        modified,
+    } = entry;
     let etag = format!("\"{total}-{modified}\"");
     let if_range_mismatch = if_range.is_some_and(|value| value != etag);
     let range_header = if if_range_mismatch {
@@ -415,11 +471,12 @@ fn open_media_reader(
     } else {
         range_header
     };
+    let range_cap = if download { u64::MAX } else { MAX_RANGE_BYTES };
     let (start, end) = match range_header {
         Some(raw) => match parse_byte_range(raw, total) {
             ByteRange::Satisfiable(start, end) => (
                 start,
-                end.min(start.saturating_add(MAX_RANGE_BYTES - 1))
+                end.min(start.saturating_add(range_cap - 1))
                     .min(total.saturating_sub(1)),
             ),
             ByteRange::Rejected => {
@@ -436,14 +493,14 @@ fn open_media_reader(
             ByteRange::Ignore => (0, total.saturating_sub(1).min(MAX_RANGE_BYTES - 1)),
         },
         None => {
-            if if_range_mismatch {
+            if download || if_range_mismatch {
                 (0, total.saturating_sub(1))
             } else {
                 (0, total.saturating_sub(1).min(MAX_RANGE_BYTES - 1))
             }
         }
     };
-    let status = if if_range_mismatch {
+    let status = if if_range_mismatch || (download && range_header.is_none()) {
         StatusCode::OK
     } else {
         StatusCode::PARTIAL_CONTENT
@@ -532,6 +589,9 @@ fn open_media_reader(
     if let Ok(value) = HeaderValue::from_str(&etag) {
         headers.insert(header::ETAG, value);
     }
+    if download && let Ok(value) = HeaderValue::from_str(&attachment_disposition(name)) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
     if let Ok(value) = HeaderValue::from_str(&length.to_string()) {
         headers.insert(header::CONTENT_LENGTH, value);
     }
@@ -614,73 +674,5 @@ fn json_error_with_message(status: u16, code: &str, message: &str) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ByteRange, MAX_RANGE_BYTES, media_mime, parse_byte_range, resolve_media};
-
-    /// 与 client-core 共用的媒体规则向量；改这里必须同时过两端的测试。
-    const MEDIA_RULES: &str = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/media_rules.json"
-    ));
-
-    #[test]
-    fn shared_media_rules_match_gateway() {
-        let rules: serde_json::Value =
-            serde_json::from_str(MEDIA_RULES).expect("测试向量是合法 JSON");
-        for item in rules["suffixes"].as_array().expect("suffixes") {
-            let path = item["path"].as_str().expect("path");
-            let mime = item["mime"].as_str().expect("mime");
-            assert_eq!(media_mime(std::path::Path::new(path)), Some(mime), "{path}");
-        }
-        for item in rules["ranges"].as_array().expect("ranges") {
-            let header = item["header"].as_str().expect("header");
-            let total = item["total"].as_u64().expect("total");
-            match item["outcome"].as_str().expect("outcome") {
-                "satisfiable" => {
-                    let start = item["start"].as_u64().expect("start");
-                    let end = item["end"].as_u64().expect("end");
-                    let ByteRange::Satisfiable(actual_start, actual_end) =
-                        parse_byte_range(header, total)
-                    else {
-                        panic!("{header} 应可满足");
-                    };
-                    let capped = actual_end.min(actual_start.saturating_add(MAX_RANGE_BYTES - 1));
-                    assert_eq!((actual_start, capped), (start, end), "{header}");
-                }
-                "rejected" => {
-                    assert_eq!(
-                        parse_byte_range(header, total),
-                        ByteRange::Rejected,
-                        "{header}"
-                    );
-                }
-                "ignore" => {
-                    assert_eq!(
-                        parse_byte_range(header, total),
-                        ByteRange::Ignore,
-                        "{header}"
-                    );
-                }
-                other => panic!("未知 outcome：{other}"),
-            }
-        }
-    }
-
-    #[test]
-    fn resolves_only_media_inside_the_root() {
-        let root = std::env::temp_dir().join(format!("axon-media-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).expect("建临时目录");
-        let mut media = b"\0\0\0\x08ftyp".to_vec();
-        media.extend_from_slice(b"0123456789");
-        std::fs::write(root.join("clip.mp4"), &media).expect("写临时媒体");
-        let root_text = root.to_string_lossy().to_string();
-        let (path, mime, total, _modified) =
-            resolve_media(&root_text, "clip.mp4").expect("可播放媒体");
-        assert_eq!(mime, "video/mp4");
-        assert_eq!(total, 18);
-        assert!(path.ends_with("clip.mp4"));
-        assert!(resolve_media(&root_text, "../clip.mp4").is_none());
-        assert!(resolve_media(&root_text, "notes.txt").is_none());
-        std::fs::remove_dir_all(&root).ok();
-    }
-}
+#[path = "gateway_http_media_tests.rs"]
+mod tests;

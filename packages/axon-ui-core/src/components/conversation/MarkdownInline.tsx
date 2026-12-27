@@ -13,8 +13,9 @@ import React from 'react';
 import { filePathsIn } from './filePaths';
 import { scanInline } from './markdownInlineScan';
 import { ImagePathChip, MarkdownImage } from './MarkdownImage';
+import { MarkdownAttachment } from './MarkdownAttachment';
 import { MarkdownMedia } from './MarkdownMedia';
-import { mediaKindOf } from './media';
+import { attachmentKindOf, mediaKindOf } from './media';
 import {
   imagePathCandidates,
   imagePathScanCandidates,
@@ -46,6 +47,8 @@ export interface MarkdownArt {
   workspaceRoot: string | null;
   /** 是否给图片路径芯片挂悬浮缩略图；文档预览页关掉，避免预览页自己套一层预览。 */
   hoverThumbnail?: boolean;
+  /** 打开正文链接；缺省时退回原生 <a> 跳转。 */
+  openLink?: (url: string) => void;
 }
 
 /** 只有绝对 HTTP(S) 地址才交给外部加载；其余协议一律按本地路径处理。 */
@@ -53,7 +56,7 @@ function remoteImageUrl(value: string): string | null {
   return /^https?:\/\//i.test(value) ? value : null;
 }
 
-/** 渲染一个 Markdown 图片节点；后缀是音频或视频时交给媒体块。 */
+/** 渲染一个 Markdown 图片节点；后缀决定交给媒体块、附件卡片还是图片。 */
 function renderImage(
   destination: string,
   alt: string,
@@ -77,6 +80,23 @@ function renderImage(
         destination={mediaPath}
         candidates={imageCandidates(mediaPath, art)}
         alt={alt}
+      />
+    );
+  }
+  if (attachmentKindOf(destination) !== null) {
+    const path = localImagePath(art.workspaceRoot, destination);
+    if (path === null) {
+      const remote = remoteImageUrl(destination.trim());
+      if (remote === null) return alt;
+      return <MarkdownAttachment key={key} destination={remote} candidates={[]} alt={alt} />;
+    }
+    return (
+      <MarkdownAttachment
+        key={key}
+        destination={path}
+        candidates={imageCandidates(path, art)}
+        alt={alt}
+        onPreview={art.openFile === undefined ? undefined : () => art.openFile?.(path)}
       />
     );
   }
@@ -312,17 +332,32 @@ export function renderInline(
     } else if (token.kind === 'em') {
       nodes.push(<em key={key}>{renderInline(token.inner, key, art)}</em>);
     } else if (link !== null) {
-      nodes.push(
-        <a
-          key={key}
-          href={link[2]}
-          target="_blank"
-          rel="noreferrer"
-          className="text-text-link font-medium underline underline-offset-2"
-        >
-          {link[1]}
-        </a>,
-      );
+      const href = link[2];
+      if (art.openLink !== undefined) {
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            title={href}
+            onClick={() => art.openLink?.(href)}
+            className="mx-0.5 cursor-pointer text-text-link font-medium underline underline-offset-2"
+          >
+            {link[1]}
+          </button>,
+        );
+      } else {
+        nodes.push(
+          <a
+            key={key}
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            className="text-text-link font-medium underline underline-offset-2"
+          >
+            {link[1]}
+          </a>,
+        );
+      }
     } else {
       nodes.push(...renderPlain(raw, key, art));
     }

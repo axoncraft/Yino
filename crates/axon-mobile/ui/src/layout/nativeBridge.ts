@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { MobileDeviceCapabilities, NativeInsetsPayload } from '@axon/ui-core/ipc';
 import * as ipc from '@axon/ui-core/ipc';
+import { createQrFrameDecoder, QR_ALBUM_MAX_SIDE } from '../components/qrDecode';
 
 export type MobileHapticKind = 'selection' | 'long_press' | 'confirm';
 
@@ -147,6 +148,27 @@ async function readImageBytes(src: string): Promise<{ bytes: Uint8Array; mime: s
   if (!response.ok) throw new Error('图片读取失败');
   const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
   return { bytes: new Uint8Array(await response.arrayBuffer()), mime };
+}
+
+/** 读取任意图片地址的像素并解码二维码；沿用相册扫码上限，避免把码压小。 */
+export async function decodeQrFromImage(src: string): Promise<string | null> {
+  const { bytes, mime } = await readImageBytes(src);
+  const objectUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const node = new Image();
+      node.onload = () => resolve(node);
+      node.onerror = () => reject(new Error('图片无法解码'));
+      node.src = objectUrl;
+    });
+    return createQrFrameDecoder(QR_ALBUM_MAX_SIDE).decode(
+      image,
+      image.naturalWidth,
+      image.naturalHeight,
+    );
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 /** 把长按快照的正文图片交给移动端原生桥接保存到系统相册。 */

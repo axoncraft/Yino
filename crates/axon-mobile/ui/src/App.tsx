@@ -6,7 +6,9 @@ import {
 } from '@axon/ui-core/connectionState';
 import { currentTheme } from '@axon/ui-core/theme';
 import { LoadingState } from '@axon/ui-core/components/ui/surfaces';
+import { openWebLink, setExternalLinkConfirm } from '@axon/ui-core/conversation/openWebLink';
 import {
+  decodeQrFromImage,
   exceededLongPressMove,
   findSaveableImage,
   IMAGE_LONG_PRESS_MS,
@@ -20,6 +22,7 @@ import {
 } from './layout/nativeBridge';
 import { MobileConnectPanel } from './components/MobileConnectPanel';
 import { MobileImageDownloadSheet } from './components/MobileImageDownloadSheet';
+import { MobileOpenLinkSheet } from './components/MobileOpenLinkSheet';
 import { MobileWorkspaceHome } from './components/MobileWorkspaceHome';
 import { useViewportInsets } from './layout/useViewportInsets';
 import { useViewportState } from './layout/windowClass';
@@ -32,6 +35,10 @@ export const App: React.FC = () => {
   const windowClass = viewportState.windowClass;
   const [connectViewOpen, setConnectViewOpen] = useState(false);
   const [imageMenu, setImageMenu] = useState<SaveableImageSnapshot | null>(null);
+  const [qrPayload, setQrPayload] = useState<string | null>(null);
+  const [pendingLink, setPendingLink] = useState<string | null>(null);
+  const linkConfirmRef = useRef<((approved: boolean) => void) | null>(null);
+  const qrDecodeTokenRef = useRef(0);
   const autoProbedRef = useRef(false);
   const imageLongPressRef = useRef<{
     timer: ReturnType<typeof setTimeout>;
@@ -48,6 +55,22 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => cancelImageLongPress, []);
+
+  /* 运动会覆盖原生 window.confirm，外部应用跳转一律走应用内底部表单确认。 */
+  useEffect(() => {
+    setExternalLinkConfirm(
+      (url) =>
+        new Promise<boolean>((resolve) => {
+          linkConfirmRef.current = resolve;
+          setPendingLink(url);
+        }),
+    );
+    return () => {
+      setExternalLinkConfirm(null);
+      linkConfirmRef.current?.(false);
+      linkConfirmRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     ensureConnectionLoaded();
@@ -100,12 +123,21 @@ export const App: React.FC = () => {
     cancelImageLongPress();
     const startX = event.clientX;
     const startY = event.clientY;
-    const timer = setTimeout(() => {
-      imageLongPressRef.current = null;
-      suppressImageClickRef.current = true;
-      triggerHaptic('long_press');
-      setImageMenu(snapshotSaveableImage(image));
-    }, IMAGE_LONG_PRESS_MS);
+      const timer = setTimeout(() => {
+        imageLongPressRef.current = null;
+        suppressImageClickRef.current = true;
+        triggerHaptic('long_press');
+        const snapshot = snapshotSaveableImage(image);
+        setImageMenu(snapshot);
+        const token = ++qrDecodeTokenRef.current;
+        setQrPayload(null);
+        void decodeQrFromImage(snapshot.src).then(
+          (payload) => {
+            if (qrDecodeTokenRef.current === token) setQrPayload(payload);
+          },
+          () => undefined,
+        );
+      }, IMAGE_LONG_PRESS_MS);
     imageLongPressRef.current = { timer, startX, startY };
   };
 
@@ -124,11 +156,23 @@ export const App: React.FC = () => {
     event.stopPropagation();
   };
 
+  const closeImageMenu = (): void => {
+    qrDecodeTokenRef.current += 1;
+    setImageMenu(null);
+    setQrPayload(null);
+  };
+
   const handleImageDownload = (): void => {
     const target = imageMenu;
     if (target === null) return;
-    setImageMenu(null);
+    closeImageMenu();
     void saveImageToAlbum(target).catch(() => undefined);
+  };
+
+  const resolvePendingLink = (approved: boolean): void => {
+    linkConfirmRef.current?.(approved);
+    linkConfirmRef.current = null;
+    setPendingLink(null);
   };
 
   if (fact.snapshot === null && fact.busy) {
@@ -183,8 +227,17 @@ export const App: React.FC = () => {
       )}
       <MobileImageDownloadSheet
         open={imageMenu !== null}
-        onClose={() => setImageMenu(null)}
+        onClose={closeImageMenu}
         onDownload={handleImageDownload}
+        qrPayload={qrPayload}
+        onOpenQr={(url) => {
+          void openWebLink(url);
+        }}
+      />
+      <MobileOpenLinkSheet
+        url={pendingLink}
+        onApprove={() => resolvePendingLink(true)}
+        onCancel={() => resolvePendingLink(false)}
       />
     </div>
   );

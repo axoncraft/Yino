@@ -17,8 +17,23 @@ use crate::android_tls;
 
 /// 远程健康探测超时上限。
 const REMOTE_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
-/// 允许通过系统浏览器打开的外部协议白名单。
-const EXTERNAL_URL_SCHEMES: [&str; 2] = ["http", "https"];
+/// 允许从会话唤起系统浏览器或对应应用的外部协议白名单。
+/// 自定义 scheme 属外部输入，前端在唤起前还须经用户确认。
+const EXTERNAL_URL_SCHEMES: [&str; 13] = [
+    "http",
+    "https",
+    "taobao",
+    "tmall",
+    "tbopen",
+    "openapp.jdmobile",
+    "weixin",
+    "alipays",
+    "pinduoduo",
+    "dingtalk",
+    "qq",
+    "mailto",
+    "tel",
+];
 
 /// 移动端网关可用性回执（与 `@axon/ui-core` 的 `GatewayHealth` 字段一致）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -299,7 +314,7 @@ pub fn mobile_host_info() -> MobileHostInfo {
     }
 }
 
-/// 校验外部链接白名单，仅允许 `http` 与 `https`。
+/// 校验外部链接白名单，仅放行网页与已登记的应用协议。
 ///
 /// # Errors
 ///
@@ -308,18 +323,18 @@ pub fn parse_external_url(raw: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(raw.trim()).map_err(|error| format!("地址无法解析：{error}"))?;
     if !EXTERNAL_URL_SCHEMES.contains(&parsed.scheme()) {
         return Err(format!(
-            "只允许打开 http 与 https 地址，收到的是 {}",
-            parsed.scheme()
+            "不允许打开 {scheme} 协议的地址",
+            scheme = parsed.scheme()
         ));
     }
     Ok(parsed)
 }
 
-/// 使用系统浏览器打开白名单外部链接。
+/// 使用系统默认方式打开白名单外部链接（网页或对应应用）。
 ///
 /// # Errors
 ///
-/// 地址不在协议白名单内或系统无法唤起浏览器时返回中文原因。
+/// 地址不在协议白名单内或系统无法唤起对应应用时返回中文原因。
 #[tauri::command(async)]
 pub fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let parsed = parse_external_url(&url)?;
@@ -333,11 +348,17 @@ mod tests {
     use super::parse_external_url;
 
     #[test]
-    fn external_url_allows_only_http_and_https() {
+    fn external_url_allows_only_registered_schemes() {
         assert!(parse_external_url("https://axon.example.com").is_ok());
         assert!(parse_external_url("http://192.168.10.99:3143").is_ok());
+        assert!(parse_external_url("taobao://item.taobao.com/item.htm?id=969339199043").is_ok());
+        assert!(parse_external_url(
+            "openapp.jdmobile://virtual?params=%7B%22category%22%3A%22jump%22%2C%22des%22%3A%22m%22%2C%22skuId%22%3A%2210086481777078%22%7D"
+        )
+        .is_ok());
         assert!(parse_external_url("file:///etc/passwd").is_err());
         assert!(parse_external_url("javascript:alert(1)").is_err());
+        assert!(parse_external_url("axon://pair/abc").is_err());
         assert!(parse_external_url("   ").is_err());
     }
 }
