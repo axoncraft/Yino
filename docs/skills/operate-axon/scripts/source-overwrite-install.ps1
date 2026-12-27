@@ -35,6 +35,7 @@ if ($Worker) {
         & $pwsh -NoProfile -NonInteractive -File $job.installer -Components $job.components *> $logFile
         $exitCode = $LASTEXITCODE
         if ($null -eq $exitCode) { $exitCode = 0 }
+        $status = 'ran'
     } catch {
         $status = 'error'
         $summary = '源码覆盖安装异常：' + $_.Exception.Message + '。日志：' + $logFile
@@ -43,6 +44,7 @@ if ($Worker) {
         $status = 'success'
         $summary = '源码覆盖安装完成（Components ' + $job.components + '，退出码 0）。请读取 ' + $resultFile + '，按 operate-axon Skill 的 references/source-overwrite-install.md 验收：axon --version、目标命令帮助、安装态与构建产物 SHA-256、axon daemon status 与进程，并注销计划任务 ' + $job.taskName + '。日志：' + $logFile
     } elseif ($status -ne 'error') {
+        $status = 'error'
         $summary = '源码覆盖安装失败（退出码 ' + $exitCode + '）。请检查日志后决定重试：' + $logFile
     }
     $notifyStatus = if ($status -eq 'success') { 'success' } else { 'error' }
