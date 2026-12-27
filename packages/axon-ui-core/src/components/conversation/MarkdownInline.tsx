@@ -11,7 +11,7 @@
 
 import React from 'react';
 import { filePathsIn } from './filePaths';
-import { scanInline } from './markdownInlineScan';
+import { parseLinkToken, scanInline } from './markdownInlineScan';
 import { ImagePathChip, MarkdownImage } from './MarkdownImage';
 import { MarkdownAttachment } from './MarkdownAttachment';
 import { MarkdownMedia } from './MarkdownMedia';
@@ -302,7 +302,7 @@ export function renderInline(
     index += 1;
     const raw = token.text;
     const image = parseImageNode(raw);
-    const link = image === null ? /^\[([^\]]+)\]\(([^)]+)\)$/.exec(raw) : null;
+    const link = image === null ? parseLinkToken(raw) : null;
     if (image !== null) {
       nodes.push(renderImage(image.destination, image.alt, key, art));
     } else if (token.kind === 'code') {
@@ -333,17 +333,17 @@ export function renderInline(
     } else if (token.kind === 'em') {
       nodes.push(<em key={key}>{renderInline(token.inner, key, art)}</em>);
     } else if (link !== null) {
-      const href = link[2];
+      const href = link.url;
       if (art.openLink !== undefined) {
         nodes.push(
           <button
             key={key}
             type="button"
             title={needsExternalAppConfirm(href) ? undefined : href}
-            onClick={() => art.openLink?.(href, link[1])}
+            onClick={() => art.openLink?.(href, link.label)}
             className="mx-0.5 cursor-pointer text-text-link font-medium underline underline-offset-2"
           >
-            {link[1]}
+            {link.label}
           </button>,
         );
       } else {
@@ -355,7 +355,7 @@ export function renderInline(
             rel="noreferrer"
             className="text-text-link font-medium underline underline-offset-2"
           >
-            {link[1]}
+            {link.label}
           </a>,
         );
       }

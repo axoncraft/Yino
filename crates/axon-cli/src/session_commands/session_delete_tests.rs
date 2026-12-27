@@ -436,3 +436,55 @@ fn fixture_keeps_the_runtime_roots_apart() {
         fixture.data_root.join("events")
     );
 }
+
+/// 其他无关 thread 即使存在损坏的外置正文引用，也不得阻断当前会话的删除。
+#[test]
+fn deleting_a_session_ignores_unrelated_corrupted_thread_body() {
+    let target = fixture("session-delete-with-bad-peer");
+    seed_thread(&target);
+    seed_session_family(&target, "目标会话", "completed");
+    let peer_thread = "peer-corrupt-thread";
+    let encoded: String = peer_thread
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let threads_dir = JsonlThreadEventStore::path(&target.root);
+    std::fs::create_dir_all(&threads_dir).expect("创建 threads 目录");
+    let peer_shard = threads_dir.join(format!("{encoded}.000000.jsonl"));
+    let body_dir = target
+        .root
+        .join("data/sessions/thread-bodies")
+        .join(&encoded);
+    std::fs::create_dir_all(&body_dir).expect("创建 thread-bodies 目录");
+    std::fs::write(body_dir.join("00000000000000000001.json.zst"), b"corrupted").expect("写坏正文");
+    let broken_line = serde_json::json!({
+        "schemaVersion": 5,
+        "threadId": peer_thread,
+        "sequence": 1,
+        "recordedAtMs": 1,
+        "event": {
+            "type": "thread_event_body_archived",
+            "bytes": 100,
+            "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "path": format!("{encoded}/00000000000000000001.json.zst"),
+        }
+    });
+    std::fs::write(&peer_shard, format!("{broken_line}\n")).expect("写坏引用分片");
+
+    let result = delete(
+        OutputFormat::Json,
+        &target,
+        target.session_id.as_str(),
+        TargetKind::Session,
+    );
+    assert_eq!(
+        result.exit_code, 0,
+        "无关损坏 thread 不应阻断删除: {}",
+        result.stderr
+    );
+    let payload: serde_json::Value = serde_json::from_str(&result.stdout).expect("解析删除 JSON");
+    assert_eq!(payload["status"], "session_deleted");
+    assert_eq!(payload["remainingEvents"], 1);
+    assert!(payload["deletedThreadEvents"].as_u64().unwrap_or(0) >= 1);
+}

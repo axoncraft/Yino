@@ -220,6 +220,11 @@ object AxonNativeUi {
     }
   }
 
+  /** 把应用缓存里的附件文件流式写入系统下载目录（Download/Axon）。 */
+  @JvmStatic
+  fun saveFileToDownloads(context: Context?, sourcePath: String, name: String, mime: String): Boolean =
+    AxonFileSaver.saveFileToDownloads(context, sourcePath, name, mime)
+
   private fun failToast(context: Context, message: String): Boolean {
     showToast(context, message)
     return false

@@ -501,7 +501,7 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
                 setAtBottom(true);
                 scrollToBottom();
               }}
-              className={`axon-touch-target popover-up-in pointer-events-auto inline-flex items-center gap-1 rounded-full hairline border-border-strong bg-surface/92 backdrop-blur-xs shadow-lift text-meta font-medium text-text-secondary transition-transform duration-100 active:scale-95 hover:bg-surface hover:text-text-primary ${
+              className={`axon-touch-target popover-up-in pointer-events-auto inline-flex items-center gap-1 rounded-full hairline border-border-strong bg-island-surface backdrop-blur-xs shadow-lift text-meta font-medium text-text-secondary transition-transform duration-100 active:scale-95 hover:bg-surface hover:text-text-primary ${
                 mobile ? 'min-h-[44px] px-4' : 'h-7 px-3'
               }`}
             >

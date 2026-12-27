@@ -12,3 +12,7 @@ export async function attachmentSource(path: string): Promise<string> {
 /** 云档案下的媒体播放地址；本机档案返回 null，由桌面自定义协议接管。 */
 export const attachmentMediaUrl = (path: string): Promise<string | null> =>
   call('attachment_media_url', { path });
+
+/** 移动端原生下载主机附件到系统下载目录（Download/Axon），返回保存位置说明。 */
+export const downloadAttachment = (path: string, fileName?: string): Promise<string> =>
+  call('mobile_download_attachment', { path, fileName });

@@ -13,9 +13,7 @@
 use std::path::Path;
 
 use axon_domain::DaemonSessionId;
-use axon_session::{
-    JsonlThreadEventStore, RuntimeStore as _, SqliteRuntimeStore, ThreadEventStore as _,
-};
+use axon_session::{JsonlThreadEventStore, RuntimeStore as _, SqliteRuntimeStore};
 use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 
@@ -146,15 +144,8 @@ pub(super) fn run_session_delete(
         Ok(target) => target,
         Err(error) => return cli_error(error),
     };
-    let thread_store = JsonlThreadEventStore;
-    let records = match thread_store.read_all(&root) {
-        Ok(records) => records,
-        Err(error) => return cli_error(error),
-    };
-    let deleted_thread_events = records
-        .iter()
-        .filter(|record| target.thread_ids.contains(&record.thread_id))
-        .count();
+    let (deleted_thread_events, remaining_events) =
+        count_thread_event_lines(&root, &target.thread_ids);
     let data_root = match runtime_axon_data_path_static(config_path) {
         Ok(root) => root,
         Err(error) => return cli_error(error),
@@ -225,7 +216,7 @@ pub(super) fn run_session_delete(
         session_id: given.to_owned(),
         session_row_deleted: deleted_rows.sessions > 0,
         deleted_thread_events,
-        remaining_events: records.len().saturating_sub(deleted_thread_events),
+        remaining_events,
         deleted_rows,
         thread_shards_removed,
         event_log_removed,
@@ -233,6 +224,46 @@ pub(super) fn run_session_delete(
         warnings,
     };
     render_delete(format, &report)
+}
+
+fn count_non_empty_lines(path: &Path) -> usize {
+    use std::io::{BufRead as _, BufReader};
+    let Ok(file) = std::fs::File::open(path) else {
+        return 0;
+    };
+    BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter(|line| !line.trim().is_empty())
+        .count()
+}
+
+/// 统计目标与其余 thread 的事件行数，避免删除单条会话时全量反序列化或解压无关正文。
+fn count_thread_event_lines(root: &Path, target_thread_ids: &[String]) -> (usize, usize) {
+    let mut target_paths = std::collections::HashSet::new();
+    let mut deleted = 0_usize;
+    for thread_id in target_thread_ids {
+        if let Ok(paths) = JsonlThreadEventStore::thread_shard_paths(root, thread_id) {
+            for path in paths {
+                deleted = deleted.saturating_add(count_non_empty_lines(&path));
+                target_paths.insert(path);
+            }
+        }
+    }
+    let mut remaining = 0_usize;
+    if let Ok(entries) = std::fs::read_dir(JsonlThreadEventStore::path(root)) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() || target_paths.contains(&path) {
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+                continue;
+            }
+            remaining = remaining.saturating_add(count_non_empty_lines(&path));
+        }
+    }
+    (deleted, remaining)
 }
 
 /// 解析删除目标：两个标识空间互不回落。

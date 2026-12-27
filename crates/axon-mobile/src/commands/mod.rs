@@ -1,5 +1,7 @@
 //! Axon 移动端 IPC 命令模块。
 
+/// 正文附件分块下载到系统下载目录命令。
+pub mod attachment_download;
 /// 自动化任务（Cron）网关转发命令。
 pub mod automation;
 /// 移动端系统剪贴板读写命令。

@@ -1,6 +1,6 @@
 import React from 'react';
 import { isDesktopHost, isNativeHost } from '../../backend';
-import { attachmentMediaUrl } from '../../ipc';
+import { downloadAttachment, attachmentMediaUrl } from '../../ipc';
 import { DownloadIcon, OpenInAppIcon } from '../../icons';
 import { isAbsoluteMediaPath } from './media';
 
@@ -68,10 +68,42 @@ export const MarkdownAttachment: React.FC<{
 
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [downloading, setDownloading] = React.useState(false);
+  const [downloadPercent, setDownloadPercent] = React.useState<number | null>(null);
   const [readyUrl, setReadyUrl] = React.useState<string | null>(null);
+  const [nativePath, setNativePath] = React.useState<string | null>(null);
   const [sizeLabel, setSizeLabel] = React.useState('');
   const [failureReason, setFailureReason] = React.useState<string | null>(null);
 
+  const useNativeDownload = isNativeHost() && !isDesktopHost() && candidates.length > 0;
+
+  React.useEffect(() => {
+    if (!menuOpen || !useNativeDownload || nativePath === null) return;
+    let active = true;
+    let dispose: (() => void) | null = null;
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen<{ path: string; percent: number }>(
+          'axon://attachment-download-progress',
+          (event) => {
+            if (!active || event.payload.path !== nativePath) return;
+            setDownloadPercent(event.payload.percent);
+          },
+        ),
+      )
+      .then((unlisten) => {
+        if (!active) {
+          unlisten();
+        } else {
+          dispose = unlisten;
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      dispose?.();
+    };
+  }, [menuOpen, nativePath, useNativeDownload]);
   const fileName = fileNameOf(destination);
   const extension = extensionOfName(fileName);
   const extLabel = extension.toUpperCase().slice(0, 8) || '文件';
@@ -104,26 +136,60 @@ export const MarkdownAttachment: React.FC<{
 
   const openMenu = async () => {
     setBusy(true);
+    setDownloading(false);
+    setDownloadPercent(null);
     setMenuOpen(true);
     setFailureReason(null);
     setSizeLabel('');
     setReadyUrl(null);
+    setNativePath(null);
     try {
-      const url = await resolveUrl();
-      if (url === null) {
-        setFailureReason('当前档案无法生成下载地址，请确认主机已连接');
+      if (useNativeDownload) {
+        const absolute = candidatesRef.current.find((item) => isAbsoluteMediaPath(item)) ?? null;
+        if (absolute === null) {
+          setFailureReason('当前附件路径无效，无法下载');
+        } else {
+          setNativePath(absolute);
+          const url = await resolveUrl();
+          if (url !== null) {
+            setReadyUrl(url);
+            setSizeLabel(await probeSize(url));
+          }
+        }
       } else {
-        setReadyUrl(url);
-        setSizeLabel(await probeSize(url));
+        const url = await resolveUrl();
+        if (url === null) {
+          setFailureReason('当前档案无法生成下载地址，请确认主机已连接');
+        } else {
+          setReadyUrl(url);
+          setSizeLabel(await probeSize(url));
+        }
       }
     } catch (error) {
-      setFailureReason(error instanceof Error ? error.message : String(error));
+      if (!useNativeDownload) {
+        setFailureReason(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setBusy(false);
     }
   };
 
-  const confirmDownload = () => {
+  const confirmDownload = async () => {
+    if (useNativeDownload) {
+      if (nativePath === null || downloading) return;
+      setDownloading(true);
+      setDownloadPercent(0);
+      setFailureReason(null);
+      try {
+        await downloadAttachment(nativePath, fileName);
+        setMenuOpen(false);
+      } catch (error) {
+        setFailureReason(error instanceof Error ? error.message : String(error));
+      } finally {
+        setDownloading(false);
+      }
+      return;
+    }
     if (readyUrl === null) return;
     const anchor = document.createElement('a');
     anchor.href = readyUrl;
@@ -136,6 +202,7 @@ export const MarkdownAttachment: React.FC<{
     setMenuOpen(false);
   };
 
+  const canDownload = useNativeDownload ? nativePath !== null : readyUrl !== null;
   const meta = [extLabel, sizeLabel].filter(Boolean).join(' · ');
 
   return (
@@ -157,7 +224,7 @@ export const MarkdownAttachment: React.FC<{
       </span>
 
       {menuOpen && (
-        <span className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center">
+        <span className="fixed inset-0 z-50 flex items-end justify-center bg-scrim p-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] backdrop-blur-[2px] sm:items-center">
           <span
             role="dialog"
             aria-modal="true"
@@ -193,23 +260,32 @@ export const MarkdownAttachment: React.FC<{
               )}
               <button
                 type="button"
-                disabled={busy || readyUrl === null}
-                onClick={confirmDownload}
+                disabled={busy || downloading || !canDownload}
+                onClick={() => void confirmDownload()}
                 className="flex min-h-[64px] w-full items-center gap-3 rounded-xl bg-surface-sunken px-3 py-3 text-left disabled:opacity-50"
               >
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface hairline border-border-hairline text-text-primary">
                   <DownloadIcon size={16} />
                 </span>
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm font-semibold text-text-primary">下载</span>
-                  <span className="text-[11px] text-text-tertiary">保存附件到本机</span>
+                  <span className="text-sm font-semibold text-text-primary">
+                    {downloading
+                      ? downloadPercent !== null
+                        ? `下载中 ${downloadPercent}%`
+                        : '下载中…'
+                      : '下载'}
+                  </span>
+                  <span className="text-[11px] text-text-tertiary">
+                    {useNativeDownload ? '保存到系统下载目录' : '保存附件到本机'}
+                  </span>
                 </span>
               </button>
             </div>
             <button
               type="button"
+              disabled={downloading}
               onClick={() => setMenuOpen(false)}
-              className="mt-3 min-h-[44px] w-full rounded-xl bg-surface-sunken text-sm font-medium text-text-primary"
+              className="mt-3 min-h-[44px] w-full rounded-xl bg-surface-sunken text-sm font-medium text-text-primary disabled:opacity-50"
             >
               取消
             </button>

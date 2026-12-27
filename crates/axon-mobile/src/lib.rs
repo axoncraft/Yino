@@ -30,6 +30,7 @@ use axon_client_core::identity::{ClientIdentity, install_client_identity};
 use axon_client_core::session_source::{GatewaySessionSource, SessionSource};
 use tauri::{Emitter, Manager};
 
+use commands::attachment_download::mobile_download_attachment;
 use commands::automation::{
     cron_config, cron_create, cron_history, cron_list, cron_pause, cron_remove, cron_resume,
     cron_run, cron_sessions, cron_update,
@@ -308,6 +309,7 @@ pub fn run() {
             mobile_sync_system_bars,
             mobile_haptic,
             mobile_save_image_to_album,
+            mobile_download_attachment,
             mobile_device_capabilities,
             clipboard_read_text,
             clipboard_write_text,

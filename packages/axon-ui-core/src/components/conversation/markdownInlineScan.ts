@@ -56,39 +56,124 @@ export function inlineTokenInner(token: string, kind: InlineTokenKind): string {
   }
 }
 
+/** 从 `(` 位置起线性匹配对应的 `)`，跳过反斜杠转义；未闭合时返回 -1。 */
+function scanBalancedParenEnd(text: string, openIndex: number): number {
+  let depth = 0;
+  for (let i = openIndex; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** 解析 `[label](url)` 或 `![alt](url)` 形态（支持配对括号），失败返回 null。 */
+function matchBracketDestAt(
+  text: string,
+  start: number,
+  isImage: boolean,
+): { end: number; label: string; url: string } | null {
+  const labelStart = isImage ? start + 2 : start + 1;
+  const labelEnd = text.indexOf(']', labelStart);
+  if (labelEnd < 0) return null;
+  if (!isImage && labelEnd === labelStart) return null;
+  if (text[labelEnd + 1] !== '(') return null;
+  const parenOpen = labelEnd + 1;
+  const parenClose = scanBalancedParenEnd(text, parenOpen);
+  if (parenClose <= parenOpen + 1) return null;
+  return {
+    end: parenClose + 1,
+    label: text.slice(labelStart, labelEnd),
+    url: text.slice(parenOpen + 1, parenClose),
+  };
+}
+
+/** 解析一条已切出的 Markdown 链接记号（支持配对括号）。 */
+export function parseLinkToken(raw: string): StandaloneLink | null {
+  if (!raw.startsWith('[')) return null;
+  const matched = matchBracketDestAt(raw, 0, false);
+  if (matched === null || matched.end !== raw.length) return null;
+  return { label: matched.label, url: matched.url };
+}
+
+/** 扫描闭合定界符；要求内部非空。 */
+function findSimpleSpanEnd(text: string, start: number, marker: string): number {
+  const innerStart = start + marker.length;
+  const close = text.indexOf(marker, innerStart);
+  if (close <= innerStart) return -1;
+  return close + marker.length;
+}
+
 /**
  * 扫描一行文本里的行内记号，按出现顺序返回。
  *
+ * 采用线性扫描支持括号配对的链接与图片目标（如 `javascript:alert(1)`、含括号的百科地址），
  * 两段记号之间的普通文本由调用方按 `index` 与上一段的结束位置自行补上。
  */
 export function scanInline(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
-  const scanner = new RegExp(INLINE_PATTERN.source, 'g');
   let cursor = 0;
-  let match = scanner.exec(text);
-  while (match !== null) {
-    // 光标必须单调前进：任何情况下都不允许原地打转。
-    if (match.index < cursor) {
-      scanner.lastIndex = cursor;
-      match = scanner.exec(text);
+  while (cursor < text.length) {
+    let kind: InlineTokenKind | null = null;
+    let end = -1;
+    const ch = text[cursor];
+    if (ch === '!' && text[cursor + 1] === '[') {
+      const matched = matchBracketDestAt(text, cursor, true);
+      if (matched !== null) {
+        kind = 'image';
+        end = matched.end;
+      }
+    } else if (ch === '`') {
+      const found = findSimpleSpanEnd(text, cursor, '`');
+      if (found > cursor) {
+        kind = 'code';
+        end = found;
+      }
+    } else if (ch === '*' && text[cursor + 1] === '*') {
+      const close = text.indexOf('**', cursor + 2);
+      if (close > cursor + 2 && !text.slice(cursor + 2, close).includes('*')) {
+        kind = 'strong';
+        end = close + 2;
+      }
+    } else if (ch === '~' && text[cursor + 1] === '~') {
+      const close = text.indexOf('~~', cursor + 2);
+      if (close > cursor + 2 && !text.slice(cursor + 2, close).includes('~')) {
+        kind = 'strike';
+        end = close + 2;
+      }
+    } else if (ch === '*') {
+      const found = findSimpleSpanEnd(text, cursor, '*');
+      if (found > cursor) {
+        kind = 'em';
+        end = found;
+      }
+    } else if (ch === '[') {
+      const matched = matchBracketDestAt(text, cursor, false);
+      if (matched !== null) {
+        kind = 'link';
+        end = matched.end;
+      }
+    }
+    if (kind !== null && end > cursor) {
+      const raw = text.slice(cursor, end);
+      tokens.push({
+        kind,
+        text: raw,
+        index: cursor,
+        inner: inlineTokenInner(raw, kind),
+      });
+      cursor = end;
       continue;
     }
-    const raw = match[0];
-    const kind = classifyInlineToken(raw);
-    if (kind === null) {
-      scanner.lastIndex = match.index + Math.max(1, raw.length);
-      match = scanner.exec(text);
-      continue;
-    }
-    tokens.push({
-      kind,
-      text: raw,
-      index: match.index,
-      inner: inlineTokenInner(raw, kind),
-    });
-    cursor = match.index + raw.length;
-    scanner.lastIndex = Math.max(scanner.lastIndex, cursor);
-    match = scanner.exec(text);
+    cursor += 1;
   }
   return tokens;
 }
@@ -106,10 +191,10 @@ export function parseStandaloneLink(raw: string): StandaloneLink | null {
   const tokens = scanInline(trimmed);
   if (tokens.length !== 1 || tokens[0].kind !== 'link') return null;
   if (tokens[0].index !== 0 || tokens[0].text.length !== trimmed.length) return null;
-  const match = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(trimmed);
-  if (match === null) return null;
-  const label = match[1].trim();
-  const url = match[2].trim();
+  const parsed = parseLinkToken(trimmed);
+  if (parsed === null) return null;
+  const label = parsed.label.trim();
+  const url = parsed.url.trim();
   if (label.length === 0 || url.length === 0) return null;
   return { label, url };
 }

@@ -122,8 +122,9 @@ fn handle_connection(mut stream: TcpStream) {
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
-    if method != "GET" {
-        write_error(&mut stream, 405, "method_not_allowed", "只支持 GET");
+    let is_head = method == "HEAD";
+    if method != "GET" && !is_head {
+        write_error(&mut stream, 405, "method_not_allowed", "只支持 GET 或 HEAD");
         return;
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -134,11 +135,13 @@ fn handle_connection(mut stream: TcpStream) {
     let mut root = String::new();
     let mut name = String::new();
     let mut provided_token = String::new();
+    let mut download = false;
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         match key.as_ref() {
             "root" => root = value.into_owned(),
             "path" => name = value.into_owned(),
             "token" => provided_token = value.into_owned(),
+            "download" => download = is_truthy_flag(value.as_ref()),
             _ => {}
         }
     }
@@ -193,6 +196,10 @@ fn handle_connection(mut stream: TcpStream) {
             range_header = Some(value);
         }
     }
+    if download {
+        serve_attachment_download(&mut stream, &root, &name, is_head);
+        return;
+    }
     let path = std::path::Path::new(&root).join(&name);
     let Some(path) = path.to_str() else {
         write_error(&mut stream, 400, "invalid_path", "媒体路径不是合法 UTF-8");
@@ -209,6 +216,17 @@ fn handle_connection(mut stream: TcpStream) {
             return;
         }
     };
+    if is_head {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+            Accept-Ranges: bytes\r\nCache-Control: private, max-age=3600\r\n\
+            Connection: close\r\n\r\n",
+            chunk.mime, chunk.total,
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.flush();
+        return;
+    }
     if chunk.bytes.is_empty() {
         write_error(
             &mut stream,
@@ -221,8 +239,8 @@ fn handle_connection(mut stream: TcpStream) {
     let end = chunk.start + chunk.bytes.len() as u64 - 1;
     let head = format!(
         "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-         Content-Range: bytes {}-{end}/{}\r\nAccept-Ranges: bytes\r\n\
-         Cache-Control: private, max-age=3600\r\nConnection: close\r\n\r\n",
+        Content-Range: bytes {}-{end}/{}\r\nAccept-Ranges: bytes\r\n\
+        Cache-Control: private, max-age=3600\r\nConnection: close\r\n\r\n",
         chunk.mime,
         chunk.bytes.len(),
         chunk.start,
@@ -230,6 +248,87 @@ fn handle_connection(mut stream: TcpStream) {
     );
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(&chunk.bytes);
+    let _ = stream.flush();
+}
+
+const DOWNLOAD_CHUNK_LIMIT: usize = 512 * 1024;
+
+fn is_truthy_flag(raw: &str) -> bool {
+    matches!(raw, "1" | "true" | "yes")
+}
+
+fn attachment_disposition(name: &str) -> String {
+    let ascii: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ' ') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(128)
+        .collect();
+    let mut encoded = String::with_capacity(name.len() * 3);
+    for byte in name.as_bytes() {
+        let safe = byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            );
+        if safe {
+            encoded.push(*byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
+
+/// 下载模式：经网关 `/api/v1/media/chunk` 透传非音视频附件，避开 `media_mime` 预览限制。
+fn serve_attachment_download(stream: &mut TcpStream, root: &str, name: &str, is_head: bool) {
+    use axon_client_core::workspace_media::fetch_media_chunk;
+    let first_limit = if is_head { 1 } else { DOWNLOAD_CHUNK_LIMIT };
+    let first = match fetch_media_chunk(root, name, 0, first_limit) {
+        Ok(chunk) => chunk,
+        Err(error) => {
+            write_error(stream, 502, "attachment_download_failed", &error);
+            return;
+        }
+    };
+    let disposition = attachment_disposition(name);
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+        Content-Disposition: {disposition}\r\nX-Content-Type-Options: nosniff\r\n\
+        Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+        first.mime, first.total_bytes,
+    );
+    if stream.write_all(head.as_bytes()).is_err() {
+        return;
+    }
+    if is_head {
+        let _ = stream.flush();
+        return;
+    }
+    let mut offset = first.data.len() as u64;
+    let total = first.total_bytes;
+    if !first.data.is_empty() && stream.write_all(&first.data).is_err() {
+        return;
+    }
+    let mut eof = first.eof;
+    while !eof && offset < total {
+        let Ok(chunk) = fetch_media_chunk(root, name, offset, DOWNLOAD_CHUNK_LIMIT) else {
+            return;
+        };
+        if chunk.offset != offset || chunk.data.is_empty() {
+            return;
+        }
+        if stream.write_all(&chunk.data).is_err() {
+            return;
+        }
+        offset = offset.saturating_add(chunk.data.len() as u64);
+        eof = chunk.eof;
+    }
     let _ = stream.flush();
 }
 
@@ -305,6 +404,17 @@ mod tests {
         assert_eq!(
             read_line_capped(&mut reader, 8 * 1024).unwrap(),
             "Range: bytes=0-\r\n"
+        );
+    }
+
+    #[test]
+    fn parses_download_flag_and_formats_attachment_header() {
+        assert!(super::is_truthy_flag("1"));
+        assert!(super::is_truthy_flag("true"));
+        assert!(!super::is_truthy_flag("0"));
+        assert!(
+            super::attachment_disposition("报告.apk")
+                .starts_with("attachment; filename=\"__.apk\"; filename*=UTF-8''")
         );
     }
 }

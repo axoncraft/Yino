@@ -38,8 +38,64 @@ pub(super) fn format_notice_body(
     }
 }
 
+fn balanced_paren_end(text: &str, open_index: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 0_usize;
+    let mut i = open_index;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if i + 1 < bytes.len() => i += 1,
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 剥离 Markdown 链接与图片语法，只保留可读说明文本（不把原始地址或路径带进通知）。
+fn strip_markdown_links(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let is_image = bytes[i] == b'!' && bytes.get(i + 1) == Some(&b'[');
+        if is_image || bytes[i] == b'[' {
+            let label_start = if is_image { i + 2 } else { i + 1 };
+            if let Some(rel_close) = text[label_start..].find(']') {
+                let label_end = label_start + rel_close;
+                if bytes.get(label_end + 1) == Some(&b'(')
+                    && let Some(paren_end) = balanced_paren_end(text, label_end + 1)
+                {
+                    let label = text[label_start..label_end].trim();
+                    if !label.is_empty() && (is_image || paren_end > label_end + 2) {
+                        out.push_str(label);
+                        i = paren_end + 1;
+                        continue;
+                    }
+                    if is_image || paren_end > label_end + 2 {
+                        i = paren_end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 fn compact_summary(raw: &str) -> String {
-    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let stripped = strip_markdown_links(raw);
+    let normalized = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = normalized.chars();
     let head: String = chars.by_ref().take(SUMMARY_MAX_CHARS).collect();
     if chars.next().is_some() {
@@ -274,5 +330,16 @@ mod tests {
             emitted_at_ms: 2,
         };
         assert!(extract_push_candidate(&lifecycle).is_none());
+    }
+
+    #[test]
+    fn summary_strips_markdown_links_and_attachment_paths() {
+        assert_eq!(
+            compact_summary(
+                "请打开 [京东商品](openapp.jdmobile://virtual?sku=1) 与 ![安装包](E:/a/b.apk)"
+            ),
+            "请打开 京东商品 与 安装包"
+        );
+        assert_eq!(compact_summary("[测试](javascript:alert(1))"), "测试");
     }
 }

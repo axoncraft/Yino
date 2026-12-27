@@ -55,6 +55,22 @@ fn notification_body_is_flattened_and_bounded() {
 }
 
 #[test]
+fn compact_body_strips_markdown_links_and_attachment_paths() {
+    assert_eq!(
+        compact_body(
+            "请打开 [京东商品](openapp.jdmobile://virtual?sku=1) 或 [文档](https://en.wikipedia.org/wiki/Foo_(bar))"
+        ),
+        "请打开 京东商品 或 文档"
+    );
+    assert_eq!(
+        compact_body("![安装包](E:/zbg/axon-code/target/android-apk/app-universal-release.apk)"),
+        "安装包"
+    );
+    assert_eq!(compact_body("[测试](javascript:alert(1))"), "测试");
+    assert_eq!(compact_body("未闭合 [普通方括号"), "未闭合 [普通方括号");
+}
+
+#[test]
 fn clip_prefers_clause_breaks_and_never_doubles_the_ellipsis() {
     assert_eq!(clip("简短结论", BODY_LIMIT), "简短结论");
 
