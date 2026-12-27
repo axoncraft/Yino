@@ -194,3 +194,120 @@ fn pending_turn_items_ignores_sequence_shift_from_inserted_tool_results() {
     );
     assert!(pending.iter().all(|item| item.identity().0 == "toolResult"));
 }
+
+/// 崩溃续跑收口必须保留重启前的历史条目：同一个 turn_id 在恢复时带着旧历史重新打开，
+/// 而续跑 record 只包含本次尝试生成的条目，不能用它整轮覆盖。
+///
+/// 反向判据：去掉 `mirror_existing_turn` 收口分支的 `merge_turn_history_items`，
+/// `call-old` 会随 `TurnCompleted` 整轮替换一起消失，本用例立刻失败。
+#[test]
+fn completed_resumed_turn_preserves_history_from_before_crash() {
+    let root = temp_root("resume-completed-history");
+    let config_path = root.join("config.toml");
+    let service = ThreadService::new(JsonlThreadEventStore);
+
+    let mut before_crash = session_record("用户问题", "", 300);
+    before_crash.tool_calls = vec![ProviderToolCall::new(
+        "call-old",
+        "builtin.read_file",
+        r#"{"path":"Cargo.toml"}"#,
+    )];
+    before_crash.turn_events = vec![tool_started_event_for_turn(
+        1,
+        "tool-part:stream:1:0:call-old",
+        "call-old",
+    )];
+    before_crash.tool_receipts = vec![crate::run_commands::run_execution::RunToolReceipt {
+        tool_call_id: 1,
+        part_id: "tool-part:stream:1:0:call-old".to_owned(),
+        provider_call_id: "call-old".to_owned(),
+        tool_name: "builtin.read_file".to_owned(),
+        status: "completed".to_owned(),
+        summary: "旧轮读到清单".to_owned(),
+        metadata: None,
+        error_type: None,
+        remote_trigger_allowed: false,
+        filesystem_write_performed: false,
+        output_ref: None,
+        duration_ms: Some(2),
+    }];
+    let _ = mirror_session_started(&config_path, &before_crash).unwrap();
+
+    // 续跑复用同一 thread 与 assistant_part_id，turn_id 因此不变。
+    let mut resumed = session_record("用户问题", "续跑完成", 400);
+    resumed.tool_calls = vec![ProviderToolCall::new(
+        "call-new",
+        "builtin.read_file",
+        r#"{"path":"README.md"}"#,
+    )];
+    resumed.turn_events = vec![tool_started_event_for_turn(
+        2,
+        "tool-part:stream:2:0:call-new",
+        "call-new",
+    )];
+    resumed.tool_receipts = vec![crate::run_commands::run_execution::RunToolReceipt {
+        tool_call_id: 2,
+        part_id: "tool-part:stream:2:0:call-new".to_owned(),
+        provider_call_id: "call-new".to_owned(),
+        tool_name: "builtin.read_file".to_owned(),
+        status: "completed".to_owned(),
+        summary: "续跑读到说明".to_owned(),
+        metadata: None,
+        error_type: None,
+        remote_trigger_allowed: false,
+        filesystem_write_performed: false,
+        output_ref: None,
+        duration_ms: Some(1),
+    }];
+    let _ = mirror_session_started(&config_path, &resumed).unwrap();
+
+    let detail = service.read_thread(&root, &resumed.session_id).unwrap();
+    let resumed_turn = turn_from_record(&resumed, 0).unwrap();
+    assert_eq!(
+        resumed_turn.status,
+        TurnStatus::Completed,
+        "续跑记录回执齐全，必须走收口分支"
+    );
+    mirror_existing_turn(
+        &service,
+        &root,
+        &resumed.session_id,
+        &detail,
+        resumed_turn,
+        &resumed,
+    )
+    .unwrap();
+
+    let after = service.read_thread(&root, &resumed.session_id).unwrap();
+    let turn = after
+        .turns
+        .iter()
+        .find(|turn| turn.turn_id.ends_with("assistant:session-1:stable"))
+        .expect("本轮必须收口在同一个 turn 上");
+    assert_eq!(turn.status, TurnStatus::Completed);
+    let calls = turn
+        .history_items
+        .iter()
+        .filter_map(|item| match item {
+            ThreadHistoryItem::ToolCall {
+                provider_call_id, ..
+            } => Some(provider_call_id.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        calls.contains(&"call-old"),
+        "重启前的工具调用必须保留：{calls:?}"
+    );
+    assert!(
+        calls.contains(&"call-new"),
+        "续跑新增的工具调用必须写入：{calls:?}"
+    );
+    let users = turn
+        .history_items
+        .iter()
+        .filter(|item| matches!(item, ThreadHistoryItem::UserMessage { .. }))
+        .count();
+    assert_eq!(users, 1, "同一轮只能有一条用户消息");
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -81,6 +81,10 @@ pub(crate) fn mirror_existing_turn(
         } else {
             next_sequence(detail, Some(active.turn_id.as_str()))
         };
+        // 崩溃续跑会在旧轮次上继续写：收口快照必须保留重启前的历史条目。
+        // `turn_from_record` 只含本次尝试生成的历史；直接整轮写 `TurnCompleted`
+        // 会让投影侧 `apply_turn_completed` 用这份残缺快照覆盖既有历史。
+        let history_items = merge_turn_history_items(&active.history_items, &turn.history_items);
         // detail 已确认过这一轮：追加不再把整条 thread 读第二遍。
         service.append_turn_at_tail(
             root,
@@ -90,6 +94,7 @@ pub(crate) fn mirror_existing_turn(
                 turn: Turn {
                     turn_id: active.turn_id.clone(),
                     sequence,
+                    history_items,
                     ..turn
                 },
             },
@@ -174,4 +179,24 @@ pub(super) fn next_sequence(detail: &ThreadDetail, active_turn_id: Option<&str>)
         .map(|turn| turn.sequence)
         .max()
         .map_or(0, |last| last.saturating_add(1))
+}
+
+/// 合并续跑收口的历史条目：以既有历史为底，按 `(类别, part_id)` 身份 upsert 本轮增量。
+///
+/// 崩溃续跑复用同一个 turn_id：新 record 只带本次尝试生成的历史，不能覆盖旧轮已有条目。
+fn merge_turn_history_items(
+    existing: &[axon_session::ThreadHistoryItem],
+    projected: &[axon_session::ThreadHistoryItem],
+) -> Vec<axon_session::ThreadHistoryItem> {
+    let mut merged = existing.to_vec();
+    for item in pending_turn_items(existing, projected) {
+        match merged
+            .iter_mut()
+            .find(|current| current.identity() == item.identity())
+        {
+            Some(current) => *current = item,
+            None => merged.push(item),
+        }
+    }
+    merged
 }
