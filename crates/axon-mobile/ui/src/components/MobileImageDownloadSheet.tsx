@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Text } from '@axon/ui-core/components/ui/surfaces';
-import { externalLinkScheme } from '@axon/ui-core/conversation/openWebLink';
-import { DownloadIcon, OpenInAppIcon } from '@axon/ui-core/icons';
+import { AlertCircleIcon, DownloadIcon, OpenInAppIcon } from '@axon/ui-core/icons';
 import { triggerHaptic } from '../layout/nativeBridge';
 import { MobileBottomSheet } from './MobileBottomSheet';
+import { ExternalLinkBadge } from '@axon/ui-core/components/conversation/MarkdownLinkCard';
+import { describeQrPayload } from '@axon/ui-core/conversation/externalLinkMeta';
 
 export interface MobileImageDownloadSheetProps {
   open: boolean;
@@ -28,58 +29,87 @@ export const MobileImageDownloadSheet: React.FC<MobileImageDownloadSheetProps> =
   qrPayload = null,
   onOpenQr,
 }) => {
-  const openable = qrPayload !== null && externalLinkScheme(qrPayload) !== null;
+  const qrView = useMemo(
+    () => (qrPayload !== null ? describeQrPayload(qrPayload) : null),
+    [qrPayload],
+  );
   return (
     <MobileBottomSheet open={open} onClose={onClose} title="图片">
-      {qrPayload !== null && !openable && (
-        <Text size="micro" tone="tertiary" className="break-all pb-2">
-          识别到二维码：{qrPayload.slice(0, 120)}
-        </Text>
-      )}
-      {openable && qrPayload !== null && onOpenQr !== undefined && (
+      <div className="flex flex-col gap-2.5 pb-2">
+        {qrView !== null && qrView.kind === 'restricted' && (
+          <div className="w-full flex items-center gap-3 rounded-lg bg-surface-sunken hairline border-border-hairline px-3.5 py-3 min-h-[64px]">
+            <span
+              aria-hidden="true"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface hairline border-border-hairline text-text-tertiary"
+            >
+              <AlertCircleIcon size={18} />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <Text size="sm" strong>
+                {qrView.title}
+              </Text>
+              <Text tone="tertiary" size="meta" className="line-clamp-2 break-words">
+                {qrView.summary}
+              </Text>
+            </span>
+          </div>
+        )}
+        {qrView !== null && qrView.kind === 'text' && (
+          <div className="w-full flex flex-col gap-1 rounded-lg bg-surface-sunken hairline border-border-hairline px-3.5 py-3">
+            <Text size="sm" strong>
+              {qrView.title}
+            </Text>
+            <Text tone="secondary" size="meta" className="line-clamp-2 break-words">
+              {qrView.summary}
+            </Text>
+          </div>
+        )}
+        {qrView !== null && qrView.kind === 'openable' && qrPayload !== null && onOpenQr !== undefined && (
+          <button
+            type="button"
+            className="w-full flex items-center gap-3 rounded-lg bg-surface-sunken hairline border-border-hairline px-3.5 py-3 min-h-[64px] text-left mobile-pressable"
+            onClick={() => {
+              triggerHaptic('selection');
+              onClose();
+              onOpenQr(qrPayload);
+            }}
+          >
+            <ExternalLinkBadge view={qrView.link} />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <Text size="sm" strong>
+                识别图中二维码
+              </Text>
+              <Text tone="secondary" size="meta" truncate>
+                {qrView.summary}
+              </Text>
+            </span>
+            <OpenInAppIcon size={16} className="shrink-0 text-text-tertiary" />
+          </button>
+        )}
         <button
           type="button"
-          className="w-full flex items-center gap-3 rounded-xl bg-surface-sunken px-3 py-3 min-h-[64px] text-left mobile-pressable"
+          className="w-full flex items-center gap-3 rounded-lg bg-surface-sunken hairline border-border-hairline px-3.5 py-3 min-h-[64px] text-left mobile-pressable"
           onClick={() => {
             triggerHaptic('selection');
-            onClose();
-            onOpenQr(qrPayload);
+            onDownload();
           }}
         >
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface hairline border-border-hairline text-text-primary">
-            <OpenInAppIcon size={16} />
+          <span
+            aria-hidden="true"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface hairline border-border-hairline text-text-primary"
+          >
+            <DownloadIcon size={18} />
           </span>
-          <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <Text size="sm" strong>
-              识别图中二维码
+              下载
             </Text>
-            <Text tone="tertiary" size="micro" className="truncate">
-              {qrPayload}
+            <Text tone="tertiary" size="meta">
+              保存图片到系统相册
             </Text>
           </span>
         </button>
-      )}
-      <button
-        type="button"
-        className="w-full flex items-center gap-3 rounded-xl bg-surface-sunken px-3 py-3 min-h-[64px] text-left mobile-pressable"
-        onClick={() => {
-          triggerHaptic('selection');
-          onDownload();
-        }}
-      >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface hairline border-border-hairline text-text-primary">
-          <DownloadIcon size={16} />
-        </span>
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <Text size="sm" strong>
-            下载
-          </Text>
-          <Text tone="tertiary" size="micro">
-            保存图片到系统相册
-          </Text>
-        </span>
-      </button>
-      <div className="h-1" />
+      </div>
     </MobileBottomSheet>
   );
 };

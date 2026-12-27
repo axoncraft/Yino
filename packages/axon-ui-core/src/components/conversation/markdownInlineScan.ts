@@ -92,3 +92,37 @@ export function scanInline(text: string): InlineToken[] {
   }
   return tokens;
 }
+
+/** 独占一行或一段的 Markdown 链接。 */
+export interface StandaloneLink {
+  label: string;
+  url: string;
+}
+
+/** 整行只有一条 Markdown 链接（无前后正文且排除图片语法）时提取标题与地址。 */
+export function parseStandaloneLink(raw: string): StandaloneLink | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('[')) return null;
+  const tokens = scanInline(trimmed);
+  if (tokens.length !== 1 || tokens[0].kind !== 'link') return null;
+  if (tokens[0].index !== 0 || tokens[0].text.length !== trimmed.length) return null;
+  const match = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(trimmed);
+  if (match === null) return null;
+  const label = match[1].trim();
+  const url = match[2].trim();
+  if (label.length === 0 || url.length === 0) return null;
+  return { label, url };
+}
+
+/** 整段由一条或多条独立链接行组成（无混合正文）时按顺序提取全部链接。 */
+export function parseStandaloneLinkBlock(text: string): StandaloneLink[] | null {
+  const lines = text.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+  if (lines.length === 0) return null;
+  const links: StandaloneLink[] = [];
+  for (const line of lines) {
+    const parsed = parseStandaloneLink(line);
+    if (parsed === null) return null;
+    links.push(parsed);
+  }
+  return links;
+}

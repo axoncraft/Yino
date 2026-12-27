@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scanInline } from '../src/components/conversation/markdownInlineScan.ts';
+import {
+  parseStandaloneLink,
+  parseStandaloneLinkBlock,
+  scanInline,
+} from '../src/components/conversation/markdownInlineScan.ts';
 
 /*
  * 行内标记扫描的回归测试。
@@ -57,4 +61,32 @@ test('强调类记号带出内部文本，代码里的标记不被当作标记',
     assert.equal(code.length, 1, '整段应只扫出一个记号');
     assert.equal(code[0].kind, 'code');
     assert.equal(code[0].inner, '**不是粗体**');
+});
+
+test('独占行与连续独占行链接可识别为原生链接卡片，混合文本与图片排除', () => {
+    const jdUrl =
+        'openapp.jdmobile://virtual?params=%7B%22category%22%3A%22jump%22%2C%22skuId%22%3A%2210086481777078%22%7D';
+    assert.deepEqual(parseStandaloneLink(`[京东洁丽雅棉拖](${jdUrl})`), {
+        label: '京东洁丽雅棉拖',
+        url: jdUrl,
+    });
+    assert.deepEqual(
+        parseStandaloneLinkBlock(
+            `[京东洁丽雅棉拖](${jdUrl})\n  [淘宝商品](taobao://item.taobao.com/item.htm?id=123)  `,
+        ),
+        [
+            { label: '京东洁丽雅棉拖', url: jdUrl },
+            { label: '淘宝商品', url: 'taobao://item.taobao.com/item.htm?id=123' },
+        ],
+    );
+    assert.equal(parseStandaloneLink('![截图](a.png)'), null);
+    assert.equal(parseStandaloneLink(`推荐 [京东洁丽雅棉拖](${jdUrl})`), null);
+    assert.equal(parseStandaloneLink(`[京东洁丽雅棉拖](${jdUrl}) 很好穿`), null);
+    assert.equal(parseStandaloneLink(`[a](https://1.com) [b](https://2.com)`), null);
+    assert.equal(parseStandaloneLink(`\`[京东](${jdUrl})\``), null);
+    assert.equal(parseStandaloneLink('[京东](openapp.jdmobile://virtual?params=%7B'), null);
+    assert.equal(
+        parseStandaloneLinkBlock(`请看：\n[京东洁丽雅棉拖](${jdUrl})`),
+        null,
+    );
 });

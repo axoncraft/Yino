@@ -4,7 +4,13 @@ import { CodeBlock } from './CodeBlock';
 import { CheckIcon } from '../../icons';
 import { renderInline, type MarkdownArt } from './MarkdownInline';
 import { isImagePath } from './localImage';
-import { openWebLink } from '../../conversation/openWebLink';
+import { externalLinkScheme, openWebLink } from '../../conversation/openWebLink';
+import { MarkdownLinkCard } from './MarkdownLinkCard';
+import {
+  parseStandaloneLink,
+  parseStandaloneLinkBlock,
+  type StandaloneLink,
+} from './markdownInlineScan';
 
 /*
  * 极简 Markdown 渲染器。
@@ -28,6 +34,21 @@ function isImageOnlyParagraph(text: string): boolean {
 /** 列表项是不是整项只有一张图片或一个图片路径。 */
 function isImageOnlyItem(text: string): boolean {
   return IMAGE_BLOCK_HINT.test(text) || isImagePath(text.trim());
+}
+
+/** 仅把已登记白名单协议的独占链接提升为卡片，危险或未知协议不渲染成卡片。 */
+function whitelistedStandaloneLink(text: string): StandaloneLink | null {
+  const parsed = parseStandaloneLink(text);
+  if (parsed === null || externalLinkScheme(parsed.url) === null) return null;
+  return parsed;
+}
+
+/** 整段全部由已登记协议的独立链接行组成时返回清单。 */
+function whitelistedStandaloneLinks(text: string): StandaloneLink[] | null {
+  const links = parseStandaloneLinkBlock(text);
+  if (links === null) return null;
+  if (links.some((link) => externalLinkScheme(link.url) === null)) return null;
+  return links;
 }
 
 interface Block {
@@ -220,17 +241,21 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = ({
    * 落到工作区，字节靠后者取回。正文之外调用（右侧栏的文档预览）拿不到会话上下文，
    * 因此图片退化成 alt 文本、路径仍可点开。
    */
+  const openLink = React.useCallback(
+    (url: string, label?: string) => {
+      void openWebLink(url, label);
+    },
+    [],
+  );
   const art = React.useMemo<MarkdownArt>(
     () => ({
       openFile: actions?.openFile,
       resolvePath: actions?.resolvePath,
       workspaceRoot: actions?.workspaceRoot ?? null,
       hoverThumbnail: actions !== null,
-      openLink: (url) => {
-        void openWebLink(url);
-      },
+      openLink,
     }),
-    [actions],
+    [actions, openLink],
   );
   const render = React.useCallback(
     (text: string, key: string) => renderInline(text, key, art),
@@ -284,6 +309,25 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = ({
         }
         if (block.kind === 'list') {
           const items = block.items ?? [];
+          const standaloneItems = items.map((item) => whitelistedStandaloneLink(item));
+          if (
+            block.taskChecks === undefined &&
+            items.length > 0 &&
+            standaloneItems.every((entry): entry is StandaloneLink => entry !== null)
+          ) {
+            return (
+              <div key={key} className={`my-3 flex flex-col gap-2.5 ${enterClass}`}>
+                {standaloneItems.map((link, itemIndex) => (
+                  <MarkdownLinkCard
+                    key={`${key}:${itemIndex}`}
+                    url={link.url}
+                    label={link.label}
+                    onOpen={openLink}
+                  />
+                ))}
+              </div>
+            );
+          }
           const ListTag = block.ordered === true ? 'ol' : 'ul';
           return (
             <ListTag
@@ -292,35 +336,50 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = ({
                 block.ordered === true ? 'list-decimal' : 'list-disc'
               } ${enterClass}`}
             >
-              {items.map((item, itemIndex) => (
-                <li
-                  key={`${key}:${itemIndex}`}
-                  className={
-                    block.taskChecks === undefined ? '' : 'flex items-start gap-2 list-none'
-                  }
-                  style={{
-                    marginLeft: `${(block.depths?.[itemIndex] ?? 0) * LIST_INDENT_PX}px`,
-                  }}
-                >
-                  {block.taskChecks !== undefined && (
-                    <span
-                      aria-hidden="true"
-                      className={`shrink-0 mt-[4px] w-3.5 h-3.5 rounded-xs hairline flex items-center justify-center ${
-                        block.taskChecks[itemIndex] === true
-                          ? 'bg-primary border-primary text-white'
-                          : 'border-border-strong'
-                      }`}
-                    >
-                      {block.taskChecks[itemIndex] === true && <CheckIcon size={12} />}
-                    </span>
-                  )}
-                  {isImageOnlyItem(item) ? (
-                    <div className="min-w-0">{render(item, `${key}:${itemIndex}`)}</div>
-                  ) : (
-                    <span className="min-w-0">{render(item, `${key}:${itemIndex}`)}</span>
-                  )}
-                </li>
-              ))}
+              {items.map((item, itemIndex) => {
+                const standalone = standaloneItems[itemIndex];
+                return (
+                  <li
+                    key={`${key}:${itemIndex}`}
+                    className={
+                      block.taskChecks !== undefined
+                        ? 'flex items-start gap-2 list-none'
+                        : standalone !== null
+                          ? 'list-none py-1'
+                          : ''
+                    }
+                    style={{
+                      marginLeft: `${(block.depths?.[itemIndex] ?? 0) * LIST_INDENT_PX - (standalone !== null && block.taskChecks === undefined ? 24 : 0)}px`,
+                    }}
+                  >
+                    {block.taskChecks !== undefined && (
+                      <span
+                        aria-hidden="true"
+                        className={`shrink-0 mt-[4px] w-3.5 h-3.5 rounded-xs hairline flex items-center justify-center ${
+                          block.taskChecks[itemIndex] === true
+                            ? 'bg-primary border-primary text-white'
+                            : 'border-border-strong'
+                        }`}
+                      >
+                        {block.taskChecks[itemIndex] === true && <CheckIcon size={12} />}
+                      </span>
+                    )}
+                    {standalone !== null ? (
+                      <div className="min-w-0 flex-1">
+                        <MarkdownLinkCard
+                          url={standalone.url}
+                          label={standalone.label}
+                          onOpen={openLink}
+                        />
+                      </div>
+                    ) : isImageOnlyItem(item) ? (
+                      <div className="min-w-0">{render(item, `${key}:${itemIndex}`)}</div>
+                    ) : (
+                      <span className="min-w-0">{render(item, `${key}:${itemIndex}`)}</span>
+                    )}
+                  </li>
+                );
+              })}
             </ListTag>
           );
         }
@@ -365,6 +424,21 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = ({
         }
         if (isImageOnlyParagraph(block.text)) {
           return <div key={key} className={enterClass || undefined}>{render(block.text, key)}</div>;
+        }
+        const standaloneLinks = whitelistedStandaloneLinks(block.text);
+        if (standaloneLinks !== null) {
+          return (
+            <div key={key} className={`my-3 flex flex-col gap-2.5 ${enterClass}`}>
+              {standaloneLinks.map((link, linkIndex) => (
+                <MarkdownLinkCard
+                  key={`${key}:link:${linkIndex}`}
+                  url={link.url}
+                  label={link.label}
+                  onOpen={openLink}
+                />
+              ))}
+            </div>
+          );
         }
         return (
           <p key={key} className={`my-3.5 whitespace-pre-wrap break-words ${enterClass}`}>

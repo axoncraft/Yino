@@ -37,7 +37,7 @@ export function needsExternalAppConfirm(url: string): boolean {
   return scheme !== null && scheme !== 'http' && scheme !== 'https';
 }
 
-type ExternalLinkConfirm = (url: string) => Promise<boolean>;
+type ExternalLinkConfirm = (url: string, label?: string) => Promise<boolean>;
 let confirmExternalLink: ExternalLinkConfirm | null = null;
 
 /** 注册或注销外链确认器；移动端以应用内底部表单实现，桌面端不注册。 */
@@ -45,10 +45,14 @@ export function setExternalLinkConfirm(confirm: ExternalLinkConfirm | null): voi
   confirmExternalLink = confirm;
 }
 
-export async function openWebLink(url: string): Promise<string | null> {
+export async function openWebLink(url: string, label?: string): Promise<string | null> {
   const target = url.trim();
+  const trimmedLabel = label?.trim();
   if (needsExternalAppConfirm(target) && confirmExternalLink !== null) {
-    const approved = await confirmExternalLink(target);
+    const approved = await confirmExternalLink(
+      target,
+      trimmedLabel && trimmedLabel.length > 0 ? trimmedLabel : undefined,
+    );
     if (!approved) return '已取消打开外部应用';
   }
   try {

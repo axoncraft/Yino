@@ -23,6 +23,7 @@ import {
   localImagePath,
   parseImageNode,
 } from './localImage';
+import { needsExternalAppConfirm } from '../../conversation/openWebLink';
 
 /**
  * 一张图片的候选写法：会话里解析出的真路径排在最前，后面才是各种清洗写法。
@@ -47,8 +48,8 @@ export interface MarkdownArt {
   workspaceRoot: string | null;
   /** 是否给图片路径芯片挂悬浮缩略图；文档预览页关掉，避免预览页自己套一层预览。 */
   hoverThumbnail?: boolean;
-  /** 打开正文链接；缺省时退回原生 <a> 跳转。 */
-  openLink?: (url: string) => void;
+  /** 打开正文链接；可选传入可读链接文本供确认弹窗展示；缺省时退回原生 <a> 跳转。 */
+  openLink?: (url: string, label?: string) => void;
 }
 
 /** 只有绝对 HTTP(S) 地址才交给外部加载；其余协议一律按本地路径处理。 */
@@ -338,8 +339,8 @@ export function renderInline(
           <button
             key={key}
             type="button"
-            title={href}
-            onClick={() => art.openLink?.(href)}
+            title={needsExternalAppConfirm(href) ? undefined : href}
+            onClick={() => art.openLink?.(href, link[1])}
             className="mx-0.5 cursor-pointer text-text-link font-medium underline underline-offset-2"
           >
             {link[1]}

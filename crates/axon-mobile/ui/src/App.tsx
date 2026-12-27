@@ -36,7 +36,7 @@ export const App: React.FC = () => {
   const [connectViewOpen, setConnectViewOpen] = useState(false);
   const [imageMenu, setImageMenu] = useState<SaveableImageSnapshot | null>(null);
   const [qrPayload, setQrPayload] = useState<string | null>(null);
-  const [pendingLink, setPendingLink] = useState<string | null>(null);
+  const [pendingLink, setPendingLink] = useState<{ url: string; label?: string } | null>(null);
   const linkConfirmRef = useRef<((approved: boolean) => void) | null>(null);
   const qrDecodeTokenRef = useRef(0);
   const autoProbedRef = useRef(false);
@@ -56,13 +56,13 @@ export const App: React.FC = () => {
 
   useEffect(() => cancelImageLongPress, []);
 
-  /* 运动会覆盖原生 window.confirm，外部应用跳转一律走应用内底部表单确认。 */
+  /* 运行时会覆盖原生 window.confirm，外部应用跳转一律走应用内底部表单确认。 */
   useEffect(() => {
     setExternalLinkConfirm(
-      (url) =>
+      (url, label) =>
         new Promise<boolean>((resolve) => {
           linkConfirmRef.current = resolve;
-          setPendingLink(url);
+          setPendingLink({ url, label });
         }),
     );
     return () => {
@@ -235,7 +235,8 @@ export const App: React.FC = () => {
         }}
       />
       <MobileOpenLinkSheet
-        url={pendingLink}
+        url={pendingLink?.url ?? null}
+        label={pendingLink?.label}
         onApprove={() => resolvePendingLink(true)}
         onCancel={() => resolvePendingLink(false)}
       />
