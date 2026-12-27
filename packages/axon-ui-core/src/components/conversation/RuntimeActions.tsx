@@ -1,6 +1,6 @@
 import React from 'react';
 import * as ipc from '../../ipc';
-import { AgentIcon, ChevronDownIcon, ChevronRightIcon, TerminalIcon } from '../../icons';
+import { AgentIcon, ChevronDownIcon, ChevronRightIcon } from '../../icons';
 import {
   formatBasisPointsPercent,
   formatDecimalCount,
@@ -25,14 +25,6 @@ import { useSubagentRoster } from './useSubagentRoster';
 
 /** 停止确认窗口：首击武装，窗口内再击一次才真的停。 */
 const STOP_CONFIRM_MS = 3000;
-
-/**
- * 已结束作业的行数上限。
- *
- * 清单是一条会话的累计事实，跑到几十次后台作业的会话并不罕见；逐行铺开会把下拉撑成
- * 一页长列表。只列最近这些行，其余用一句「还有 N 个已结束作业未列出」交代，读数不丢。
- */
-const FINISHED_JOB_LIMIT = 20;
 
 /** 行内状态到状态点的映射；表与参考实现的作业状态一一对应。 */
 function statusDotState(status: string): StateDotState {
@@ -166,12 +158,8 @@ export const RuntimeActions: React.FC<RuntimeActionsProps> = ({
   /** 正在停止的作业：同样按行标识。 */
   const [stopping, setStopping] = React.useState<string | null>(null);
   const [stopError, setStopError] = React.useState<string | null>(null);
-  /** 被用户在本地清掉的已结束作业。 */
-  const [dismissed, setDismissed] = React.useState<Record<string, true>>({});
   /** 展开输出面板的作业行；一次只展开一行，与参考实现一致。 */
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
-  /** 已结束分组的折叠态：用户点过就以点击为准，没点过则在有进行中作业时折起。 */
-  const [settledOpen, setSettledOpen] = React.useState<boolean | null>(null);
   /** 作业列表是否展开；在跑的行只在列表看得见时才走秒。 */
   const [jobsOpen, setJobsOpen] = React.useState(false);
   /** 本秒的采样时刻：在跑的行按秒起算耗时，因此这个值每秒更新一次。 */
@@ -226,21 +214,11 @@ export const RuntimeActions: React.FC<RuntimeActionsProps> = ({
     [armed, sessionId],
   );
 
-  // 已结束的作业在有进行中作业时折叠到分组之后，避免长列表盖住当前进展。
+  // 后台任务入口与清单仅展示活动中的任务，不再呈现已结束历史。
   const active = React.useMemo(
     () => jobLedger.active.filter((job) => reasonOf(job) === null),
     [jobLedger.active, reasonOf],
   );
-  const finished = React.useMemo(
-    () =>
-      jobs.filter(
-        (job) =>
-          (!jobLedger.running(job) || reasonOf(job) !== null) &&
-          dismissed[job.id] !== true,
-      ),
-    [jobs, jobLedger.running, reasonOf, dismissed],
-  );
-  const finishedOpen = settledOpen ?? active.length === 0;
 
   /*
    * 走秒的时钟只服务于看得见的在跑作业：列表没开或没有在跑的作业时不起表，
@@ -256,9 +234,9 @@ export const RuntimeActions: React.FC<RuntimeActionsProps> = ({
 
   // 展开中的行离开列表（换了一批事实）时收起面板：不留一个没有行的展开态。
   React.useEffect(() => {
-    if (expandedId === null || jobs.some((job) => job.id === expandedId)) return;
+    if (expandedId === null || active.some((job) => job.id === expandedId)) return;
     setExpandedId(null);
-  }, [jobs, expandedId]);
+  }, [active, expandedId]);
 
   const { ordered, statusOf, runningCount } = useSubagentRoster({
     sessionId,
@@ -266,9 +244,8 @@ export const RuntimeActions: React.FC<RuntimeActionsProps> = ({
     working,
   });
 
-  if (ordered.length === 0 && jobs.length === 0) return null;
+  if (ordered.length === 0 && active.length === 0) return null;
 
-  const totalVisibleJobs = jobs.length - Object.keys(dismissed).length;
   const hasActiveJobs = active.length > 0;
   const hasActiveSubagents = runningCount > 0;
 
@@ -322,7 +299,7 @@ export const RuntimeActions: React.FC<RuntimeActionsProps> = ({
         </Dropdown>
       )}
 
-      {jobs.length > 0 && (
+      {hasActiveJobs && (
         <Dropdown
           align="end"
           menuClassName="w-[500px] max-w-[min(560px,100vw-32px)] p-1 flex flex-col gap-px max-h-[min(480px,100vh-140px)] overflow-auto scroll-visible"
@@ -337,25 +314,15 @@ export const RuntimeActions: React.FC<RuntimeActionsProps> = ({
                 setNowMs(Date.now());
                 toggle();
               }}
-              title={hasActiveJobs ? `后台任务：${active.length} 个正在运行` : '后台任务'}
-              className={`${baseTriggerClass} ${
-                hasActiveJobs
-                  ? 'bg-ok-soft text-ok-ink font-medium hover:bg-active'
-                  : 'text-text-tertiary hover:bg-hover hover:text-text-primary'
-              }`}
+              title={`后台任务：${active.length} 个正在运行`}
+              className={`${baseTriggerClass} bg-ok-soft text-ok-ink font-medium hover:bg-active`}
             >
-              {hasActiveJobs ? (
-                <span className="relative inline-flex w-2 h-2 items-center justify-center shrink-0">
-                  <span aria-hidden="true" className="live-beacon-ring absolute inset-0 rounded-full bg-ok" />
-                  <span className="relative w-1.5 h-1.5 rounded-full bg-ok" />
-                </span>
-              ) : (
-                <TerminalIcon size={14} className="shrink-0" />
-              )}
-              <span>后台任务</span>
-              <span>
-                {hasActiveJobs ? `${active.length}/${totalVisibleJobs}` : totalVisibleJobs}
+              <span className="relative inline-flex w-2 h-2 items-center justify-center shrink-0">
+                <span aria-hidden="true" className="live-beacon-ring absolute inset-0 rounded-full bg-ok" />
+                <span className="relative w-1.5 h-1.5 rounded-full bg-ok" />
               </span>
+              <span>后台任务</span>
+              <span>{active.length}</span>
               <ChevronDownIcon
                 size={12}
                 className={`shrink-0 transition-transform duration-150 ease-out ${open ? 'rotate-180' : ''}`}
@@ -363,7 +330,7 @@ export const RuntimeActions: React.FC<RuntimeActionsProps> = ({
             </button>
           )}
         >
-          {active.length > 0 && <SectionHeader first label="进行中" />}
+          <SectionHeader first label="进行中" />
           {active.map((job) => (
             <JobLine
               key={job.id}
@@ -375,59 +342,12 @@ export const RuntimeActions: React.FC<RuntimeActionsProps> = ({
               armed={armed === job.id}
               stopping={stopping === job.id}
               nowMs={nowMs}
-              fact={jobLedger.factOf(job)}
               onToggle={() => setExpandedId((current) => (current === job.id ? null : job.id))}
               onStop={requestStop}
             />
           ))}
           {stopError !== null && (
             <span className="block px-2 py-1 text-meta text-danger">{stopError}</span>
-          )}
-          {finished.length > 0 && (
-            <>
-              <SectionHeader
-                first={active.length === 0}
-                label={`已结束 ${finished.length}`}
-                fold={{
-                  expanded: finishedOpen,
-                  onToggle: () => setSettledOpen(!finishedOpen),
-                }}
-                action={{
-                  label: '清空',
-                  onClick: () => {
-                    setDismissed((current) => {
-                      const next = { ...current };
-                      for (const job of finished) next[job.id] = true;
-                      return next;
-                    });
-                    // 正在被清掉的那一行若开着面板，面板一起收起。
-                    if (finished.some((job) => job.id === expandedId)) setExpandedId(null);
-                  },
-                }}
-              />
-              {finishedOpen &&
-                finished.slice(0, FINISHED_JOB_LIMIT).map((job) => (
-                  <JobLine
-                    key={job.id}
-                    job={job}
-                    sessionId={sessionId}
-                    stoppedReason={reasonOf(job)}
-                    live={jobLedger.isLive(job)}
-                    expanded={expandedId === job.id}
-                    armed={false}
-                    stopping={false}
-                    nowMs={nowMs}
-                    fact={jobLedger.factOf(job)}
-                    onToggle={() => setExpandedId((current) => (current === job.id ? null : job.id))}
-                    onStop={requestStop}
-                  />
-                ))}
-              {finishedOpen && finished.length > FINISHED_JOB_LIMIT && (
-                <span className="block px-2 py-1 text-meta text-text-tertiary">
-                  还有 {finished.length - FINISHED_JOB_LIMIT} 个已结束作业未列出
-                </span>
-              )}
-            </>
           )}
         </Dropdown>
       )}

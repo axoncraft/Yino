@@ -76,8 +76,8 @@ mod interaction_events;
 
 use interaction_events::interaction_events_payload;
 use workbench_http_session_jobs::{
-    JOB_FACT_MAX_IDS, JOB_OUTPUT_DEFAULT_MAX_BYTES, session_job_output_payload,
-    session_jobs_payload, stop_session_job,
+    JOB_OUTPUT_DEFAULT_MAX_BYTES, session_job_output_payload, session_jobs_payload,
+    stop_session_job,
 };
 use workbench_http_subagents::session_subagents_payload;
 
@@ -449,23 +449,7 @@ impl GatewayHttpRouteHandler for WorkbenchHttpAdapter {
                 )
                 .or_else(|| {
                     session_jobs_target(subpath).map(|session_id| {
-                        /*
-                         * 名册只回答「还持有谁」；界面手上有行、名册已不再持有的那些作业，
-                         * 由它点名问一次收口事实（真实耗时与终态）。点名而不是全量回放：
-                         * 台账很长的会话也只读到最后一次收口为止。
-                         */
-                        let settled = query_param(query, "settled")
-                            .map(|value| {
-                                value
-                                    .split(',')
-                                    .map(str::trim)
-                                    .filter(|id| !id.is_empty())
-                                    .take(JOB_FACT_MAX_IDS)
-                                    .map(str::to_owned)
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default();
-                        match session_jobs_payload(&self.axon_root, &session_id, &settled) {
+                        match session_jobs_payload(&self.axon_root, &session_id) {
                             Ok(payload) => GatewayHttpResponse::json(200, &payload),
                             Err(error) => GatewayHttpResponse::json(
                                 500,

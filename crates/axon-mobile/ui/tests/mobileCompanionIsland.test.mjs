@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   findRunningSessions,
-  parsePlanProgressRatio,
   resolveMobileIslandState,
   summarizePendingQuestions,
 } from '../src/components/mobileIslandModel.ts';
@@ -49,10 +48,9 @@ function makeSession(overrides) {
 const EMPTY_TURN_PROGRESS = {
   sessionId: null,
   working: false,
-  stage: null,
-  detail: null,
-  planProgress: null,
-  startedAtMs: null,
+      stage: null,
+      detail: null,
+      startedAtMs: null,
   canInterrupt: false,
   lastReplyPreview: null,
 };
@@ -236,7 +234,6 @@ test('resolveMobileIslandState: 严格遵守优先级 通话最小化 > 跨会�
         working: true,
         stage: '执行命令',
         detail: '运行前端门禁',
-        planProgress: '2/4',
         startedAtMs: 1000,
         canInterrupt: true,
         lastReplyPreview: null,
@@ -246,19 +243,8 @@ test('resolveMobileIslandState: 严格遵守优先级 通话最小化 > 跨会�
   assert.equal(liveProgressState?.kind, 'progress');
   if (liveProgressState?.kind === 'progress') {
     assert.equal(liveProgressState.stage, '执行命令');
-    assert.equal(liveProgressState.planProgress, '2/4');
     assert.equal(liveProgressState.detail, '运行前端门禁');
   }
-});
-
-test('parsePlanProgressRatio: 正确换算步骤进度并拦截非法文本', () => {
-  assert.equal(parsePlanProgressRatio(null), null);
-  assert.equal(parsePlanProgressRatio(''), null);
-  assert.equal(parsePlanProgressRatio('0/0'), null);
-  assert.equal(parsePlanProgressRatio('abc'), null);
-  assert.equal(parsePlanProgressRatio('0/5'), 0.08);
-  assert.equal(parsePlanProgressRatio('2/4'), 0.5);
-  assert.equal(parsePlanProgressRatio('5/4'), 1);
 });
 
 test('callControlStore: 静音、起呼准备态、开播时间戳保持与真实控制句柄转发', () => {

@@ -1,9 +1,6 @@
-//! 工作台后台作业的 HTTP 载荷：活作业名册、收口事实、停止与输出增量。
+//! 工作台后台作业的 HTTP 载荷：活作业名册、停止与输出增量。
 //!
-//! 名册与收口事实回答两个不同的问题，且必须同源：
-//! - **名册**：后端此刻还持有谁。判据是归属（会话身份与运行窗口）与注册表的未终态集合。
-//! - **收口事实**：那一条跑了多久、怎么收口的。来源是落盘事件日志里的 `job_completed`，
-//!   与会话历史页读同一份事实；进程内注册表只保活一个很短窗口，不能承担耐久读数。
+//! 名册只回答「后端此刻还持有谁」，判据是归属（会话身份与运行窗口）与注册表的未终态集合。
 
 use std::{
     io::{Read, Seek, SeekFrom},
@@ -12,118 +9,48 @@ use std::{
 
 use axon_agent_runtime::job_runtime::{JOB_REASON_USER_STOP, JobId, JobRuntime, JobStatus};
 use axon_domain::DaemonSessionId;
-use axon_session::{RuntimeStore, RuntimeStoreError, SqliteRuntimeStore};
+use axon_session::{RuntimeStore, RuntimeStoreError};
 
 use super::runtime_store;
-use super::session_readings::{SessionJobFact, collect_job_fact};
 use super::workbench_http_targets::session_owns_owner;
-
-/// 名册一次对账最多接受的收口作业标识数。
+/// 当前车道仍在内存注册表里活跃的后台作业载荷。
 ///
-/// 界面只点名它手上那几行，上限只是防住异常请求把一次对账拖成整段日志解压。
-pub(super) const JOB_FACT_MAX_IDS: usize = 64;
-
-/// 收口事实的倒序扫描窗口（帧数）。
-///
-/// 代价与「从尾部走到最近一次收口」的距离成正比，不是与整份日志成正比：命中即停。
-/// 界面点名发生在作业刚离开名册的那一拍，收口帧就在尾部附近；取两千帧与会话级事实
-/// 回源的窗口同量级，一次长流式回答也推不出这个范围。真到了窗口之外就按「没有实测」
-/// 呈现，绝不为了一行耗时去扫整条会话。
-pub(super) const JOB_FACT_TAIL_FRAMES: usize = 2_000;
-
-/// 按作业标识取已收口作业的后端实测事实。
-///
-/// 事实源与会话历史页同一处：事件日志里的 `job_completed`。注册表里的 `tail` 只保活
-/// 一个很短的窗口（父轮次结束即释放），而界面要的是「这条作业到底跑了多久」的耐久
-/// 事实，因此这里读落盘事件，不读进程内注册表。
-///
-/// 会话级事实投影覆盖到位时直接查投影（一次按会话的区间查），投影落后或没有行时才回源
-/// 日志；两条路径给的是同一批字段，界面不必知道这次走的是哪一条。
-fn settled_job_facts(
-    store: &SqliteRuntimeStore,
-    session: &DaemonSessionId,
-    wanted: &[String],
-) -> Vec<SessionJobFact> {
-    // 上限在取数这一层也兜一次：HTTP 入口已按 JOB_FACT_MAX_IDS 截断，
-    // 但这条路径也可能被别的调用方直接调，扫描代价不能交给调用方自律。
-    let wanted: std::collections::HashSet<&str> = wanted
-        .iter()
-        .take(JOB_FACT_MAX_IDS)
-        .map(String::as_str)
-        .filter(|id| !id.is_empty())
-        .collect();
-    if wanted.is_empty() {
+/// 会话历史页只展示活动中的后台任务：不再从 SQLite 投影或事件日志回放已结束历史，
+/// 既避免历史僵尸行占位，也省掉打开会话时的历史作业排序查询。
+pub(super) fn active_session_jobs_payload(
+    axon_root: &Path,
+    session_id: &str,
+) -> Vec<serde_json::Value> {
+    let store = runtime_store(axon_root);
+    let Ok(session_id) = DaemonSessionId::new(session_id.trim()) else {
         return Vec::new();
-    }
-    if let Some(facts) = projected_settled_facts(store, session, &wanted) {
-        return facts;
-    }
-    // 复用本次请求已经开着的运行态连接：为一次点名再开一条连接只是白付一次开销。
-    let path = store.event_log(session).path();
-    if !path.exists() {
+    };
+    let Ok(record) = store.get_session(&session_id) else {
         return Vec::new();
-    }
-    let mut facts: Vec<SessionJobFact> = Vec::new();
-    let mut pending = wanted.len();
-    // 倒序扫描：同一个作业取最近一次收口，早先的重试记录不再覆盖。
-    let _ = axon_eventlog::read_tail_scan(&path, JOB_FACT_TAIL_FRAMES, |record| {
-        if record.event_type.as_str() != "job_completed" {
-            return true;
-        }
-        let Some(job_id) = record
-            .payload
-            .get("jobId")
-            .and_then(serde_json::Value::as_str)
-        else {
-            return true;
-        };
-        if !wanted.contains(job_id) || facts.iter().any(|fact| fact.job_id == job_id) {
-            return true;
-        }
-        collect_job_fact(record, &mut facts);
-        pending = pending.saturating_sub(1);
-        pending > 0
-    });
-    facts
-}
-
-/// 投影读法：单次只读快照连接判定水位并读取作业清单。
-///
-/// 投影追平且水位已推进（或会话本身无事件）时，即使 `jobs` 为空也代表真实事实，
-/// 不再退回 2000 帧事件日志尾扫；仅在投影落后或旧库未初始化水位时回源日志。
-fn projected_settled_facts(
-    store: &SqliteRuntimeStore,
-    session: &DaemonSessionId,
-    wanted: &std::collections::HashSet<&str>,
-) -> Option<Vec<SessionJobFact>> {
-    let snapshot = store.session_facts_snapshot(session).ok().flatten()?;
-    if !snapshot.current {
-        return None;
-    }
-    if snapshot.jobs.is_empty()
-        && snapshot.watermark.unwrap_or(0) == 0
-        && snapshot.last_event_sequence > 0
-    {
-        return None;
-    }
-    Some(
-        snapshot
-            .jobs
-            .into_iter()
-            .filter(|row| row.status.is_some() && wanted.contains(row.job_id.as_str()))
-            .take(JOB_FACT_MAX_IDS)
-            .collect(),
-    )
+    };
+    let runtime = JobRuntime::global();
+    let mut active = runtime.pending_jobs(session_id.as_str());
+    active.extend(runtime.pending_jobs(&record.current_run_id));
+    active.sort_unstable_by_key(|job| job.id);
+    active.dedup_by_key(|job| job.id);
+    active
+        .into_iter()
+        .map(|job| {
+            serde_json::json!({
+                "jobId": job.id.0.to_string(),
+                "kind": job.producer.as_str(),
+                "label": job.label,
+                "startedAtMs": job.started_at_ms,
+                "status": "running",
+            })
+        })
+        .collect()
 }
 
 /// 某条车道上仍在运行的后台作业名册。
-///
-/// `settled_ids` 是界面点名要收口事实的那些作业（它手上有行、但名册已不再持有的）。
-/// 名册本身只回答「还持有谁」，收口事实另给一份，两者因此不会互相冒充。
 pub(super) fn session_jobs_payload(
     axon_root: &Path,
     session_id: &str,
-    settled_ids: &[String],
 ) -> Result<serde_json::Value, String> {
     let session_id = session_id.trim();
     if session_id.is_empty() {
@@ -132,7 +59,7 @@ pub(super) fn session_jobs_payload(
     let store = runtime_store(axon_root);
     let session_id =
         DaemonSessionId::new(session_id).map_err(|error| format!("车道标识非法：{error:?}"))?;
-    let (job_ids, settled) = match store.get_session(&session_id) {
+    let job_ids = match store.get_session(&session_id) {
         /*
          * 归属判据必须与停止入口同源（`owner_matches_session`）：Shell 工具把会话身份
          * 写进作业的 `owner_id`，运行窗口只是同一会话的换窗标识。只按窗口查会让名册
@@ -144,27 +71,17 @@ pub(super) fn session_jobs_payload(
             ids.extend(runtime.pending_job_ids(&record.current_run_id));
             ids.sort_unstable();
             ids.dedup();
-            let job_ids = ids
-                .into_iter()
+            ids.into_iter()
                 .map(|id| id.0.to_string())
-                .collect::<Vec<_>>();
-            // 还在名册里的作业不谈收口：它在跑的耗时由界面按秒走。
-            let asked = settled_ids
-                .iter()
-                .filter(|id| !job_ids.contains(id))
-                .cloned()
-                .collect::<Vec<_>>();
-            let settled = settled_job_facts(&store, &session_id, &asked);
-            (job_ids, settled)
+                .collect::<Vec<_>>()
         }
-        Err(RuntimeStoreError::NotFound(_)) => (Vec::new(), Vec::new()),
+        Err(RuntimeStoreError::NotFound(_)) => Vec::new(),
         Err(error) => return Err(format!("读取车道运行会话失败：{error:?}")),
     };
     Ok(serde_json::json!({
         "sessionId": session_id,
         "epoch": axon_agent_runtime::job_runtime::runtime_epoch(),
         "jobIds": job_ids,
-        "settled": settled,
     }))
 }
 

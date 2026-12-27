@@ -1,7 +1,7 @@
 /*
- * 后台作业相关的 IPC：停止、活作业名册（含收口事实）与输出增量。
+ * 后台作业相关的 IPC：停止、活作业名册与输出增量。
  *
- * 三件事回答同一张作业面板：还能不能停、还有谁在跑、它跑了多久、它输出了什么。
+ * 三件事回答同一张作业面板：还能不能停、还有谁在跑、它输出了什么。
  * 它们共用一份事实源（网关的作业注册表与输出归档），因此单独成篇，
  * `ipc.ts` 只把它整体转出去，调用方仍然只从 `ipc` 取后端能力。
  */
@@ -13,17 +13,9 @@ import type { JobStopReceipt, SessionJobsRoster } from './types';
 export const conversationStopJob = (sessionId: string, jobId: string): Promise<JobStopReceipt> =>
   call('conversation_stop_job', { sessionId, jobId });
 
-/**
- * 读取一条车道上仍在运行的后台作业名册。
- *
- * `settledJobIds` 是界面手上有行、名册却已不再持有的那些作业：同一次往返顺带取回
- * 它们的收口事实（后端实测耗时与终态），因此「跑了多久」不必再另建一条通道。
- */
-export const conversationSessionJobs = (
-  sessionId: string,
-  settledJobIds: readonly string[] = [],
-): Promise<SessionJobsRoster> =>
-  call('conversation_session_jobs', { sessionId, settled: [...settledJobIds] });
+/** 读取一条车道上仍在运行的后台作业名册。 */
+export const conversationSessionJobs = (sessionId: string): Promise<SessionJobsRoster> =>
+  call('conversation_session_jobs', { sessionId });
 
 /** 后台作业输出的一页：网关按字节游标增量给出。 */
 export interface JobOutputStream {

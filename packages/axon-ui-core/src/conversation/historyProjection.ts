@@ -320,7 +320,7 @@ export function sessionJobRows(jobs: readonly SessionJobFact[] | undefined): Job
   if (jobs === undefined || jobs.length === 0) return [];
   return jobs.map((job) => ({
     id: `session-job:${job.jobId}`,
-    command: job.kind ?? '',
+    command: job.label ?? job.kind ?? '',
     status: job.status ?? 'running',
     output: '',
     durationMs: job.elapsedMs ?? null,

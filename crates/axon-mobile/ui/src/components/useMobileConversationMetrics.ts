@@ -19,7 +19,6 @@ export interface UseMobileConversationMetricsInput {
   contextSnapshot: HeaderMetricsInput['contextSnapshot'];
   sessionCumulative: HeaderMetricsInput['sessionCumulative'];
   lspActiveCount: number;
-  plan: HeaderMetricsInput['plan'];
   goalCount: number;
   goalRunningCount: number;
   subagentCount: number;
@@ -41,7 +40,6 @@ export function useMobileConversationMetrics({
   contextSnapshot,
   sessionCumulative,
   lspActiveCount,
-  plan,
   goalCount,
   goalRunningCount,
   subagentCount,
@@ -81,14 +79,12 @@ export function useMobileConversationMetrics({
       sessionCumulative,
       firstTokenAvgMs: sessionGeneration.firstTokenAvgMs,
       generationTpsX10: sessionGeneration.generationTpsX10,
-      plan,
       lspActiveCount,
     }),
     [
       working,
       turns.length,
       sessionCumulative,
-      plan,
       lspActiveCount,
       modelLabel,
       reasoningEffort,

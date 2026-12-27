@@ -475,6 +475,8 @@ export interface SessionJobFact {
   jobId: string;
   /** 作业类型（shell / subagent 等）；只有终态事件时为空串。 */
   kind?: string;
+  /** 作业可读标签（命令或委派标题）；活跃作业快照由内存注册表直出。 */
+  label?: string;
   /** 启动时刻（Unix 毫秒）。 */
   startedAtMs?: number | null;
   /** 终态名称；只有启动事件时缺省，界面按「在跑」呈现。 */
@@ -567,8 +569,6 @@ export interface SessionJobsRoster {
   epoch: string;
   /** 仍在运行的作业标识。 */
   jobIds: string[];
-  /** 界面点名要的已收口作业事实；网关没点名时为空。 */
-  settled?: SessionJobFact[];
 }
 
 /** 子代理名册的两种视图；定义在 `subagentTypes.ts`，这里原样再导出。 */

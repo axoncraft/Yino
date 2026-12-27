@@ -24,10 +24,7 @@ import {
 } from './callControlStore';
 import { formatCallClock, useCallPhase } from './callStream';
 import { MicrophoneOffIcon } from './mobileIcons';
-import {
-  parsePlanProgressRatio,
-  resolveMobileIslandState,
-} from './mobileIslandModel';
+import { resolveMobileIslandState } from './mobileIslandModel';
 import { PhoneHandsetIcon } from './MobileIncomingCall';
 
 export interface MobileCompanionIslandProps {
@@ -82,7 +79,6 @@ const EMPTY_TURN_PROGRESS: TurnProgressSnapshot = {
   working: false,
   stage: null,
   detail: null,
-  planProgress: null,
   startedAtMs: null,
   canInterrupt: false,
   lastReplyPreview: null,
@@ -261,7 +257,6 @@ const MobileProgressIslandCard: React.FC<{
 
   if (state === null || state.kind !== 'progress') return null;
 
-  const ratio = parsePlanProgressRatio(state.planProgress);
   const subtitle = state.detail ?? state.title;
   return (
     <div className="relative z-20 shrink-0 bg-canvas px-3 pt-1.5 pb-1">
@@ -293,29 +288,10 @@ const MobileProgressIslandCard: React.FC<{
             <div className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-text-primary">
               <StateDot state="ongoing" tone="accent" />
               <span className="truncate">{state.stage}</span>
-              {state.planProgress !== null && (
-                <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-[10px] leading-none font-medium text-text-secondary tabular-nums">
-                  {state.planProgress}
-                </span>
-              )}
             </div>
             <div className="truncate text-[11px] leading-[15px] text-text-secondary">
               {subtitle}
             </div>
-            {ratio !== null && (
-              <div
-                aria-hidden="true"
-                className="mt-1.5 h-[2.5px] w-full overflow-hidden rounded-full bg-surface-sunken"
-              >
-                <div
-                  className="h-full w-full origin-left rounded-full bg-focus"
-                  style={{
-                    transform: `scaleX(${ratio.toFixed(3)})`,
-                    transition: 'transform 220ms var(--ease-spring-smooth)',
-                  }}
-                />
-              </div>
-            )}
           </div>
           <span className="inline-flex shrink-0 items-center gap-0.5 text-[12px] font-medium text-text-secondary">
             <span>查看</span>

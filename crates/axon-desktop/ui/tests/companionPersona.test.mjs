@@ -432,7 +432,6 @@ test('deriveTurnProgress extracts active tool, reasoning, streaming reply, plan 
   });
   assert.equal(toolProgress.stage, '执行命令');
   assert.equal(toolProgress.detail, '检查当前仓库变更');
-  assert.equal(toolProgress.planProgress, '1/3');
   assert.equal(toolProgress.canInterrupt, true);
 
   const replyProgress = deriveTurnProgress({

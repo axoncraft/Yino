@@ -312,7 +312,6 @@ fn header_bar_metrics(state: &AgentTuiState) -> HeaderBarMetrics {
         session_tokens: state.session_token_total(),
         session_elapsed_ms,
         session_cache_hit_basis_points: state.session_cache_hit_basis_points(),
-        plan_progress: state.plan_progress(),
         lsp_active_count: state.lsp_active_count(),
         first_token_avg_ms: generation.first_token_avg_ms,
         generation_tps_x10: generation.generation_tps_x10,

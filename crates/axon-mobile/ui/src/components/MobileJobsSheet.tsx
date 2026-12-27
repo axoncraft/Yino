@@ -3,7 +3,6 @@ import { formatDurationPadded } from '@axon/ui-core/conversation/format';
 import { jobElapsedMs, type JobRow } from '@axon/ui-core/conversation/transcript';
 import { jobDotState, jobRowConclusion } from '@axon/ui-core/components/conversation/jobRowStatus';
 import { useJobLedger, type JobLedger } from '@axon/ui-core/components/conversation/useJobLedger';
-import type { SessionJobFact } from '@axon/ui-core/types';
 import { EmptyState, Panel, StateDot, Text } from '@axon/ui-core/components/ui/surfaces';
 import type { InspectorPlacement } from '../layout/inspectorPlacement';
 import { MobileInspectorHost } from './MobileInspectorHost';
@@ -48,16 +47,14 @@ const JobCard: React.FC<{
   nowMs: number;
   expanded: boolean;
   running: boolean;
-  status: string;
   live: boolean;
-  fact: SessionJobFact | null;
   onToggle: () => void;
-}> = ({ job, sessionId, nowMs, expanded, running, status, live, fact, onToggle }) => {
-  const effectiveExitCode = fact?.exitCode ?? job.exitCode;
-  const durationMs = jobElapsedMs(job, running, nowMs, fact?.elapsedMs ?? null);
+}> = ({ job, sessionId, nowMs, expanded, running, live, onToggle }) => {
+  const effectiveExitCode = job.exitCode;
+  const durationMs = jobElapsedMs(job, running, nowMs, null);
   const durationText = durationMs === null ? null : formatDurationPadded(durationMs);
   const conclusion = jobRowConclusion({
-    status,
+    status: job.status,
     exitCode: effectiveExitCode,
     live,
     stoppedReason: null,
@@ -79,7 +76,7 @@ const JobCard: React.FC<{
         className="w-full min-h-[52px] px-3 py-2.5 flex items-center gap-2.5 text-left transition-colors duration-100 hover:bg-hover mobile-pressable"
         onClick={onToggle}
       >
-        <StateDot state={jobDotState(status, { running, stopped: false })} />
+        <StateDot state={jobDotState(job.status, { running, stopped: false })} />
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-text-primary" title={job.command}>
           {job.command}
         </span>
@@ -138,9 +135,7 @@ const JobGroup: React.FC<{
             nowMs={nowMs}
             expanded={expandedId === key}
             running={ledger.running(job)}
-            status={ledger.statusOf(job)}
             live={ledger.isLive(job)}
-            fact={ledger.factOf(job)}
             onToggle={() => onToggle(key)}
           />
         );
@@ -149,7 +144,7 @@ const JobGroup: React.FC<{
   </section>
 );
 
-/** 移动端当前会话后台任务清单：只读分组查看，行内可展开最近输出。 */
+/** 移动端当前会话后台任务清单：只读查看活动中的任务，行内可展开最近输出。 */
 export const MobileJobsSheet: React.FC<MobileJobsSheetProps> = ({
   open,
   placement = 'sheet',
@@ -161,17 +156,11 @@ export const MobileJobsSheet: React.FC<MobileJobsSheetProps> = ({
   const ledger = useJobLedger({ jobs, sessionId, enabled: open });
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const groups = useMemo(() => {
-    const running: JobRow[] = [];
-    const ended: JobRow[] = [];
-    for (const job of ledger.ordered) {
-      (ledger.running(job) ? running : ended).push(job);
-    }
-    running.sort(byStartedAtDesc);
-    ended.sort(byStartedAtDesc);
-    return { running, ended };
-  }, [ledger.ordered, ledger.running]);
-  const hasRunning = groups.running.length > 0;
+  const runningJobs = useMemo(
+    () => [...ledger.active].sort(byStartedAtDesc),
+    [ledger.active],
+  );
+  const hasRunning = runningJobs.length > 0;
 
   useEffect(() => {
     if (!open) setExpandedId(null);
@@ -186,32 +175,19 @@ export const MobileJobsSheet: React.FC<MobileJobsSheetProps> = ({
 
   return (
     <MobileInspectorHost open={open} placement={placement} onClose={onClose} title="后台任务">
-      {ledger.ordered.length === 0 ? (
+      {!hasRunning ? (
         <EmptyState title="暂无后台任务" />
       ) : (
         <div className="space-y-4 pb-2">
-          {groups.running.length > 0 && (
-            <JobGroup
-              label="运行中"
-              jobs={groups.running}
-              sessionId={sessionId}
-              nowMs={nowMs}
-              expandedId={expandedId}
-              ledger={ledger}
-              onToggle={(key) => setExpandedId((current) => (current === key ? null : key))}
-            />
-          )}
-          {groups.ended.length > 0 && (
-            <JobGroup
-              label="已结束"
-              jobs={groups.ended}
-              sessionId={sessionId}
-              nowMs={nowMs}
-              expandedId={expandedId}
-              ledger={ledger}
-              onToggle={(key) => setExpandedId((current) => (current === key ? null : key))}
-            />
-          )}
+          <JobGroup
+            label="运行中"
+            jobs={runningJobs}
+            sessionId={sessionId}
+            nowMs={nowMs}
+            expandedId={expandedId}
+            ledger={ledger}
+            onToggle={(key) => setExpandedId((current) => (current === key ? null : key))}
+          />
         </div>
       )}
     </MobileInspectorHost>

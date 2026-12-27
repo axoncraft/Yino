@@ -2,7 +2,7 @@
 
 use crate::app_shell::context_snapshot::AgentTuiContextSnapshot;
 use crate::r#loop::agent_tui::{
-    AgentTuiConfigStatus, AgentTuiModelCatalogItem, AgentTuiPlanProgress, AgentTuiRunOverrides,
+    AgentTuiConfigStatus, AgentTuiModelCatalogItem, AgentTuiRunOverrides,
     AgentTuiTokenUsage, display_units,
     runtime_identity::{SessionRunModel, display_model, effective_model},
 };
@@ -38,7 +38,6 @@ pub(crate) struct HeaderBarMetrics {
     pub(crate) session_elapsed_ms: u64,
     /// 整条会话的累计缓存命中率（basis points）；还没有输入观测时为空。
     pub(crate) session_cache_hit_basis_points: Option<u16>,
-    pub(crate) plan_progress: Option<AgentTuiPlanProgress>,
     pub(crate) lsp_active_count: usize,
     pub(crate) first_token_avg_ms: Option<u64>,
     pub(crate) generation_tps_x10: Option<u64>,
@@ -155,9 +154,6 @@ impl HeaderBarViewModel {
                 short_metric("速率", format_tokens_per_second_x10(generation_tps_x10)),
             ));
         }
-        if let Some(progress) = plan_progress_value(metrics.plan_progress) {
-            primary.push(HeaderBarSegment::new(HeaderBarSegmentKind::Plan, progress));
-        }
         if metrics.lsp_active_count > 0 {
             primary.push(HeaderBarSegment::new(
                 HeaderBarSegmentKind::Lsp,
@@ -230,7 +226,6 @@ pub(crate) enum HeaderBarSegmentKind {
     FirstToken,
     GenerationRate,
     Reasoning,
-    Plan,
     Lsp,
 }
 
@@ -245,8 +240,7 @@ impl HeaderBarSegmentKind {
             | Self::Elapsed
             | Self::FirstToken
             | Self::GenerationRate
-            | Self::Reasoning
-            | Self::Plan => HeaderBarPriority::P2,
+            | Self::Reasoning => HeaderBarPriority::P2,
             Self::ReplaySnapshot | Self::ReplayInput | Self::Lsp => HeaderBarPriority::P3,
         }
     }
@@ -415,13 +409,6 @@ fn format_tokens_per_second_x10(value: u64) -> String {
     } else {
         format!("{}.{value_mod} tok/s", value / 10, value_mod = value % 10)
     }
-}
-
-/// 头部计划段：只在还有步骤没收口时出现；全部完成后整段退场。
-fn plan_progress_value(progress: Option<AgentTuiPlanProgress>) -> Option<String> {
-    let progress = progress?;
-    (progress.completed < progress.total)
-        .then(|| short_metric("计划", format!("{}/{}", progress.completed, progress.total)))
 }
 
 fn compact_text(text: &str, max_chars: usize) -> String {

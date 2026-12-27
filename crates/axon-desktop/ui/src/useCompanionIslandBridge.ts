@@ -349,7 +349,6 @@ export function useCompanionIslandBridge({
         working: effectiveWorking,
         workingText: effectiveWorkingText,
         workingDetail: null,
-        planProgress: null,
         workingStartedAtMs: null,
         canInterrupt: false,
         lastReplyPreview: null,
@@ -365,7 +364,6 @@ export function useCompanionIslandBridge({
             ...baseSnapshot,
             workingText: live.working && live.stage ? live.stage : baseSnapshot.workingText,
             workingDetail: live.working ? live.detail : null,
-            planProgress: live.working ? live.planProgress : null,
             workingStartedAtMs: live.working ? live.startedAtMs : null,
             canInterrupt: live.working ? live.canInterrupt : false,
             lastReplyPreview: !baseSnapshot.working ? live.lastReplyPreview : null,
@@ -422,7 +420,6 @@ export function useCompanionIslandBridge({
             ...base,
             workingText: live.working && live.stage ? live.stage : base.workingText,
             workingDetail: live.working ? live.detail : null,
-            planProgress: live.working ? live.planProgress : null,
             workingStartedAtMs: live.working ? live.startedAtMs : null,
             canInterrupt: live.working ? live.canInterrupt : false,
             lastReplyPreview: !base.working ? live.lastReplyPreview : null,
@@ -436,7 +433,7 @@ export function useCompanionIslandBridge({
 
     const unsubscribe = subscribeTurnProgress((next) => {
       turnProgressRef.current = next;
-      const stageKey = `${next.sessionId ?? ''}:${next.working ? 1 : 0}:${next.stage ?? ''}:${next.planProgress ?? ''}:${next.canInterrupt ? 1 : 0}`;
+      const stageKey = `${next.sessionId ?? ''}:${next.working ? 1 : 0}:${next.stage ?? ''}:${next.canInterrupt ? 1 : 0}`;
       if (stageKey !== lastStageKey) {
         lastStageKey = stageKey;
         flush();

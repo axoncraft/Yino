@@ -46,8 +46,8 @@ pub use producer::{
     JobTerminalKind,
 };
 pub use registry::{
-    JobId, JobOutput, JobRuntime, JobStatus, JobTail, bounded_job_label, job_reference,
-    runtime_epoch,
+    JobId, JobOutput, JobRuntime, JobStatus, JobTail, PendingJobSnapshot, bounded_job_label,
+    job_reference, runtime_epoch,
 };
 pub use shell_producer::JobSpec;
 pub use subagent_producer::{

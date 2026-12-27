@@ -13,10 +13,6 @@ fn header_bar_view_model_orders_product_status_fields_by_priority() {
         cwd: "E:/zbg/axon-code".to_owned(),
         session_id: Some("019eead4-7469-7130-ad0b-47d4ec1a87a4".to_owned()),
         continue_last: false,
-        plan_progress: Some(AgentTuiPlanProgress {
-            completed: 1,
-            total: 3,
-        }),
         lsp_active_count: 2,
         ..HeaderBarMetrics::default()
     };
@@ -353,10 +349,6 @@ fn header_bar_view_model_renders_generation_performance_after_context() {
         token_usage: AgentTuiTokenUsage::new(10, 0, 0, 40, 0),
         first_token_avg_ms: Some(8_000),
         generation_tps_x10: Some(400),
-        plan_progress: Some(AgentTuiPlanProgress {
-            completed: 1,
-            total: 3,
-        }),
         lsp_active_count: 2,
         ..HeaderBarMetrics::default()
     };
@@ -372,7 +364,6 @@ fn header_bar_view_model_renders_generation_performance_after_context() {
                 segment.kind,
                 HeaderBarSegmentKind::FirstToken
                     | HeaderBarSegmentKind::GenerationRate
-                    | HeaderBarSegmentKind::Plan
                     | HeaderBarSegmentKind::Lsp
             )
         })
@@ -383,31 +374,7 @@ fn header_bar_view_model_renders_generation_performance_after_context() {
         [
             (HeaderBarSegmentKind::FirstToken, "首字 8s"),
             (HeaderBarSegmentKind::GenerationRate, "速率 40 tok/s"),
-            (HeaderBarSegmentKind::Plan, "计划 1/3"),
             (HeaderBarSegmentKind::Lsp, "LSP 2"),
         ]
-    );
-}
-
-#[test]
-fn header_bar_hides_plan_segment_once_every_step_is_completed() {
-    let config = AgentTuiConfigStatus::new("openai", "gpt-5", "已认证");
-    let metrics = HeaderBarMetrics {
-        plan_progress: Some(AgentTuiPlanProgress {
-            completed: 2,
-            total: 2,
-        }),
-        ..HeaderBarMetrics::default()
-    };
-
-    let model =
-        HeaderBarViewModel::from_sources(&config, &AgentTuiRunOverrides::default(), &metrics, &[]);
-
-    assert!(
-        !model
-            .primary
-            .iter()
-            .any(|segment| segment.kind == HeaderBarSegmentKind::Plan),
-        "计划全部完成后指标条不再保留计划段"
     );
 }

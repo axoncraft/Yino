@@ -181,8 +181,7 @@ fn segment_style(segment: &HeaderBarSegment) -> Style {
             | HeaderBarSegmentKind::ReplayInput
             | HeaderBarSegmentKind::Elapsed
             | HeaderBarSegmentKind::FirstToken
-            | HeaderBarSegmentKind::GenerationRate
-            | HeaderBarSegmentKind::Plan,
+            | HeaderBarSegmentKind::GenerationRate,
             _,
         ) => HINT_STYLE,
         (HeaderBarSegmentKind::Reasoning, _) => syntax_role_style(
@@ -199,7 +198,7 @@ mod tests {
     use super::*;
     use crate::app_shell::header_bar::{HeaderBarMetrics, HeaderBarStatus};
     use crate::r#loop::agent_tui::{
-        AgentTuiConfigStatus, AgentTuiPlanProgress, AgentTuiRunOverrides, AgentTuiTokenUsage,
+        AgentTuiConfigStatus, AgentTuiRunOverrides, AgentTuiTokenUsage,
     };
 
     #[test]
@@ -397,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn header_bar_keeps_plan_after_rate_when_rate_wraps() {
+    fn header_bar_keeps_generation_rate_after_first_token_when_rate_wraps() {
         let config_status = AgentTuiConfigStatus::new("openai", "gpt-4o", "已认证");
         let overrides = AgentTuiRunOverrides::default();
         let header = HeaderBar {
@@ -408,10 +407,6 @@ mod tests {
                     cwd: "E:/work".to_owned(),
                     first_token_avg_ms: Some(5_530),
                     generation_tps_x10: Some(15_336),
-                    plan_progress: Some(AgentTuiPlanProgress {
-                        completed: 1,
-                        total: 3,
-                    }),
                     ..HeaderBarMetrics::default()
                 },
                 models: &[],
@@ -428,9 +423,7 @@ mod tests {
             .filter(|segment| {
                 matches!(
                     segment.kind,
-                    HeaderBarSegmentKind::FirstToken
-                        | HeaderBarSegmentKind::GenerationRate
-                        | HeaderBarSegmentKind::Plan
+                    HeaderBarSegmentKind::FirstToken | HeaderBarSegmentKind::GenerationRate
                 )
             })
             .map(|segment| segment.kind)
@@ -440,11 +433,9 @@ mod tests {
             [
                 HeaderBarSegmentKind::FirstToken,
                 HeaderBarSegmentKind::GenerationRate,
-                HeaderBarSegmentKind::Plan,
             ]
         );
         assert!(second.iter().any(|segment| segment.text.contains("速率 ")));
-        assert!(second.iter().any(|segment| segment.text.contains("计划 ")));
     }
 
     fn buffer_text(buffer: &Buffer) -> String {

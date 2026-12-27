@@ -199,12 +199,9 @@ pub fn conversation_stop_job(session_id: String, job_id: String) -> Result<JobSt
 ///
 /// 网关不可达或响应无效时返回中文原因。
 #[tauri::command(async)]
-pub fn conversation_session_jobs(
-    session_id: String,
-    settled: Option<Vec<String>>,
-) -> Result<SessionJobsRoster, String> {
+pub fn conversation_session_jobs(session_id: String) -> Result<SessionJobsRoster, String> {
     android_tls::wait_ready();
-    session_jobs::session_jobs(&session_id, &settled.unwrap_or_default())
+    session_jobs::session_jobs(&session_id)
 }
 
 /// 按字节游标增量读取后台作业输出。

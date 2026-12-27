@@ -7,7 +7,7 @@ import { cumulativeCacheHitBasisPoints, type SessionCumulative } from '@axon/ui-
 import { MetricUsageCard, type MetricUsageBarSegment, type MetricUsageRow } from '@axon/ui-core/components/conversation/MetricUsageCard';
 import { Modal } from '@axon/ui-core/components/ui/modal';
 import { Panel, Text } from '@axon/ui-core/components/ui/surfaces';
-import { ChevronDownIcon, ClockIcon, DatabaseIcon, GaugeIcon, ListIcon, RingIcon, ToolIcon } from '@axon/ui-core/icons';
+import { ChevronDownIcon, ClockIcon, DatabaseIcon, GaugeIcon, RingIcon, ToolIcon } from '@axon/ui-core/icons';
 import { registerBackHandler, triggerHaptic } from '../layout/nativeBridge';
 import type { MobileWindowClass } from '../layout/windowClass';
 import { formatMobileContextSummary, pickMetricsSummaryForLayout } from './mobileMetricsSummary';
@@ -30,7 +30,6 @@ const SHORT_METRIC_LABELS: Record<string, string> = {
   cacheHit: '缓存命中率',
   firstToken: '首字延迟',
   generationRate: '生成速率',
-  plan: '计划',
   lsp: 'LSP',
   // 剩余上下文与推理统计也会出现在分段里；缺映射时回落成英文 kind，界面必须全中文。
   remaining: '剩余',
@@ -163,7 +162,6 @@ export const MobileMetricsBar: React.FC<MobileMetricsBarProps> = ({
                 {seg.kind === 'elapsed' && <ClockIcon size={12} />}
                 {seg.kind === 'firstToken' && <ClockIcon size={12} />}
                 {seg.kind === 'generationRate' && <GaugeIcon size={12} />}
-                {seg.kind === 'plan' && <ListIcon size={12} />}
                 {seg.kind === 'lsp' && <ToolIcon size={12} />}
                 <span>
                   {seg.kind === 'context'

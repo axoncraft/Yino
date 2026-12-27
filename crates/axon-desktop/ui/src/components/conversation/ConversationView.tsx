@@ -355,14 +355,13 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
     sessionCumulative: conversation.sessionCumulative,
     firstTokenAvgMs: sessionGeneration.firstTokenAvgMs,
     generationTpsX10: sessionGeneration.generationTpsX10,
-    plan: conversation.state.plan,
     lspActiveCount: conversation.state.lspActiveCount,
   };
 
   /*
    * 交接之前，顶部这一行也保持上一屏。
    *
-   * 指标条的各段里有六段（上下文、首字、速率、耗时、计划、LSP）以及右侧的后台任务与
+   * 指标条的各段里有五段（上下文、首字、速率、耗时、LSP）以及右侧的后台任务与
    * 子代理入口，都是从投影里派生的；投影一空它们就整排消失再整排长回来，比正文的空档
    * 更显眼。输入坞的状态行同理：它一变高，正文视口也跟着抖一下。
    */

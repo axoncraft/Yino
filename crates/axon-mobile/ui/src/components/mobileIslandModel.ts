@@ -11,7 +11,7 @@ import type { MobileNavSection } from './MobileNavDrawer';
  * 1. 通话最小化悬浮条（call）：用户主动收成微岛时最高优先，支持一键静音、挂断或还原全屏；
  * 2. 跨会话待确认提问（question）：非当前正在查看的会话有待答提问时亮琥珀点，一键直达速答；
  * 3. 应用内活态消息横幅（alert）：展示完成/待确认结果并可直达会话，6.5 秒自动收口且支持上滑关闭；
- * 4. 跨页后台运行进度（progress）：离开运行会话浏览其他页面或会话时展示实时阶段与计划进度。
+ * 4. 跨页后台运行进度（progress）：离开运行会话浏览其他页面或会话时展示实时阶段。
  */
 
 export interface PendingQuestionHit {
@@ -46,7 +46,6 @@ export type MobileIslandState =
       title: string;
       stage: string;
       detail: string | null;
-      planProgress: string | null;
       runningCount: number;
     }
   | {
@@ -181,7 +180,6 @@ export function resolveMobileIslandState(
       title: matched?.session.title || '后台会话运行中',
       stage: input.turnProgress.stage || '正在推进',
       detail: input.turnProgress.detail,
-      planProgress: input.turnProgress.planProgress,
       runningCount: Math.max(1, runningElsewhere.length),
     };
   }
@@ -199,21 +197,9 @@ export function resolveMobileIslandState(
           ? `${runningElsewhere.length} 个会话运行中`
           : '后台执行中',
       detail: lead.workspace.name,
-      planProgress: null,
       runningCount: runningElsewhere.length,
     };
   }
 
   return null;
-}
-
-/** 根据计划步骤文本（如 "2/5"）计算进度条横向缩放比例（0.08..1）。 */
-export function parsePlanProgressRatio(planProgress: string | null): number | null {
-  if (planProgress === null) return null;
-  const match = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(planProgress);
-  if (match === null) return null;
-  const done = Number(match[1]);
-  const total = Number(match[2]);
-  if (!Number.isFinite(done) || !Number.isFinite(total) || total <= 0) return null;
-  return Math.max(0.08, Math.min(1, done / total));
 }

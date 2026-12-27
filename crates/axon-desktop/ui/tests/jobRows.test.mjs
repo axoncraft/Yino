@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { jobRowOf, jobElapsedMs } from '../src/conversation/transcript/derive.ts';
-import { settlementAskOf } from '../src/conversation/jobRoster.ts';
 import { conversationReducer } from '../src/conversation/transcript/reducer.ts';
 import { INITIAL_CONVERSATION } from '../src/conversation/transcript/state.ts';
 import { activeJobCount, activeJobSnapshotKey, shouldPollLiveJobs } from '../src/conversation/runtimeFacts.ts';
@@ -124,53 +123,6 @@ const ledgerRow = (overrides = {}) => ({
     jobStatus: 'running',
     fullOutputAvailable: true,
     ...overrides,
-});
-
-test('收口事实只点名「已离开名册且还没有实测耗时」的作业', () => {
-    const row = ledgerRow();
-    const ask = (overrides = {}) =>
-        settlementAskOf({
-            jobs: [row],
-            live: new Set(),
-            asked: new Set(),
-            ...overrides,
-        });
-
-    // 正常该问：名册已不再持有、又没有实测耗时。
-    assert.deepEqual(ask().ids, ['7']);
-    assert.deepEqual(ask().rows.map((item) => item.id), ['cell-1']);
-    // 还在名册里：它在跑，耗时由界面按秒走。
-    assert.deepEqual(ask({ live: new Set(['7']) }).ids, []);
-    // 已经问过：不再重复发请求。
-    assert.deepEqual(ask({ asked: new Set(['7']) }).ids, []);
-    // 历史清单自带实测耗时：不重复问后端。
-    assert.deepEqual(ask({ jobs: [ledgerRow({ durationMs: 61_000 })] }).ids, []);
-    // 前台命令与交互式会话没有作业标识，不进这张面板的点名。
-    assert.deepEqual(ask({ jobs: [ledgerRow({ jobId: null })] }).ids, []);
-});
-
-test('作业标识重用只认最后一行，超出上限的留给下一拍', () => {
-    // 进程重启后标识从 1 重计：同一个 7 同时对应上一代的死行与这一代的活行。
-    const stale = ledgerRow({ id: 'cell-old', jobId: '7' });
-    const current = ledgerRow({ id: 'cell-new', jobId: '7', startedAtMs: 9_000 });
-    const asked = new Set();
-    const first = settlementAskOf({ jobs: [stale, current], live: new Set(), asked });
-    assert.deepEqual(first.ids, ['7']);
-    assert.deepEqual(first.rows.map((row) => row.id), ['cell-new']);
-
-    // 上限截断：只发前两条，没发出去的不许标记成已问过；从新到旧挑，
-    // 用户刚看完的那几条先拿到读数。
-    const many = ['1', '2', '3'].map((jobId) => ledgerRow({ id: `cell-${jobId}`, jobId }));
-    const limited = settlementAskOf({ jobs: many, live: new Set(), asked: new Set(), limit: 2 });
-    assert.deepEqual(limited.ids, ['3', '2']);
-    assert.equal(limited.rows.length, 2);
-    // 下一拍接着补：已问过的排除后只剩最旧那一条。
-    const next = settlementAskOf({
-        jobs: many,
-        live: new Set(),
-        asked: new Set(['3', '2']),
-    });
-    assert.deepEqual(next.ids, ['1']);
 });
 
 test('六个终态词都有中文文案，异常终态共用错误档', () => {

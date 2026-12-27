@@ -45,7 +45,6 @@ function baseInput(overrides = {}) {
         sessionCumulative: cumulative(),
         firstTokenAvgMs: 100,
         generationTpsX10: 100,
-        plan: { completed: 1, total: 3 },
         lspActiveCount: 2,
         ...overrides,
     };
@@ -59,7 +58,7 @@ function auxKinds(input) {
     return cluster(input, 'aux').segments.map((segment) => segment.kind);
 }
 
-test('静息态没有身份簇，LSP 与计划固定在指标条末尾', () => {
+test('静息态没有身份簇，LSP 固定在指标条末尾', () => {
     const clusters = headerClusters(baseInput());
 
     assert.deepEqual(
@@ -67,7 +66,7 @@ test('静息态没有身份簇，LSP 与计划固定在指标条末尾', () => {
         ['session', 'performance', 'aux'],
         '指标条不写工作区路径，静息时身份簇整簇不占位',
     );
-    assert.deepEqual(auxKinds(baseInput()), ['lsp', 'plan']);
+    assert.deepEqual(auxKinds(baseInput()), ['lsp']);
 });
 
 test('MCP 台数与技能条数不再进指标条：它们已搬到侧栏连接行', () => {
@@ -75,8 +74,8 @@ test('MCP 台数与技能条数不再进指标条：它们已搬到侧栏连接�
 
     assert.deepEqual(
         auxKinds(input),
-        ['lsp', 'plan'],
-        '辅助簇只剩 LSP 与计划，档案、MCP 与技能读数归侧栏底栏',
+        ['lsp'],
+        '辅助簇只剩 LSP，档案、MCP 与技能读数归侧栏底栏',
     );
 });
 
@@ -117,7 +116,6 @@ test('首屏没有会变的读数时，指标条整行不占位', () => {
         contextSnapshot: null,
         firstTokenAvgMs: null,
         generationTpsX10: null,
-        plan: null,
         lspActiveCount: 0,
     });
 
@@ -191,18 +189,5 @@ test('快照为 null 时上下文整段不占位，不显示旧值也不显示 0
         session.segments.some((segment) => segment.text.includes('0/')),
         false,
         '不得出现任何以 0 开头的占用读数',
-    );
-});
-
-test('计划全部完成后指标条不再保留计划段', () => {
-    assert.deepEqual(
-        auxKinds(baseInput({ plan: { completed: 3, total: 3 } })),
-        ['lsp'],
-        '计划 3/3 已收口，辅助簇只留 LSP',
-    );
-    assert.deepEqual(
-        auxKinds(baseInput({ plan: { completed: 0, total: 0 } })),
-        ['lsp'],
-        '没有步骤的空计划不占位',
     );
 });

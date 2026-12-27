@@ -429,7 +429,10 @@ fn build_page(
         "hasMore": has_more,
         "nextCursor": next_cursor,
         // 重开会话时据此还原标题栏的作业读数。
-        "jobs": facts.jobs,
+        "jobs": super::workbench_http_session_jobs::active_session_jobs_payload(
+            axon_root,
+            session_id,
+        ),
         "sessionUsage": session_usage,
         "sessionElapsedMs": session_elapsed_ms,
         "sessionPlan": session_plan,

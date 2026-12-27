@@ -3,7 +3,6 @@ import { ChevronRightIcon, StopIcon } from '../../icons';
 import { formatDurationUnits } from '../../conversation/format';
 import { jobElapsedMs, type JobRow } from '../../conversation/transcript';
 import { isActiveJob } from '../../conversation/runtimeFacts';
-import type { SessionJobFact } from '../../types';
 import { StateDot } from '../ui/surfaces';
 import { DisclosureRow } from './DisclosureRow';
 import { ABNORMAL_TERMINAL, jobDotState, jobRowConclusion } from './jobRowStatus';
@@ -243,13 +242,6 @@ export interface JobLineProps {
   stopping: boolean;
   /** 本秒的采样时刻；在跑的行据此走高。 */
   nowMs: number;
-  /**
-   * 后端给出的收口事实（真实耗时、终态与退出码）。
-   *
-   * 启动快照只说明「作业被发起」，作业自己的结局由它回答；没有这份事实的行
-   * 一律不猜：不画耗时，也不假装自己知道它怎么收口的。
-   */
-  fact: SessionJobFact | null;
   onToggle: () => void;
   onStop: (job: JobRow) => void;
 }
@@ -264,21 +256,14 @@ export const JobLine: React.FC<JobLineProps> = ({
   armed,
   stopping,
   nowMs,
-  fact,
   onToggle,
   onStop,
 }) => {
   const running = live && isActiveJob(job.status) && stoppedReason === null;
   // 认得出作业的行都能展开看输出：在跑的行随时开始输出，跑完的行归档仍可读。
   const observable = running || job.output.length > 0 || job.jobId !== null;
-  /*
-   * 在跑的作业还没有结局：收口事实（可能来自上一代同名作业，作业标识在进程重启后
-   * 从 1 重计）一律不套到这一行上，否则会出现「转圈 + 红色 exit N」的自相矛盾。
-   */
-  const settled = running ? null : fact;
-  // 收口事实给出的终态优先于启动快照：它才是这条作业真实的结局。
-  const effectiveStatus = settled?.status ?? job.status;
-  const effectiveExitCode = settled === null ? job.exitCode : (settled.exitCode ?? null);
+  const effectiveStatus = job.status;
+  const effectiveExitCode = job.exitCode;
   // 行尾结论（文案 / 危险色 / 是否只是「后端已不再持有」）在 `jobRowStatus` 里判定，可被单测钉住。
   const conclusion = jobRowConclusion({
     status: effectiveStatus,
@@ -292,7 +277,7 @@ export const JobLine: React.FC<JobLineProps> = ({
   const liveDetail = statusText === '运行中' ? null : statusText;
   const duration = (
     <Duration
-      durationMs={elapsedOf(job, running, nowMs, settled?.elapsedMs ?? null)}
+      durationMs={elapsedOf(job, running, nowMs, null)}
       running={running}
     />
   );

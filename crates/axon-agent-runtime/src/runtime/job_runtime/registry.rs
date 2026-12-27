@@ -62,6 +62,19 @@ const JOB_KILLED_STATUS_ERROR: &str = "Job 已进入终态";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct JobId(pub u64);
 
+/// 仍在运行中的后台作业只读快照，供网关首屏载荷与活名册直出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingJobSnapshot {
+    /// 作业标识。
+    pub id: JobId,
+    /// 生产者类型（shell / subagent）。
+    pub producer: JobProducerKind,
+    /// 作业可读标签（命令或委派标题）。
+    pub label: String,
+    /// 启动时刻（Unix 毫秒）。
+    pub started_at_ms: u64,
+}
+
 impl fmt::Display for JobId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}", self.0)
@@ -400,6 +413,15 @@ impl JobRuntime {
     /// 当前 owner 范围内未终态的作业 ID；按 ID 升序返回，供 pre-final 守卫判定。
     #[must_use]
     pub fn pending_job_ids(&self, owner: &str) -> Vec<JobId> {
+        self.pending_jobs(owner)
+            .into_iter()
+            .map(|job| job.id)
+            .collect()
+    }
+
+    /// 当前 owner 范围内未终态的作业只读快照；按 ID 升序返回。
+    #[must_use]
+    pub fn pending_jobs(&self, owner: &str) -> Vec<PendingJobSnapshot> {
         let snapshot = self
             .jobs
             .lock()
@@ -409,15 +431,19 @@ impl JobRuntime {
             .collect::<Vec<_>>();
         let mut pending = snapshot
             .into_iter()
-            .filter(|(_, job)| {
+            .filter_map(|(id, job)| {
                 let job = job
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                job.owner_id == owner && job.terminal.is_none()
+                (job.owner_id == owner && job.terminal.is_none()).then(|| PendingJobSnapshot {
+                    id,
+                    producer: job.producer,
+                    label: job.label.clone(),
+                    started_at_ms: job.started_at_ms,
+                })
             })
-            .map(|(id, _)| id)
             .collect::<Vec<_>>();
-        pending.sort_unstable();
+        pending.sort_unstable_by_key(|job| job.id);
         pending
     }
 

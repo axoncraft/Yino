@@ -5,7 +5,7 @@ import type { TurnState } from './transcript/state';
  * 会话实时运行进展投影与非响应式轻总线（专为桌面灵动岛服务）。
  *
  * - `deriveTurnProgress` 为纯函数，直接复用 `transcript/derive` 的阶段判据，
- *   把「思考中 / 正在执行哪个工具及意图 / 正在回复的实时节选 / 计划进度 / 可中断位」
+ *   把「思考中 / 正在执行哪个工具及意图 / 正在回复的实时节选 / 可中断位」
  *   提取成极轻量快照；
  * - 通过模块级 pub/sub 总线投递给 `useCompanionIslandBridge`，流式输出期间完全不触发
  *   `App.tsx` 与侧栏重渲染，零额外网络请求。
@@ -18,8 +18,6 @@ export interface TurnProgressSnapshot {
   stage: string | null;
   /** 实时细节摘要（正在调用的工具意图/命令，或流式正文/思考尾部节选）。 */
   detail: string | null;
-  /** 计划步骤进度（如「2/4」）。 */
-  planProgress: string | null;
   /** 本轮开始时间戳（毫秒），供灵动岛本地渲染实时耗时。 */
   startedAtMs: number | null;
   /** 当前会话是否允许原位中断。 */
@@ -69,22 +67,6 @@ function cleanSnippet(raw: string, maxChars: number, fromTail = false): string |
   return `${chars.slice(0, maxChars).join('').trimEnd()}…`;
 }
 
-function extractPlanProgress(turn: TurnState): string | null {
-  for (let i = turn.cells.length - 1; i >= 0; i -= 1) {
-    const cell = turn.cells[i];
-    if (cell.role === 'plan' && cell.steps.length > 0) {
-      let done = 0;
-      for (const step of cell.steps) {
-        if (step.status === 'done' || step.status === 'completed') done += 1;
-      }
-      if (done < cell.steps.length) {
-        return `${done}/${cell.steps.length}`;
-      }
-    }
-  }
-  return null;
-}
-
 function extractLastReplyPreview(turns: readonly TurnState[]): string | null {
   for (let t = turns.length - 1; t >= 0; t -= 1) {
     const cells = turns[t].cells;
@@ -113,7 +95,6 @@ export function deriveTurnProgress(params: {
       working: false,
       stage: null,
       detail: null,
-      planProgress: null,
       startedAtMs: null,
       canInterrupt: false,
       lastReplyPreview: null,
@@ -129,7 +110,6 @@ export function deriveTurnProgress(params: {
       working: false,
       stage: null,
       detail: null,
-      planProgress: null,
       startedAtMs: null,
       canInterrupt: false,
       lastReplyPreview: extractLastReplyPreview(turns),
@@ -138,10 +118,8 @@ export function deriveTurnProgress(params: {
 
   let stage: string | null = null;
   let detail: string | null = null;
-  let planProgress: string | null = null;
 
   if (runningTurn !== null) {
-    planProgress = extractPlanProgress(runningTurn);
     let activeTool: Extract<TurnState['cells'][number], { role: 'tool' }> | null = null;
     let activeReasoning: Extract<TurnState['cells'][number], { role: 'reasoning' }> | null = null;
     let latestAssistant: Extract<TurnState['cells'][number], { role: 'assistant' }> | null = null;
@@ -177,7 +155,6 @@ export function deriveTurnProgress(params: {
     working: true,
     stage,
     detail,
-    planProgress,
     startedAtMs: runningTurn?.startedAtMs ?? null,
     canInterrupt: canInterrupt && !loadingHistory,
     lastReplyPreview: null,
@@ -191,7 +168,6 @@ const EMPTY_PROGRESS: TurnProgressSnapshot = {
   working: false,
   stage: null,
   detail: null,
-  planProgress: null,
   startedAtMs: null,
   canInterrupt: false,
   lastReplyPreview: null,
@@ -206,7 +182,6 @@ function sameProgress(a: TurnProgressSnapshot, b: TurnProgressSnapshot): boolean
     a.working === b.working &&
     a.stage === b.stage &&
     a.detail === b.detail &&
-    a.planProgress === b.planProgress &&
     a.startedAtMs === b.startedAtMs &&
     a.canInterrupt === b.canInterrupt &&
     a.lastReplyPreview === b.lastReplyPreview

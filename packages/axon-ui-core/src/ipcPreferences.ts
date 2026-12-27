@@ -49,8 +49,6 @@ export interface IslandRuntimeSyncState {
   workingText: string | null;
   /** 正在执行的工具意图/命令或流式回复实时节选。 */
   workingDetail?: string | null;
-  /** 当前活跃计划进度（如 `2/4`）。 */
-  planProgress?: string | null;
   /** 本轮开始时间戳（毫秒），供灵动岛本地渲染等宽耗时。 */
   workingStartedAtMs?: number | null;
   /** 当前运行轮次是否支持在灵动岛原位停止。 */

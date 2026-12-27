@@ -35,7 +35,6 @@ export const EMPTY_ISLAND_SYNC_STATE: IslandRuntimeSyncState = {
   working: false,
   workingText: null,
   workingDetail: null,
-  planProgress: null,
   workingStartedAtMs: null,
   canInterrupt: false,
   lastReplyPreview: null,

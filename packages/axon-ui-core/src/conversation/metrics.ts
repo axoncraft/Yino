@@ -39,7 +39,6 @@ export type HeaderSegmentKind =
   | 'firstToken'
   | 'generationRate'
   | 'elapsed'
-  | 'plan'
   | 'lsp';
 
 /** 段色调。 */
@@ -91,8 +90,6 @@ export interface HeaderMetricsInput {
   firstTokenAvgMs: number | null;
   /** 最近一轮生成速率，单位 0.1 tok/s。 */
   generationTpsX10: number | null;
-  /** 计划进度。 */
-  plan: { completed: number; total: number } | null;
   /** 活跃 LSP 客户端数。 */
   lspActiveCount: number;
 }
@@ -197,15 +194,6 @@ export function headerSegments(input: HeaderMetricsInput): HeaderSegment[] {
       }
     }
   }
-  // 5 计划：有进度且还有步骤没收口时才出现；全部完成即退场，不把旧结论钉在指标条上。
-  if (input.plan !== null && input.plan.total > 0 && input.plan.completed < input.plan.total) {
-    segments.push({
-      kind: 'plan',
-      text: shortMetric('计划', `${input.plan.completed}/${input.plan.total}`),
-      icon: 'list',
-      tone: 'default',
-        });
-  }
   // 7 首字。
   if (input.firstTokenAvgMs !== null) {
     segments.push({
@@ -245,7 +233,6 @@ const CLUSTER_OF: Record<HeaderSegmentKind, HeaderClusterKind> = {
   cacheHit: 'session',
   context: 'session',
   remaining: 'session',
-  plan: 'aux',
   lsp: 'aux',
   firstToken: 'performance',
   generationRate: 'performance',
@@ -257,7 +244,7 @@ const CLUSTER_OF: Record<HeaderSegmentKind, HeaderClusterKind> = {
  * 四簇的关系是「在不在干活 · 这条会话花了多少 · 跑得多快 · 辅助状态」，
  * 因此装不下时整簇收起，而不是从中间把某一簇切成两半。
  * 工作区路径不进指标条：侧栏与窗口标题已经说清楚当前在哪，顶部再写一遍只是重复。
- * LSP 与计划是辅助读数，固定排在最后，窗口不够时先让位；MCP 台数与技能条数属
+ * LSP 是辅助读数，固定排在最后，窗口不够时先让位；MCP 台数与技能条数属
  * 「这台机器上挂着什么」，由侧栏底栏的连接行常驻承载，不占指标条。
  */
 export function headerClusters(input: HeaderMetricsInput): HeaderCluster[] {

@@ -427,11 +427,6 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
                       ? '后台服务未连接'
                       : syncState.sessionTitle || syncState.workspaceName || '随时待命'}
                 </span>
-                {syncState.working && syncState.planProgress && (
-                  <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-micro tabular-nums text-text-secondary hairline border-border-hairline leading-none">
-                    计划 {syncState.planProgress}
-                  </span>
-                )}
               </div>
 
               {syncState.working && (

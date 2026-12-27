@@ -12,7 +12,6 @@ import {
   ChecklistIcon,
   ClockIcon,
   GaugeIcon,
-  ListIcon,
   DatabaseIcon,
   RingIcon,
   ToolIcon,
@@ -23,7 +22,7 @@ import { SessionUsagePopover } from './SessionUsagePopover';
 /*
  * 主区域顶部指标条。
  *
- * 四簇按语义排开：身份（在不在干活）、预算（会话累计、上下文与缓存）、性能（首字、速率、耗时）、辅助（LSP 与计划）。
+ * 四簇按语义排开：身份（在不在干活）、预算（会话累计、上下文与缓存）、性能（首字、速率、耗时）、辅助（LSP）。
  * 此前是十段用「·」连成一条，装不下就从中间硬裁，读起来像一串调试输出。
  *
  * 簇与簇之间用一个圆点分隔，不画竖线：一条从头到脚的竖线会随读数长短左右挪，把一行
@@ -83,8 +82,6 @@ function metricIcon(segment: HeaderSegment, contextPercent: number | null): Reac
       return <ClockIcon size={size} className="shrink-0" />;
     case 'gauge':
       return <GaugeIcon size={size} className="shrink-0" />;
-    case 'list':
-      return <ListIcon size={size} className="shrink-0" />;
     // LSP 是代码结构层面的能力：用尖括号比井号更像「代码本身」。
     case 'lsp':
       return <ToolIcon size={size} className="shrink-0" />;

@@ -46,11 +46,9 @@ fn claim_backfill_attempt(axon_root: &Path, session_id: &str, watermark: u64) ->
 /// 会话级事实的兜底尾扫最多回看的帧数。
 ///
 /// 权威来源是会话级事实投影（`session_plan` / `session_job`），这里只服务两种边缘：投影
-/// 水位落后于事件水位，以及投影里还一条会话级事实都没有。两者都是「最近才发生过什么」的
-/// 问题，因此与作业名册同一档窗口即可。旧口径是两万帧，那正是冷启动被拖成秒级的原因：
-/// 停止条件要求两类作业各凑满 64 条，真实会话几乎凑不满，于是每次都扫满整个预算。
-const SESSION_FACT_TAIL_FRAMES: usize =
-    super::super::workbench_http_session_jobs::JOB_FACT_TAIL_FRAMES;
+/// 水位落后于事件水位，以及投影里还一条会话级事实都没有。旧口径是两万帧，那正是冷启动
+/// 被拖成秒级的原因：停止条件要求两类作业各凑满 64 条，真实会话几乎凑不满，于是每次都扫满整个预算。
+const SESSION_FACT_TAIL_FRAMES: usize = 2_000;
 
 /// 补一页历史的事件面事实：会话级事实优先取投影，逐轮有界尾扫，再为仍然缺失的轮次定向补帧。
 pub(super) fn fill(
