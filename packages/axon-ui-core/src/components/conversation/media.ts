@@ -73,3 +73,34 @@ const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/;
 export function isAbsoluteMediaPath(value: string): boolean {
   return ABSOLUTE.test(value.trim());
 }
+
+/** 横向媒体货架的三类等高泳道：视觉（图/视频）、音频、下载附件。 */
+export type MediaShelfLane = 'visual' | 'audio' | 'attachment';
+
+/** 把目标后缀映射到货架泳道，保证同一排卡片高度基线一致。 */
+export function shelfLaneOf(destination: string): MediaShelfLane {
+  const media = mediaKindOf(destination);
+  if (media === 'audio') return 'audio';
+  if (media === 'video') return 'visual';
+  if (attachmentKindOf(destination) !== null) return 'attachment';
+  return 'visual';
+}
+
+/** 按泳道分组且保留每类泳道在原文中首次出现的顺序。 */
+export function groupMediaShelfLanes<T extends { destination: string }>(
+  items: readonly T[],
+): { lane: MediaShelfLane; items: T[] }[] {
+  const buckets = new Map<MediaShelfLane, T[]>();
+  const order: MediaShelfLane[] = [];
+  for (const item of items) {
+    const lane = shelfLaneOf(item.destination);
+    let list = buckets.get(lane);
+    if (list === undefined) {
+      list = [];
+      buckets.set(lane, list);
+      order.push(lane);
+    }
+    list.push(item);
+  }
+  return order.map((lane) => ({ lane, items: buckets.get(lane) ?? [] }));
+}

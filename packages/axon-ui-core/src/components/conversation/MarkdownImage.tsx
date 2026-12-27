@@ -1,5 +1,5 @@
 import React from 'react';
-import { ImageLightbox } from './ImageLightbox';
+import { ImageLightbox, type LightboxGalleryItem } from './ImageLightbox';
 import { acquireFirstImage, type ImageHandle } from './imageSources';
 import { imagePathCandidates } from './localImage';
 
@@ -59,7 +59,12 @@ export const MarkdownImage: React.FC<{
   /** 本地路径的候选写法；远程图片为空数组。 */
   candidates: string[];
   alt: string;
-}> = ({ destination, candidates, alt }) => {
+  /** 展示形态：独立块级图片，或横向货架内的等宽定高卡片。 */
+  variant?: 'standalone' | 'shelf';
+  /** 共享的图片灯箱画廊与当前下标；由横向货架注入。 */
+  gallery?: LightboxGalleryItem[];
+  galleryIndex?: number;
+}> = ({ destination, candidates, alt, variant = 'standalone', gallery, galleryIndex }) => {
   const anchor = React.useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = React.useState(false);
   const [source, setSource] = React.useState<string | null>(null);
@@ -136,6 +141,23 @@ export const MarkdownImage: React.FC<{
   }, [candidateKey, destination, visible]);
 
   if (failed) {
+    if (variant === 'shelf') {
+      return (
+        <span
+          ref={anchor}
+          role="img"
+          aria-label={alt.length > 0 ? `图片无法显示：${alt}` : '图片无法显示'}
+          title={destination}
+          className="flex h-full w-full flex-col items-center justify-center gap-1.5 rounded-xl bg-surface-sunken px-3 text-center hairline border-border-hairline text-text-tertiary"
+        >
+          <BrokenImageIcon size={20} />
+          <span className="text-meta">图片无法显示</span>
+          {alt.length > 0 && (
+            <span className="max-w-full truncate text-meta text-text-secondary">{alt}</span>
+          )}
+        </span>
+      );
+    }
     /*
      * 读不出来时给一张明确的破图占位，而不是把说明文字混进正文。
      *
@@ -161,6 +183,17 @@ export const MarkdownImage: React.FC<{
   }
 
   if (source === null) {
+    if (variant === 'shelf') {
+      return (
+        <span
+          ref={anchor}
+          role="status"
+          className="flex h-full w-full items-center justify-center rounded-xl bg-surface-sunken text-meta text-text-tertiary hairline border-border-hairline"
+        >
+          图片加载中
+        </span>
+      );
+    }
     return (
       <span
         ref={anchor}
@@ -174,6 +207,46 @@ export const MarkdownImage: React.FC<{
 
   return (
     <span ref={anchor} className="contents">
+      {variant === 'shelf' ? (
+        <>
+          <button
+            type="button"
+            title={alt.length > 0 ? `${alt}（点击放大）` : '放大查看'}
+            aria-label={alt.length > 0 ? `放大查看 ${alt}` : '放大查看图片'}
+            onClick={() => setOpen(true)}
+            className="group flex h-full w-full cursor-zoom-in flex-col overflow-hidden rounded-xl bg-surface text-left hairline border-border-hairline transition-[transform,opacity] duration-150 ease-out active:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
+          >
+            <span className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden bg-surface-sunken">
+              <img
+                src={source}
+                alt={alt}
+                data-axon-save-image={destination}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-contain transition-transform duration-200 ease-out group-hover:scale-[1.02]"
+              />
+            </span>
+            {alt.length > 0 && (
+              <span className="w-full shrink-0 truncate px-2.5 py-1.5 text-meta text-text-secondary hairline-t border-border-hairline">
+                {alt}
+              </span>
+            )}
+          </button>
+          {open && (
+            <ImageLightbox
+              source={source}
+              alt={alt}
+              gallery={gallery}
+              initialIndex={galleryIndex}
+              onClose={() => {
+                setOpen(false);
+              }}
+            />
+          )}
+        </>
+      ) : (
+        <>
       <button
         type="button"
         title="放大查看"
@@ -200,6 +273,8 @@ export const MarkdownImage: React.FC<{
             setOpen(false);
           }}
         />
+      )}
+        </>
       )}
     </span>
   );

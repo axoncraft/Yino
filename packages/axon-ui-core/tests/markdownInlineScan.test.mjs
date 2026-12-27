@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   parseLinkToken,
   parseStandaloneLink,
+  parseStandaloneMediaBlock,
+  parseStandaloneMediaLine,
   scanInline,
 } from '../src/components/conversation/markdownInlineScan.ts';
 
@@ -35,4 +37,37 @@ test('scanInline distinguishes images from links and keeps emphasis scanning mon
       ['code', '`代码`'],
     ],
   );
+});
+
+test('parseStandaloneMediaLine parses multiple media items and angle-bracket paths', () => {
+  assert.deepEqual(
+    parseStandaloneMediaLine('![封面](<E:/My Docs/a (1).png>)  ![配音](C:/out/voice.mp3)'),
+    [
+      { alt: '封面', destination: 'E:/My Docs/a (1).png' },
+      { alt: '配音', destination: 'C:/out/voice.mp3' },
+    ],
+  );
+  assert.deepEqual(
+    parseStandaloneMediaLine('![封面](C:/out/a.png "主视觉")'),
+    [{ alt: '封面', destination: 'C:/out/a.png' }],
+  );
+});
+
+test('parseStandaloneMediaLine rejects prose or plain links mixed with media', () => {
+  assert.equal(parseStandaloneMediaLine('看这里：![封面](a.png)'), null);
+  assert.equal(parseStandaloneMediaLine('![封面](a.png) 以上是预览'), null);
+  assert.equal(parseStandaloneMediaLine('[文件](a.apk)'), null);
+  assert.equal(parseStandaloneMediaLine('![](  )'), null);
+});
+
+test('parseStandaloneMediaBlock flattens non-empty media lines across blank lines in order', () => {
+  assert.deepEqual(
+    parseStandaloneMediaBlock('![图1](a.png)\n\n![片1](b.mp4) ![包1](c.apk)\n'),
+    [
+      { alt: '图1', destination: 'a.png' },
+      { alt: '片1', destination: 'b.mp4' },
+      { alt: '包1', destination: 'c.apk' },
+    ],
+  );
+  assert.equal(parseStandaloneMediaBlock('![图1](a.png)\n\n中间一段说明'), null);
 });

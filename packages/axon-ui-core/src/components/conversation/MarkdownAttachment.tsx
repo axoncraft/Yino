@@ -1,7 +1,9 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { isDesktopHost, isNativeHost } from '../../backend';
 import { downloadAttachment, attachmentMediaUrl } from '../../ipc';
 import { DownloadIcon, OpenInAppIcon } from '../../icons';
+import { Z_MODAL } from './chatChrome';
 import { isAbsoluteMediaPath } from './media';
 
 /*
@@ -61,7 +63,9 @@ export const MarkdownAttachment: React.FC<{
   alt: string;
   /** 打开现有文件预览；本地附件由 Markdown 渲染层注入。 */
   onPreview?: () => void;
-}> = ({ destination, candidates, alt, onPreview }) => {
+  /** 展示形态：独立卡片占满可用宽（封顶 440px），货架内等宽填满卡片槽。 */
+  variant?: 'standalone' | 'shelf';
+}> = ({ destination, candidates, alt, onPreview, variant = 'standalone' }) => {
   const candidateKey = candidates.join('\u0000');
   const candidatesRef = React.useRef(candidates);
   candidatesRef.current = candidates;
@@ -104,6 +108,15 @@ export const MarkdownAttachment: React.FC<{
       dispose?.();
     };
   }, [menuOpen, nativePath, useNativeDownload]);
+
+  React.useEffect(() => {
+    if (!menuOpen || downloading) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [menuOpen, downloading]);
   const fileName = fileNameOf(destination);
   const extension = extensionOfName(fileName);
   const extLabel = extension.toUpperCase().slice(0, 8) || '文件';
@@ -204,36 +217,32 @@ export const MarkdownAttachment: React.FC<{
 
   const canDownload = useNativeDownload ? nativePath !== null : readyUrl !== null;
   const meta = [extLabel, sizeLabel].filter(Boolean).join(' · ');
+  const displayTitle = alt.length > 0 ? alt : fileName;
+  const subtitle =
+    alt.length > 0 && alt !== fileName
+      ? fileName
+      : canPreview
+        ? '可预览或下载'
+        : '点击下载';
+  const actionLabel = canPreview ? '查看' : '下载';
 
-  return (
-    <>
-      <span className="my-1 inline-flex max-w-full items-center gap-2 rounded-xl border border-border-hairline bg-surface-sunken px-3 py-2 align-middle">
-        <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-primary">
-          {extLabel}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-sm text-text-primary" title={destination}>
-          {alt.length > 0 ? alt : fileName}
-        </span>
-        <button
-          type="button"
-          onClick={() => void openMenu()}
-          className="shrink-0 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-white"
-        >
-          附件
-        </button>
-      </span>
-
-      {menuOpen && (
-        <span className="fixed inset-0 z-50 flex items-end justify-center bg-scrim p-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] backdrop-blur-[2px] sm:items-center">
-          <span
-            role="dialog"
-            aria-modal="true"
-            aria-label="附件"
-            className="flex w-full max-w-sm flex-col rounded-2xl bg-surface p-4 shadow-lg hairline border-border-hairline"
-          >
+  const dialog = menuOpen ? (
+    <div
+      onClick={() => {
+        if (!downloading) setMenuOpen(false);
+      }}
+      className={`fixed inset-0 ${Z_MODAL} flex items-end justify-center bg-scrim p-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] sm:items-center`}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="附件"
+        onClick={(event) => event.stopPropagation()}
+        className="flex w-full max-w-sm flex-col rounded-2xl bg-surface p-4 shadow-lg hairline border-border-hairline"
+      >
             <div className="flex min-w-0 flex-col gap-0.5 pb-3">
-              <span className="text-sm font-semibold text-text-primary">附件</span>
-              <span className="break-all text-xs text-text-primary">{fileName}</span>
+              <span className="text-sm font-semibold text-text-primary">{displayTitle}</span>
+              <span className="break-all text-xs text-text-secondary">{fileName}</span>
               {meta.length > 0 && <span className="text-xs text-text-tertiary">{meta}</span>}
             </div>
             {failureReason !== null && (
@@ -289,9 +298,45 @@ export const MarkdownAttachment: React.FC<{
             >
               取消
             </button>
+      </div>
+    </div>
+  ) : null;
+
+  return (
+    <>
+      <button
+        type="button"
+        title={displayTitle}
+        aria-label={`${actionLabel}附件：${displayTitle}`}
+        onClick={() => void openMenu()}
+        className={`surface-precision-panel flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left cursor-pointer transition-[transform,opacity] duration-150 ease-out hover:opacity-95 active:scale-[0.985] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40 ${
+          variant === 'shelf' ? 'h-full w-full min-h-[68px]' : 'my-1 w-full max-w-[440px] min-h-[68px]'
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface-sunken hairline border-border-hairline px-1 text-[10px] font-semibold tracking-wide text-text-primary"
+        >
+          {extLabel}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-sm font-semibold text-text-primary">
+            {displayTitle}
+          </span>
+          <span className="truncate text-meta text-text-secondary">
+            {subtitle}
           </span>
         </span>
-      )}
+        <span
+          aria-hidden="true"
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-focus-soft px-3 text-meta font-medium text-text-link"
+        >
+          <span>{actionLabel}</span>
+        </span>
+      </button>
+
+      {dialog !== null &&
+        (typeof document === 'undefined' ? dialog : createPortal(dialog, document.body))}
     </>
   );
 };

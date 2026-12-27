@@ -211,3 +211,60 @@ export function parseStandaloneLinkBlock(text: string): StandaloneLink[] | null 
   }
   return links;
 }
+
+/** 独占行/段里的单个媒体或附件标记（图片、音频、视频、可下载附件）。 */
+export interface StandaloneMediaItem {
+  alt: string;
+  destination: string;
+}
+
+/** 从 `![alt](...)` 的括号内文本提取真实目标（支持尖括号路径与可选标题）。 */
+function extractMediaDestination(rawInside: string): string | null {
+  const trimmed = rawInside.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.startsWith('<')) {
+    const close = trimmed.indexOf('>');
+    if (close <= 1) return null;
+    const inner = trimmed.slice(1, close).trim();
+    return inner.length > 0 ? inner : null;
+  }
+  // 去掉末尾空白后的 `"标题"` / `'标题'`，保留路径中可能存在的括号与空格。
+  const withoutTitle = trimmed.replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '').trim();
+  return withoutTitle.length > 0 ? withoutTitle : null;
+}
+
+/**
+ * 整行只包含一个或多个 `![alt](dest)`（项间仅允许空白）时按顺序提取全部项。
+ * 含任意说明文字或非图片记号时返回 null，避免误吞正文。
+ */
+export function parseStandaloneMediaLine(raw: string): StandaloneMediaItem[] | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('![')) return null;
+  const items: StandaloneMediaItem[] = [];
+  let cursor = 0;
+  while (cursor < trimmed.length) {
+    while (cursor < trimmed.length && /\s/.test(trimmed[cursor])) cursor += 1;
+    if (cursor >= trimmed.length) break;
+    if (trimmed[cursor] !== '!' || trimmed[cursor + 1] !== '[') return null;
+    const matched = matchBracketDestAt(trimmed, cursor, true);
+    if (matched === null) return null;
+    const destination = extractMediaDestination(matched.url);
+    if (destination === null) return null;
+    items.push({ alt: matched.label, destination });
+    cursor = matched.end;
+  }
+  return items.length > 0 ? items : null;
+}
+
+/** 整段全部由纯媒体/附件行组成时按顺序拍平返回清单。 */
+export function parseStandaloneMediaBlock(text: string): StandaloneMediaItem[] | null {
+  const lines = text.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+  if (lines.length === 0) return null;
+  const items: StandaloneMediaItem[] = [];
+  for (const line of lines) {
+    const parsed = parseStandaloneMediaLine(line);
+    if (parsed === null) return null;
+    items.push(...parsed);
+  }
+  return items.length > 0 ? items : null;
+}

@@ -15,7 +15,9 @@ import { parseLinkToken, scanInline } from './markdownInlineScan';
 import { ImagePathChip, MarkdownImage } from './MarkdownImage';
 import { MarkdownAttachment } from './MarkdownAttachment';
 import { MarkdownMedia } from './MarkdownMedia';
+import type { LightboxGalleryItem } from './ImageLightbox';
 import { attachmentKindOf, mediaKindOf } from './media';
+import type { StandaloneMediaItem } from './markdownInlineScan';
 import {
   imagePathCandidates,
   imagePathScanCandidates,
@@ -31,7 +33,7 @@ import { needsExternalAppConfirm } from '../../conversation/openWebLink';
  * 图片与文本正文共用同一条解析，因此工作区外的截图也读得出来；解析不出结论时
  * 候选与改动前逐字一致。
  */
-function imageCandidates(path: string, art: MarkdownArt): string[] {
+export function imageCandidates(path: string, art: MarkdownArt): string[] {
   const resolved = art.resolvePath?.(path);
   const cleaned = imagePathCandidates(path);
   if (resolved === undefined || resolved === path || cleaned.includes(resolved)) return cleaned;
@@ -57,13 +59,24 @@ function remoteImageUrl(value: string): string | null {
   return /^https?:\/\//i.test(value) ? value : null;
 }
 
-/** 渲染一个 Markdown 图片节点；后缀决定交给媒体块、附件卡片还是图片。 */
-function renderImage(
-  destination: string,
-  alt: string,
+export interface RenderMediaItemOptions {
+  /** 独立全宽展示（默认）或放进横向货架的等宽卡槽。 */
+  variant?: 'standalone' | 'shelf';
+  /** 视觉泳道共享的图片灯箱画廊。 */
+  gallery?: LightboxGalleryItem[];
+  /** 当前图片在共享画廊中的下标。 */
+  galleryIndex?: number;
+}
+
+/** 渲染一项媒体或附件（`![alt](destination)`）；后缀决定交给播放器、附件卡片还是图片。 */
+export function renderMediaItem(
+  item: StandaloneMediaItem,
   key: string,
   art: MarkdownArt,
+  options: RenderMediaItemOptions = {},
 ): React.ReactNode {
+  const { destination, alt } = item;
+  const variant = options.variant ?? 'standalone';
   const media = mediaKindOf(destination);
   if (media !== null) {
     const mediaPath = localImagePath(art.workspaceRoot, destination);
@@ -71,7 +84,14 @@ function renderImage(
       const remote = remoteImageUrl(destination.trim());
       if (remote === null) return alt;
       return (
-        <MarkdownMedia key={key} kind={media} destination={remote} candidates={[]} alt={alt} />
+        <MarkdownMedia
+          key={key}
+          kind={media}
+          destination={remote}
+          candidates={[]}
+          alt={alt}
+          variant={variant}
+        />
       );
     }
     return (
@@ -81,6 +101,7 @@ function renderImage(
         destination={mediaPath}
         candidates={imageCandidates(mediaPath, art)}
         alt={alt}
+        variant={variant}
       />
     );
   }
@@ -89,7 +110,15 @@ function renderImage(
     if (path === null) {
       const remote = remoteImageUrl(destination.trim());
       if (remote === null) return alt;
-      return <MarkdownAttachment key={key} destination={remote} candidates={[]} alt={alt} />;
+      return (
+        <MarkdownAttachment
+          key={key}
+          destination={remote}
+          candidates={[]}
+          alt={alt}
+          variant={variant}
+        />
+      );
     }
     return (
       <MarkdownAttachment
@@ -98,6 +127,7 @@ function renderImage(
         candidates={imageCandidates(path, art)}
         alt={alt}
         onPreview={art.openFile === undefined ? undefined : () => art.openFile?.(path)}
+        variant={variant}
       />
     );
   }
@@ -113,6 +143,9 @@ function renderImage(
       destination={path}
       candidates={imageCandidates(path, art)}
       alt={alt}
+      variant={variant}
+      gallery={options.gallery}
+      galleryIndex={options.galleryIndex}
     />
   );
 }
@@ -304,7 +337,7 @@ export function renderInline(
     const image = parseImageNode(raw);
     const link = image === null ? parseLinkToken(raw) : null;
     if (image !== null) {
-      nodes.push(renderImage(image.destination, image.alt, key, art));
+      nodes.push(renderMediaItem({ destination: image.destination, alt: image.alt }, key, art));
     } else if (token.kind === 'code') {
       /*
        * 行内代码：12px 等宽、无框柔和胶囊底配深钢蓝墨色（--color-code-ink），

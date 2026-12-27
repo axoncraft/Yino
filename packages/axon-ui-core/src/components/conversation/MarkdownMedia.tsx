@@ -1,6 +1,7 @@
 import React from 'react';
 import { isDesktopHost, isNativeHost } from '../../backend';
 import { attachmentMediaUrl } from '../../ipc';
+import { SpeakerIcon } from '../../icons';
 import { isAbsoluteMediaPath, type MediaKind } from './media';
 
 /*
@@ -37,7 +38,9 @@ export const MarkdownMedia: React.FC<{
   candidates: string[];
   /** Markdown 里的说明文字，用作无障碍标签。 */
   alt: string;
-}> = ({ kind, destination, candidates, alt }) => {
+  /** 展示形态：独立播放器块，或横向货架内的定高卡片。 */
+  variant?: 'standalone' | 'shelf';
+}> = ({ kind, destination, candidates, alt, variant = 'standalone' }) => {
   const anchor = React.useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = React.useState(false);
   const [source, setSource] = React.useState<string | null>(null);
@@ -74,9 +77,7 @@ export const MarkdownMedia: React.FC<{
 
   React.useEffect(() => {
     if (!visible) {
-      setSource(null);
-      setFailed(false);
-      setFailureReason(null);
+      // 一旦加载过就保留地址：横向货架滑出视野再滑回时，正在播放的音视频不会被掐断。
       return undefined;
     }
     let disposed = false;
@@ -150,6 +151,38 @@ export const MarkdownMedia: React.FC<{
   };
 
   if (failed) {
+    if (variant === 'shelf') {
+      return (
+        <span
+          ref={anchor}
+          className="flex h-full w-full flex-col items-start justify-between rounded-xl bg-surface p-3 hairline border-border-hairline"
+        >
+          <span
+            role="img"
+            aria-label={`${kind === 'audio' ? '音频' : '视频'}无法播放：${label}`}
+            className="flex w-full items-center justify-between gap-2 text-meta text-text-tertiary"
+          >
+            <span className="truncate">{kind === 'audio' ? '音频无法播放' : '视频无法播放'}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setFailed(false);
+                setRetry((count) => count + 1);
+              }}
+              className="shrink-0 rounded-md bg-surface-sunken px-2 py-1 text-meta text-text-link hairline border-border-hairline"
+            >
+              重试
+            </button>
+          </span>
+          {failureReason !== null && (
+            <span className="line-clamp-2 text-meta text-text-tertiary">{failureReason}</span>
+          )}
+          {alt.length > 0 && (
+            <span className="w-full truncate text-meta text-text-secondary">{alt}</span>
+          )}
+        </span>
+      );
+    }
     return (
       <span ref={anchor} className="my-3 flex max-w-full flex-col items-start gap-1">
         <span
@@ -180,6 +213,21 @@ export const MarkdownMedia: React.FC<{
   }
 
   if (source === null) {
+    if (variant === 'shelf') {
+      return (
+        <span
+          ref={anchor}
+          role="status"
+          className="flex h-full w-full flex-col justify-between rounded-xl bg-surface p-3 text-meta text-text-tertiary hairline border-border-hairline"
+        >
+          <span className="truncate font-medium text-text-secondary">{label}</span>
+          <span className={`flex w-full items-center rounded-lg bg-surface-sunken px-2.5 text-meta ${kind === 'audio' ? 'h-9' : 'flex-1 mt-2 justify-center'}`}>
+            {kind === 'audio' ? '音频加载中' : '视频加载中'}
+          </span>
+          {kind === 'audio' && <span />}
+        </span>
+      );
+    }
     return (
       <span
         ref={anchor}
@@ -193,6 +241,31 @@ export const MarkdownMedia: React.FC<{
   }
 
   if (kind === 'audio') {
+    if (variant === 'shelf') {
+      return (
+        <span
+          ref={anchor}
+          className="flex h-full w-full flex-col justify-between rounded-xl bg-surface p-3 hairline border-border-hairline"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <SpeakerIcon size={15} className="shrink-0 text-text-link" />
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary" title={label}>
+              {label}
+            </span>
+          </span>
+          <audio
+            controls
+            preload="metadata"
+            src={source}
+            aria-label={label}
+            tabIndex={0}
+            onPlay={(event) => pauseOtherMedia(event.currentTarget)}
+            onError={handleMediaError}
+            className="h-9 w-full min-w-0 max-w-full"
+          />
+        </span>
+      );
+    }
     return (
       <span ref={anchor} className="my-3 block min-h-14 max-w-full">
         <audio
@@ -205,6 +278,34 @@ export const MarkdownMedia: React.FC<{
           onError={handleMediaError}
           className="h-14 w-full max-w-[520px]"
         />
+      </span>
+    );
+  }
+
+  if (variant === 'shelf') {
+    return (
+      <span
+        ref={anchor}
+        className="flex h-full w-full flex-col overflow-hidden rounded-xl bg-surface hairline border-border-hairline"
+      >
+        <span className="flex min-h-0 w-full flex-1 items-center justify-center bg-surface-sunken">
+          <video
+            controls
+            preload="metadata"
+            playsInline
+            src={source}
+            aria-label={label}
+            tabIndex={0}
+            onPlay={(event) => pauseOtherMedia(event.currentTarget)}
+            onError={handleMediaError}
+            className="block h-full w-full object-contain"
+          />
+        </span>
+        {alt.length > 0 && (
+          <span className="w-full shrink-0 truncate px-2.5 py-1.5 text-meta text-text-secondary hairline-t border-border-hairline">
+            {alt}
+          </span>
+        )}
       </span>
     );
   }

@@ -6,10 +6,14 @@ import { renderInline, type MarkdownArt } from './MarkdownInline';
 import { isImagePath } from './localImage';
 import { externalLinkScheme, openWebLink } from '../../conversation/openWebLink';
 import { MarkdownLinkCard } from './MarkdownLinkCard';
+import { MarkdownMediaShelf } from './MarkdownMediaShelf';
 import {
   parseStandaloneLink,
   parseStandaloneLinkBlock,
+  parseStandaloneMediaBlock,
+  parseStandaloneMediaLine,
   type StandaloneLink,
+  type StandaloneMediaItem,
 } from './markdownInlineScan';
 
 /*
@@ -26,14 +30,63 @@ import {
 /** 整段只有一张图片的判据：这种段落自带间距，不再套一层段落下边距。 */
 const IMAGE_BLOCK_HINT = /^\s*!\[[^\]]*\]\([^)]+\)\s*$/;
 
-/** 段落是不是整段只有一张图片。 */
-function isImageOnlyParagraph(text: string): boolean {
-  return IMAGE_BLOCK_HINT.test(text);
-}
-
 /** 列表项是不是整项只有一张图片或一个图片路径。 */
 function isImageOnlyItem(text: string): boolean {
   return IMAGE_BLOCK_HINT.test(text) || isImagePath(text.trim());
+}
+
+/** 列表项内的媒体/附件标记；兼容 `![a](p)` 与裸图片路径。 */
+function listMediaItems(item: string): StandaloneMediaItem[] | null {
+  const parsed = parseStandaloneMediaLine(item);
+  if (parsed !== null) return parsed;
+  const trimmed = item.trim();
+  return isImagePath(trimmed) ? [{ alt: '', destination: trimmed }] : null;
+}
+
+/**
+ * 把连续相邻的纯媒体/附件段落（可隔一个空行）与纯媒体列表合并成媒体块，
+ * 交给横向货架一次排开；中间夹了文字说明时自然分段，保持原文叙述顺序。
+ */
+function groupMediaBlocks(blocks: Block[]): Block[] {
+  const out: Block[] = [];
+  let run: StandaloneMediaItem[] = [];
+  const flushRun = () => {
+    if (run.length === 0) return;
+    out.push({ kind: 'media', text: '', mediaItems: run });
+    run = [];
+  };
+  for (const block of blocks) {
+    if (block.kind === 'paragraph') {
+      const media = parseStandaloneMediaBlock(block.text);
+      if (media !== null) {
+        run = run.concat(media);
+        continue;
+      }
+    }
+    if (block.kind === 'list' && block.taskChecks === undefined) {
+      const items = block.items ?? [];
+      if (items.length > 0) {
+        const collected: StandaloneMediaItem[] = [];
+        let allMedia = true;
+        for (const item of items) {
+          const parsed = listMediaItems(item);
+          if (parsed === null) {
+            allMedia = false;
+            break;
+          }
+          collected.push(...parsed);
+        }
+        if (allMedia && collected.length > 0) {
+          run = run.concat(collected);
+          continue;
+        }
+      }
+    }
+    flushRun();
+    out.push(block);
+  }
+  flushRun();
+  return out;
 }
 
 /** 仅把已登记白名单协议的独占链接提升为卡片，危险或未知协议不渲染成卡片。 */
@@ -52,8 +105,10 @@ function whitelistedStandaloneLinks(text: string): StandaloneLink[] | null {
 }
 
 interface Block {
-  kind: 'paragraph' | 'heading' | 'list' | 'quote' | 'code' | 'table' | 'divider';
+  kind: 'paragraph' | 'heading' | 'list' | 'quote' | 'code' | 'table' | 'divider' | 'media';
   level?: number;
+  /** 横向媒体货架里的媒体/附件项；kind 为 media 时填充。 */
+  mediaItems?: StandaloneMediaItem[];
   language?: string;
   ordered?: boolean;
   items?: string[];
@@ -220,7 +275,7 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = ({
   source,
   streaming = false,
 }) => {
-  const blocks = React.useMemo(() => parseBlocks(source), [source]);
+  const blocks = React.useMemo(() => groupMediaBlocks(parseBlocks(source)), [source]);
   const actions = useConversationActions();
   /*
    * 记录首次挂载或非流式稳态下的块数基线：
@@ -422,8 +477,12 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = ({
         if (block.kind === 'divider') {
           return <hr key={key} className="my-7 border-0 h-hairline bg-border" />;
         }
-        if (isImageOnlyParagraph(block.text)) {
-          return <div key={key} className={enterClass || undefined}>{render(block.text, key)}</div>;
+        if (block.kind === 'media') {
+          return (
+            <div key={key} className={enterClass || undefined}>
+              <MarkdownMediaShelf items={block.mediaItems ?? []} art={art} />
+            </div>
+          );
         }
         const standaloneLinks = whitelistedStandaloneLinks(block.text);
         if (standaloneLinks !== null) {
