@@ -2,8 +2,8 @@
 
 use crate::app_shell::context_snapshot::AgentTuiContextSnapshot;
 use crate::r#loop::agent_tui::{
-    AgentTuiConfigStatus, AgentTuiModelCatalogItem, AgentTuiRunOverrides,
-    AgentTuiTokenUsage, display_units,
+    AgentTuiConfigStatus, AgentTuiModelCatalogItem, AgentTuiRunOverrides, AgentTuiTokenUsage,
+    display_units,
     runtime_identity::{SessionRunModel, display_model, effective_model},
 };
 
