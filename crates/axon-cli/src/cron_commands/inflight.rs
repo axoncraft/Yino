@@ -26,7 +26,7 @@ use super::{
 };
 use crate::run_commands::{
     daemon_interaction_status, daemon_turn_wait_timed_out, interaction_status_in_flight,
-    observe_daemon_interaction,
+    observe_daemon_interaction, rejected_interaction_message,
 };
 
 /// 在途期间保持认领的窗口：到点后重新领取只会再次看到在途行并再次保持。
@@ -37,6 +37,8 @@ const INFLIGHT_OBSERVER_LEASE_MS: u64 = 20 * 60 * 1_000;
 const INFLIGHT_RETRY_BASE: Duration = Duration::from_secs(15);
 /// 重试退避上限：daemon 长时段不可达时每分钟最多打一条告警。
 const INFLIGHT_RETRY_MAX: Duration = Duration::from_secs(300);
+/// 回补终态 `Rejected` 的真实失败原因时使用的短预算，避免阻塞在途观察者。
+const REJECTED_DETAIL_WAIT_LIMIT: Duration = Duration::from_secs(10);
 
 /// 观察者令牌：pid 只能区分进程；同进程内线程长时间停顿后，必须靠令牌挡住重复接管。
 static OBSERVER_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -480,6 +482,12 @@ fn watch_inflight(
 fn observe_step(pending: &CronInflight, config_path: Option<&Path>) -> ObserveStep {
     let interaction_id = pending.interaction.interaction_id.as_str();
     match daemon_interaction_status(interaction_id, config_path) {
+        Ok(Some(InteractionStatus::Rejected)) => {
+            return ObserveStep::Settled(observe_rejected_outcome(
+                &pending.interaction,
+                config_path,
+            ));
+        }
         Ok(status) => {
             if let Some(outcome) = terminal_outcome_from_status(status) {
                 return ObserveStep::Settled(outcome);
@@ -511,19 +519,56 @@ fn observe_step(pending: &CronInflight, config_path: Option<&Path>) -> ObserveSt
     }
 }
 
+fn observe_rejected_outcome(
+    interaction: &InteractionRecord,
+    config_path: Option<&Path>,
+) -> CronAgentOutcome {
+    let observed = observe_daemon_interaction(
+        interaction.clone(),
+        config_path,
+        REJECTED_DETAIL_WAIT_LIMIT,
+        &|| false,
+        None,
+    )
+    .map(|projection| projection.response);
+    rejected_outcome_from_observation(observed)
+}
+
+fn rejected_outcome_from_observation(result: Result<String, String>) -> CronAgentOutcome {
+    match result {
+        Ok(response) => CronAgentOutcome::Failed(rejected_interaction_message(Some(&response))),
+        Err(error) if daemon_turn_wait_timed_out(&error) => CronAgentOutcome::Failed(format!(
+            "{}（回补失败详情超时）",
+            rejected_interaction_message(None)
+        )),
+        Err(error)
+            if error.starts_with("连接 Daemon 事件订阅失败")
+                || error.starts_with("解析 Daemon 事件订阅消息失败")
+                || error.starts_with("Daemon 事件订阅")
+                || error.starts_with("无法确认 Daemon Interaction 状态") =>
+        {
+            CronAgentOutcome::Failed(format!(
+                "{}（回补失败详情失败：{error}）",
+                rejected_interaction_message(None)
+            ))
+        }
+        Err(error) => CronAgentOutcome::Failed(error),
+    }
+}
+
 /// 由 durable 状态直接构成的终态结论；`None` 表示回合仍在推进（Received/Processing）。
 ///
-/// `Understood` 是终态：此时若交给 `observe_daemon_interaction` 等待订阅回放，
-/// 新订阅只会从当前水位往后推事件，不会重放早已写完的 `turn_completed`，观察者
-/// 会把一轮已成功的回合永远当作仍在运行，阻塞该任务的后续触发点。
+/// `Understood` 仍按空正文直接收口，避免在回补失败或无正文时阻塞后续触发点；
+/// `Rejected` 在 `observe_step` 中会先走短预算无游标订阅回补 `turn_completed`
+/// 的真实失败详情，本函数仅在缺少详情时提供统一兜底文案。
 fn terminal_outcome_from_status(status: Option<InteractionStatus>) -> Option<CronAgentOutcome> {
     match status {
         Some(InteractionStatus::Interrupted) => Some(CronAgentOutcome::Interrupted(
             CRON_INTERRUPTED_REASON.to_owned(),
         )),
-        Some(InteractionStatus::Rejected) => Some(CronAgentOutcome::Failed(
-            "Daemon Primary Turn 已拒绝本次 Interaction".to_owned(),
-        )),
+        Some(InteractionStatus::Rejected) => {
+            Some(CronAgentOutcome::Failed(rejected_interaction_message(None)))
+        }
         Some(InteractionStatus::Understood) => Some(CronAgentOutcome::Completed(String::new())),
         None => Some(CronAgentOutcome::Failed(
             "Daemon 已找不到该 Interaction，无法接续观察".to_owned(),
@@ -569,6 +614,46 @@ mod tests {
         assert!(matches!(
             terminal_outcome_from_status(None),
             Some(CronAgentOutcome::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn rejected_outcome_preserves_real_failure_detail_and_never_succeeds() {
+        assert_eq!(
+            rejected_outcome_from_observation(Err(
+                "本轮执行未完成（HTTP 403 pre_consume_token_quota_failed）：token quota is not enough"
+                    .to_owned()
+            )),
+            CronAgentOutcome::Failed(
+                "本轮执行未完成（HTTP 403 pre_consume_token_quota_failed）：token quota is not enough"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            rejected_outcome_from_observation(Ok("旧版失败正文".to_owned())),
+            CronAgentOutcome::Failed("旧版失败正文".to_owned())
+        );
+        assert_eq!(
+            rejected_outcome_from_observation(Ok(String::new())),
+            CronAgentOutcome::Failed(rejected_interaction_message(None))
+        );
+        let timeout = rejected_outcome_from_observation(Err(
+            "整体等待超时：前台等待 Daemon Primary Turn 超时".to_owned(),
+        ));
+        assert!(matches!(
+            timeout,
+            CronAgentOutcome::Failed(ref msg)
+                if msg.contains(&rejected_interaction_message(None))
+                    && msg.contains("回补失败详情超时")
+                    && !msg.contains("回补失败详情失败")
+        ));
+        let subscription_failure = rejected_outcome_from_observation(Err(
+            "连接 Daemon 事件订阅失败：pipe closed".to_owned(),
+        ));
+        assert!(matches!(
+            subscription_failure,
+            CronAgentOutcome::Failed(ref msg)
+                if msg.contains("回补失败详情失败：连接 Daemon 事件订阅失败：pipe closed")
         ));
     }
 }

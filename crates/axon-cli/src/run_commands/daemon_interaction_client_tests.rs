@@ -50,6 +50,186 @@ fn durable_events_restore_wire_output_and_final_response() {
 }
 
 #[test]
+fn failed_turn_completed_returns_http_status_code_and_message() {
+    let session_id = DaemonSessionId::new("failed-session").expect("Session ID");
+    let interaction_id = "failed-interaction";
+    let events = vec![session_event(
+        &session_id,
+        47616,
+        TURN_COMPLETED_EVENT,
+        serde_json::json!({
+            "interactionId": interaction_id,
+            "status": "failed",
+            "response": "本轮执行未完成：token quota is not enough（pre_consume_token_quota_failed）",
+            "failure": {
+                "category": "provider_transport",
+                "code": "pre_consume_token_quota_failed",
+                "httpStatus": 403,
+                "redactedMessage": "token quota is not enough, token remain quota: ¥0.174857, need quota: ¥0.176773"
+            }
+        })
+        .to_string(),
+    )];
+    let mut cursor = None;
+    let mut wire_events = Vec::new();
+
+    let error = collect_events(
+        events,
+        interaction_id,
+        &mut cursor,
+        &mut wire_events,
+        &mut None,
+    )
+    .expect_err("failed turn_completed 不得被当成成功");
+
+    assert_eq!(
+        error,
+        "本轮执行未完成（HTTP 403 pre_consume_token_quota_failed）：token quota is not enough, token remain quota: ¥0.174857, need quota: ¥0.176773"
+    );
+    assert_eq!(cursor.expect("cursor").sequence, 47616);
+}
+
+#[test]
+fn failed_turn_completed_formats_edge_cases_without_losing_tags() {
+    let session_id = DaemonSessionId::new("failed-edge-session").expect("Session ID");
+    let interaction_id = "failed-edge";
+    let cases = [
+        (
+            serde_json::json!({
+                "interactionId": interaction_id,
+                "status": "failed",
+                "response": "本轮执行未完成：上游配额不足",
+                "failure": { "httpStatus": 403, "code": "pre_consume_token_quota_failed" }
+            }),
+            "本轮执行未完成：上游配额不足（HTTP 403 pre_consume_token_quota_failed）",
+        ),
+        (
+            serde_json::json!({
+                "interactionId": interaction_id,
+                "status": "failed",
+                "response": "本轮执行未完成：连接重置"
+            }),
+            "本轮执行未完成：连接重置",
+        ),
+        (
+            serde_json::json!({
+                "interactionId": interaction_id,
+                "status": "failed",
+                "response": ""
+            }),
+            super::super::daemon_subscription_recovery::INTERACTION_REJECTED_MESSAGE,
+        ),
+    ];
+    for (payload, expected) in cases {
+        let mut cursor = None;
+        let mut wire_events = Vec::new();
+        let error = collect_events(
+            vec![session_event(
+                &session_id,
+                1,
+                TURN_COMPLETED_EVENT,
+                payload.to_string(),
+            )],
+            interaction_id,
+            &mut cursor,
+            &mut wire_events,
+            &mut None,
+        )
+        .expect_err("failed turn_completed 必须报错");
+        assert_eq!(error, expected);
+    }
+}
+
+#[test]
+fn interrupted_turn_completed_returns_error_instead_of_success() {
+    let session_id = DaemonSessionId::new("interrupted-session").expect("Session ID");
+    let interaction_id = "interrupted-interaction";
+    let events = vec![session_event(
+        &session_id,
+        9,
+        TURN_COMPLETED_EVENT,
+        serde_json::json!({
+            "interactionId": interaction_id,
+            "status": "interrupted",
+            "response": "本轮已由用户中断。"
+        })
+        .to_string(),
+    )];
+    let mut cursor = None;
+    let mut wire_events = Vec::new();
+
+    let error = collect_events(
+        events,
+        interaction_id,
+        &mut cursor,
+        &mut wire_events,
+        &mut None,
+    )
+    .expect_err("interrupted turn_completed 不得被当成成功");
+    assert_eq!(error, "本轮已由用户中断。");
+}
+
+#[test]
+fn extract_rejected_reason_ignores_other_interactions_and_succeeded_turns() {
+    let session_id = DaemonSessionId::new("extract-session").expect("Session ID");
+    let events = vec![
+        session_event(
+            &session_id,
+            1,
+            TURN_COMPLETED_EVENT,
+            serde_json::json!({
+                "interactionId": "other",
+                "status": "failed",
+                "response": "别的回合失败",
+                "failure": { "httpStatus": 500, "code": "other_error" }
+            })
+            .to_string(),
+        ),
+        session_event(
+            &session_id,
+            2,
+            TURN_COMPLETED_EVENT,
+            serde_json::json!({
+                "interactionId": "target",
+                "response": "成功正文"
+            })
+            .to_string(),
+        ),
+    ];
+    assert_eq!(
+        super::super::daemon_event_cursor::extract_rejected_reason_from_events(&events, "target"),
+        None
+    );
+    let mut with_failed = events;
+    with_failed.push(session_event(
+        &session_id,
+        3,
+        TURN_COMPLETED_EVENT,
+        serde_json::json!({
+            "interactionId": "target",
+            "status": "failed",
+            "response": "本轮执行未完成",
+            "failure": {
+                "httpStatus": 403,
+                "code": "pre_consume_token_quota_failed",
+                "redactedMessage": "token quota is not enough"
+            }
+        })
+        .to_string(),
+    ));
+    assert_eq!(
+        super::super::daemon_event_cursor::extract_rejected_reason_from_events(
+            &with_failed,
+            "target"
+        ),
+        Some(
+            "本轮执行未完成（HTTP 403 pre_consume_token_quota_failed）：token quota is not enough"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
 fn subscription_ready_replay_completes_without_status_polling() {
     let session_id = DaemonSessionId::new("subscription-session").expect("Session ID");
     let mut state = DaemonTurnState::new("subscription-interaction".to_owned(), None);

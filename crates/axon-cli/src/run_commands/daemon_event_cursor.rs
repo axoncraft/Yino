@@ -8,8 +8,14 @@ use axon_protocol::wire::{
 use axon_session::SessionEventRecord;
 use serde::Deserialize;
 
+use super::daemon_subscription_recovery::{
+    INTERACTION_INTERRUPTED_MESSAGE, rejected_interaction_message,
+};
+
 pub(super) const TURN_COMPLETED_EVENT: &str = "turn_completed";
 pub(super) const WIRE_EVENT: &str = "wire_event";
+const TURN_STATUS_FAILED: &str = "failed";
+const TURN_STATUS_INTERRUPTED: &str = "interrupted";
 #[cfg(test)]
 const ASSISTANT_PART_ID: &str = "assistant:daemon-primary";
 #[cfg(test)]
@@ -20,7 +26,23 @@ const ASSISTANT_CORRELATION_ID: &str = "assistant";
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TurnCompletedPayload {
+    #[serde(default)]
     response: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    failure: Option<TurnCompletedFailure>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TurnCompletedFailure {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    redacted_message: Option<String>,
+    #[serde(default)]
+    http_status: Option<u64>,
 }
 
 pub(super) fn collect_events(
@@ -58,12 +80,91 @@ pub(super) fn collect_events(
                 let completed =
                     serde_json::from_str::<TurnCompletedPayload>(&event.payload_json)
                         .map_err(|error| format!("解析 turn_completed 事件失败：{error}"))?;
-                response = Some(completed.response);
+                match completed.status.as_deref() {
+                    Some(TURN_STATUS_FAILED) => {
+                        return Err(format_failed_turn_message(
+                            &completed.response,
+                            completed.failure.as_ref(),
+                        ));
+                    }
+                    Some(TURN_STATUS_INTERRUPTED) => {
+                        return Err(interrupted_turn_message(&completed.response));
+                    }
+                    _ => response = Some(completed.response),
+                }
             }
             _ => {}
         }
     }
     Ok(response)
+}
+
+/// 从一批 replay 事件中提取指定 Interaction 的失败终态详情（仅认 `status = "failed"`）。
+pub(super) fn extract_rejected_reason_from_events(
+    events: &[SessionEventRecord],
+    interaction_id: &str,
+) -> Option<String> {
+    events.iter().rev().find_map(|event| {
+        if event.event_type != TURN_COMPLETED_EVENT
+            || !event_matches_interaction(event, interaction_id)
+        {
+            return None;
+        }
+        let completed = serde_json::from_str::<TurnCompletedPayload>(&event.payload_json).ok()?;
+        (completed.status.as_deref() == Some(TURN_STATUS_FAILED))
+            .then(|| format_failed_turn_message(&completed.response, completed.failure.as_ref()))
+    })
+}
+
+fn format_failed_turn_message(response: &str, failure: Option<&TurnCompletedFailure>) -> String {
+    let trimmed_response = response.trim();
+    let detail = failure
+        .and_then(|item| item.redacted_message.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let http_status = failure.and_then(|item| item.http_status);
+    let code = failure
+        .and_then(|item| item.code.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    let mut tags = Vec::new();
+    if let Some(status) = http_status {
+        tags.push(format!("HTTP {status}"));
+    }
+    if let Some(code) = code {
+        tags.push(code.to_owned());
+    }
+
+    if let Some(detail) = detail {
+        if !tags.is_empty() {
+            return format!("本轮执行未完成（{}）：{detail}", tags.join(" "));
+        }
+        return format!("本轮执行未完成：{detail}");
+    }
+    if !trimmed_response.is_empty() {
+        let missing_tags: Vec<String> = tags
+            .into_iter()
+            .filter(|tag| !trimmed_response.contains(tag))
+            .collect();
+        if !missing_tags.is_empty() {
+            return format!("{trimmed_response}（{}）", missing_tags.join(" "));
+        }
+        return trimmed_response.to_owned();
+    }
+    if !tags.is_empty() {
+        return format!("本轮执行未完成（{}）", tags.join(" "));
+    }
+    rejected_interaction_message(None)
+}
+
+fn interrupted_turn_message(response: &str) -> String {
+    let trimmed = response.trim();
+    if trimmed.is_empty() {
+        INTERACTION_INTERRUPTED_MESSAGE.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 fn event_matches_interaction(event: &SessionEventRecord, interaction_id: &str) -> bool {

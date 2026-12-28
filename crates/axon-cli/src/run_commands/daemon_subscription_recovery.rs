@@ -14,9 +14,17 @@ use axon_protocol::DaemonCommand;
 
 use super::daemon_interaction_submission::{daemon_request, send_command};
 
-pub(super) const INTERACTION_REJECTED_MESSAGE: &str = "Daemon Primary Turn 已拒绝本次 Interaction";
+pub(crate) const INTERACTION_REJECTED_MESSAGE: &str = "Daemon Primary Turn 已拒绝本次 Interaction";
 pub(super) const INTERACTION_INTERRUPTED_MESSAGE: &str =
     "Daemon 进程中断，Interaction 已收敛为 interrupted 终态";
+
+/// 将拒绝终态收敛为可诊断错误：有真实失败原因时优先透出，避免固定文案掩盖根因。
+pub(crate) fn rejected_interaction_message(detail: Option<&str>) -> String {
+    match detail.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(detail) => detail.to_owned(),
+        None => INTERACTION_REJECTED_MESSAGE.to_owned(),
+    }
+}
 pub(super) const SUBSCRIPTION_RETRY_INITIAL_INTERVAL: Duration = Duration::from_millis(250);
 pub(super) const SUBSCRIPTION_RETRY_MAX_INTERVAL: Duration = Duration::from_millis(10_000);
 pub(super) const SUBSCRIPTION_RETRY_RESYNC_ATTEMPT: u32 = 1;
@@ -74,14 +82,19 @@ pub(super) fn query_interaction_status(
         .map_err(|error| format!("解析 Daemon Interaction 状态失败：{error}"))
 }
 
+/// 判定订阅故障后是否允许继续重连。
+///
+/// 仅在拿不到更具体的失败详情时回退到 `INTERACTION_REJECTED_MESSAGE`；调用方在遇到
+/// `InteractionStatus::Rejected` 时应先通过无游标订阅回补 `turn_completed` 原因。
 pub(super) fn ensure_subscription_retry(
     attempt: u32,
     subscription_error: &str,
     status: Result<Option<InteractionStatus>, String>,
+    rejected_reason: Option<&str>,
 ) -> Result<(), String> {
     match status {
         Ok(None) => Err("Daemon Interaction 不存在，无法恢复事件订阅".to_owned()),
-        Ok(Some(InteractionStatus::Rejected)) => Err(INTERACTION_REJECTED_MESSAGE.to_owned()),
+        Ok(Some(InteractionStatus::Rejected)) => Err(rejected_interaction_message(rejected_reason)),
         Ok(Some(InteractionStatus::Interrupted)) => Err(INTERACTION_INTERRUPTED_MESSAGE.to_owned()),
         Ok(Some(status)) if is_active_interaction_status(status) => {
             if attempt >= SUBSCRIPTION_RETRY_MAX_ATTEMPTS {
@@ -232,7 +245,7 @@ mod tests {
 
     #[test]
     fn active_interaction_allows_subscription_retry() {
-        ensure_subscription_retry(1, "连接失败", Ok(Some(InteractionStatus::Processing)))
+        ensure_subscription_retry(1, "连接失败", Ok(Some(InteractionStatus::Processing)), None)
             .expect("活跃 Interaction 应允许重试");
     }
 
@@ -256,6 +269,7 @@ mod tests {
                 SUBSCRIPTION_RETRY_MAX_ATTEMPTS,
                 "连接失败",
                 Ok(Some(InteractionStatus::Understood)),
+                None,
             ),
             Err("Daemon Interaction 仍在处理，但事件订阅连续失败：连接失败".to_owned())
         );
@@ -276,12 +290,35 @@ mod tests {
     #[test]
     fn missing_or_rejected_interaction_does_not_retry() {
         assert_eq!(
-            ensure_subscription_retry(1, "连接失败", Ok(None)),
+            ensure_subscription_retry(1, "连接失败", Ok(None), None),
             Err("Daemon Interaction 不存在，无法恢复事件订阅".to_owned())
         );
         assert_eq!(
-            ensure_subscription_retry(1, "连接失败", Ok(Some(InteractionStatus::Rejected))),
+            ensure_subscription_retry(1, "连接失败", Ok(Some(InteractionStatus::Rejected)), None),
             Err(INTERACTION_REJECTED_MESSAGE.to_owned())
+        );
+        assert_eq!(
+            ensure_subscription_retry(
+                1,
+                "连接失败",
+                Ok(Some(InteractionStatus::Rejected)),
+                Some("   "),
+            ),
+            Err(INTERACTION_REJECTED_MESSAGE.to_owned())
+        );
+        assert_eq!(
+            ensure_subscription_retry(
+                1,
+                "连接失败",
+                Ok(Some(InteractionStatus::Rejected)),
+                Some(
+                    "本轮执行未完成（HTTP 403 pre_consume_token_quota_failed）：quota is not enough"
+                ),
+            ),
+            Err(
+                "本轮执行未完成（HTTP 403 pre_consume_token_quota_failed）：quota is not enough"
+                    .to_owned()
+            )
         );
     }
 }
