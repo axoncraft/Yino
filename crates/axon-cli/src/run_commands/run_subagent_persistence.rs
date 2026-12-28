@@ -11,7 +11,7 @@ use super::{
 use crate::run_commands::run_execution::RunResponse;
 use crate::run_commands::run_self_iteration_subagent::is_internal_agent_path;
 use crate::run_commands::run_thread_children::{
-    CHILD_SESSION_ORIGIN_DELEGATED, CHILD_SESSION_ORIGIN_INTERNAL, record_child_origin,
+    CHILD_SESSION_ORIGIN_DELEGATED, record_child_origin,
 };
 use crate::run_commands::run_turn_spec::TurnSpec;
 
@@ -165,27 +165,21 @@ fn result_status(output: &super::RunSubagentExecutionOutput) -> &'static str {
     }
 }
 
-/// 名册里的会话来源：用户可见的委派还是运行侧内务。
-fn child_session_origin(request: &RunRequest) -> &'static str {
-    if is_internal_agent_path(&request.current_agent_path) {
-        CHILD_SESSION_ORIGIN_INTERNAL
-    } else {
-        CHILD_SESSION_ORIGIN_DELEGATED
-    }
-}
-
-/// 名册里的会话来源：子代理起跑时写一次。
+/// 委派子代理的来源：起跑时写一次。
 ///
 /// 写失败只留痕、不阻断：来源只决定名册列不列这一条，丢了不会影响这一轮本身。
+///
+/// Thread 事件面按运行窗口建键，必须传 `run_session_id`（Thread 标识），
+/// 而不是 `session_id`（会话身份 ULID），否则找不到 thread 而持续产生告警。
 fn mark_child_origin(request: &RunRequest) {
     if let Err(error) = record_child_origin(
         &request.config_path,
-        &request.session_id,
-        child_session_origin(request),
+        &request.run_session_id,
+        CHILD_SESSION_ORIGIN_DELEGATED,
     ) {
         axon_logger::warning(&format!(
-            "child session origin projection skipped: session_id={}, error={error}",
-            request.session_id
+            "child session origin projection skipped: thread_id={}, error={error}",
+            request.run_session_id
         ));
     }
 }

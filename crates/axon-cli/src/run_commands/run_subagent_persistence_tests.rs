@@ -124,6 +124,27 @@ fn internal_child_start_skips_origin_annotation() {
 }
 
 #[test]
+fn delegated_child_start_annotates_origin_on_its_thread() {
+    let config_path = temp_config_path("delegated-child-origin");
+    fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    let executor = ProviderRunSubagentExecutor::new(fixture_environment(config_path.clone()));
+    let input = fixture_execution_input("/root/delegated_origin");
+    let mut child_request = executor.child_request(&input, None).unwrap();
+    let _ = persist_child_turn_started(&mut child_request, &TurnSpec::subagent());
+
+    let root = super::super::super::run_session_store::resolved_axon_root(&config_path).unwrap();
+    let detail = ThreadService::new(JsonlThreadEventStore)
+        .read_thread(&root, &child_request.run_session_id)
+        .unwrap();
+    assert_eq!(
+        detail.thread.child_origin.as_deref(),
+        Some(crate::run_commands::run_thread_children::CHILD_SESSION_ORIGIN_DELEGATED),
+        "委派子代理的来源必须落在自己的 Thread 上"
+    );
+    let _ = fs::remove_dir_all(config_path.parent().unwrap());
+}
+
+#[test]
 fn archived_result_path_and_preview_round_trip() {
     // continuation 需要**同时**保存正文与引用：strip 取正文、extract 取磁盘路径，
     // 两者必须来自同一行标记，否则摘要级恢复会丢掉结果的落盘凭据（合同 §5.3.3）。

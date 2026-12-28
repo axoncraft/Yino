@@ -29,23 +29,26 @@ pub(crate) const CHILD_SESSION_ORIGIN_DELEGATED: &str = "delegated";
 ///
 /// 这类会话由轮后治理自己派出去，不是用户要的子代理：名册不把它们列成会话的
 /// 运行时动作，否则每个跑过一轮的会话都会长出一条并不存在的「子代理」。
+#[cfg(test)]
 pub(crate) const CHILD_SESSION_ORIGIN_INTERNAL: &str = "internal";
 
 /// 记录子会话来源：子代理起跑时写一次，重复标注以最后一次为准。
+///
+/// `thread_id` 是 Thread 的运行窗口标识，不是 `sessions.session_id`（会话身份）。
 pub(super) fn record_child_origin(
     config_path: &Path,
-    session_id: &str,
+    thread_id: &str,
     origin: &str,
 ) -> Result<(), String> {
-    let session_id = session_id.trim();
-    if session_id.is_empty() {
+    let thread_id = thread_id.trim();
+    if thread_id.is_empty() {
         return Err("会话标识不能为空".to_owned());
     }
     let root = resolved_axon_root(config_path)?;
     ThreadService::new(JsonlThreadEventStore).annotate_child_origin(
         &root,
         AnnotateChildOriginCommand {
-            thread_id: session_id.to_owned(),
+            thread_id: thread_id.to_owned(),
             recorded_at_ms: super::run_execution::now_ms(),
             origin: origin.to_owned(),
         },
