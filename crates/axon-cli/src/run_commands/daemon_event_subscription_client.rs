@@ -14,13 +14,14 @@ use axon_protocol::{DaemonResponse, wire::WireEventEnvelope};
 use axon_session::SessionEventRecord;
 use serde::Deserialize;
 
-use super::daemon_event_cursor::collect_events;
+use super::daemon_event_cursor::{collect_events, extract_rejected_reason_from_events};
 use super::daemon_interaction_submission::response_body;
 use super::daemon_subscription_recovery::{
-    INTERACTION_INTERRUPTED_MESSAGE, INTERACTION_REJECTED_MESSAGE, SUBSCRIPTION_POLL_INTERVAL,
+    INTERACTION_INTERRUPTED_MESSAGE, SUBSCRIPTION_POLL_INTERVAL,
     SUBSCRIPTION_RETRY_INITIAL_INTERVAL, SUBSCRIPTION_RETRY_RESYNC_ATTEMPT,
     ensure_subscription_recovery, ensure_subscription_retry, ensure_wait_can_continue,
-    next_retry_delay, query_interaction_status, subscribe_daemon_events,
+    next_retry_delay, query_interaction_status, rejected_interaction_message,
+    subscribe_daemon_events,
 };
 
 /// 瞬态帧与 durable 帧共用同一个 wire 事件类型名。
@@ -28,6 +29,8 @@ const WIRE_EVENT_TYPE: &str = "wire_event";
 /// 服务端已报终态但本条订阅没拿到 `turn_completed` 时，重建订阅回补正文的有限次数。
 const TERMINAL_RECOVERY_MAX_ATTEMPTS: u32 = 3;
 const TERMINAL_RECOVERY_DELAY: Duration = Duration::from_millis(100);
+/// 订阅断连且已确认 `Rejected` 时，单次无游标回补失败详情的读取上限。
+const REJECTED_RECOVERY_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DaemonSubscriptionPhase {
@@ -94,6 +97,9 @@ pub(super) enum SubscriptionControl {
     /// Interaction 已成功收口，但当前订阅水位错过了 durable `turn_completed`；
     /// 需要清空游标重新订阅，让服务端从该 Interaction 的 tail window 回补终态正文。
     RecoverTerminal,
+    /// Interaction 已进入 Rejected 终态，但当前订阅未取得 `turn_completed` 失败详情；
+    /// 需要清空游标重新订阅，让服务端从该 Interaction 的 tail window 回补真实原因。
+    RecoverRejected,
 }
 
 #[derive(Debug, Deserialize)]
@@ -173,14 +179,33 @@ pub(super) fn wait_for_daemon_turn(
                         thread::sleep(TERMINAL_RECOVERY_DELAY);
                         continue;
                     }
+                    SubscriptionControl::RecoverRejected => {
+                        terminal_recovery_attempt = terminal_recovery_attempt.saturating_add(1);
+                        if terminal_recovery_attempt > TERMINAL_RECOVERY_MAX_ATTEMPTS {
+                            return Err(rejected_interaction_message(None));
+                        }
+                        ensure_wait_can_continue(deadline, is_cancelled)?;
+                        state.cursor = None;
+                        state.wire_events.clear();
+                        notify_subscription_phase(state, DaemonSubscriptionPhase::Resyncing);
+                        thread::sleep(TERMINAL_RECOVERY_DELAY);
+                        continue;
+                    }
                     SubscriptionControl::Resync => {
                         let error = "Daemon 事件订阅连接中断".to_owned();
                         let status =
                             query_interaction_status(endpoint, interaction.interaction_id.as_str());
+                        let rejected_reason = recover_rejected_reason_if_needed(
+                            endpoint,
+                            session_id,
+                            interaction.interaction_id.as_str(),
+                            &status,
+                        );
                         ensure_subscription_retry(
                             SUBSCRIPTION_RETRY_RESYNC_ATTEMPT,
                             &error,
                             status,
+                            rejected_reason.as_deref(),
                         )?;
                         ensure_subscription_recovery(
                             &mut lost_subscription,
@@ -201,7 +226,18 @@ pub(super) fn wait_for_daemon_turn(
                 notify_subscription_phase(state, DaemonSubscriptionPhase::Reconnecting);
                 let status =
                     query_interaction_status(endpoint, interaction.interaction_id.as_str());
-                ensure_subscription_retry(retry_attempt, &error, status)?;
+                let rejected_reason = recover_rejected_reason_if_needed(
+                    endpoint,
+                    session_id,
+                    interaction.interaction_id.as_str(),
+                    &status,
+                );
+                ensure_subscription_retry(
+                    retry_attempt,
+                    &error,
+                    status,
+                    rejected_reason.as_deref(),
+                )?;
                 notify_subscription_phase(state, DaemonSubscriptionPhase::Resyncing);
                 ensure_wait_can_continue(deadline, is_cancelled)?;
                 thread::sleep(retry_delay);
@@ -383,7 +419,7 @@ pub(super) fn completed_or_status(
         return Ok(SubscriptionControl::Reconnect);
     }
     match status {
-        InteractionStatus::Rejected => Err(INTERACTION_REJECTED_MESSAGE.to_owned()),
+        InteractionStatus::Rejected => Ok(SubscriptionControl::RecoverRejected),
         InteractionStatus::Interrupted => Err(INTERACTION_INTERRUPTED_MESSAGE.to_owned()),
         InteractionStatus::Received | InteractionStatus::Processing => {
             Ok(SubscriptionControl::Continue)
@@ -419,6 +455,39 @@ fn notify_subscription_phase(state: &mut DaemonTurnState<'_>, phase: DaemonSubsc
     if let Some(observe) = state.on_event.as_deref_mut() {
         observe(DaemonTurnObservation::SubscriptionPhase(phase));
     }
+}
+
+fn recover_rejected_reason_if_needed(
+    endpoint: &str,
+    session_id: &str,
+    interaction_id: &str,
+    status: &Result<Option<InteractionStatus>, String>,
+) -> Option<String> {
+    if !matches!(status, Ok(Some(InteractionStatus::Rejected))) {
+        return None;
+    }
+    let mut subscription =
+        subscribe_daemon_events(endpoint, session_id, interaction_id, None).ok()?;
+    let deadline = Instant::now() + REJECTED_RECOVERY_READ_TIMEOUT;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        if remaining.is_zero() {
+            break;
+        }
+        let Ok(Some(response)) = subscription.recv_timeout(remaining) else {
+            break;
+        };
+        let Ok(message) = decode_subscription_message(response) else {
+            break;
+        };
+        match message {
+            SubscriptionMessage::Ready { events, .. } => {
+                return extract_rejected_reason_from_events(&events, interaction_id);
+            }
+            SubscriptionMessage::Heartbeat => continue,
+            _ => return None,
+        }
+    }
+    None
 }
 
 #[cfg(test)]

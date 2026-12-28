@@ -144,6 +144,7 @@ pub(crate) use daemon_interaction_client::{
 pub(crate) use daemon_interaction_submission::{
     submit_daemon_interaction, submit_prepared_daemon_interaction,
 };
+pub(crate) use daemon_subscription_recovery::rejected_interaction_message;
 pub(crate) use interaction_adapter::{
     PreparedInteraction, interaction_store, prepare_background_interaction,
     prepare_background_interaction_with_source, prepare_interaction_from_prompt_as,

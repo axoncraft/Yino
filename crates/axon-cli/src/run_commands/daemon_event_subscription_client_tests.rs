@@ -472,3 +472,65 @@ fn interaction_status_understood_without_turn_completed_recovers_terminal() {
 
     assert_eq!(control, SubscriptionControl::RecoverTerminal);
 }
+
+#[test]
+fn ready_rejected_with_failed_turn_completed_surfaces_real_reason_even_when_page_full() {
+    let mut state = DaemonTurnState::new(REPLAY_INTERACTION_ID.to_owned(), None);
+    let message = SubscriptionMessage::Ready {
+        events: vec![replay_record(
+            TURN_COMPLETED_EVENT,
+            15,
+            REPLAY_INTERACTION_ID,
+            serde_json::json!({
+                "status": "failed",
+                "response": "本轮执行未完成：quota exceeded",
+                "failure": {
+                    "httpStatus": 403,
+                    "code": "pre_consume_token_quota_failed",
+                    "redactedMessage": "token quota is not enough"
+                }
+            }),
+        )],
+        page_full: true,
+        snapshot_required: false,
+        replay_cursor: Some(ConsumerCursor::new(REPLAY_GENERATION, 15)),
+        interaction_status: InteractionStatus::Rejected,
+    };
+
+    let error = handle_subscription_message(message, &mut state)
+        .expect_err("满页 Rejected 也必须立即透出失败详情");
+
+    assert_eq!(
+        error,
+        "本轮执行未完成（HTTP 403 pre_consume_token_quota_failed）：token quota is not enough"
+    );
+}
+
+#[test]
+fn ready_rejected_without_turn_completed_requests_recover_rejected() {
+    let mut state = DaemonTurnState::new(REPLAY_INTERACTION_ID.to_owned(), None);
+    let message = SubscriptionMessage::Ready {
+        events: Vec::new(),
+        page_full: false,
+        snapshot_required: false,
+        replay_cursor: Some(ConsumerCursor::new(REPLAY_GENERATION, 12)),
+        interaction_status: InteractionStatus::Rejected,
+    };
+
+    let control =
+        handle_subscription_message(message, &mut state).expect("处理缺失详情的拒绝 ready");
+
+    assert_eq!(control, SubscriptionControl::RecoverRejected);
+}
+
+#[test]
+fn interaction_status_rejected_without_turn_completed_requests_recover_rejected() {
+    let mut state = DaemonTurnState::new(REPLAY_INTERACTION_ID.to_owned(), None);
+    let message = SubscriptionMessage::InteractionStatus {
+        status: InteractionStatus::Rejected,
+    };
+
+    let control = handle_subscription_message(message, &mut state).expect("处理拒绝状态通知");
+
+    assert_eq!(control, SubscriptionControl::RecoverRejected);
+}
