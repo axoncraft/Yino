@@ -424,7 +424,7 @@ INFO [tools] Tool call 'shell_exec' rejected by user
 
 **请求限流**：
 
-遇到 429 时检查响应中的 `Retry-After`、`x-ratelimit-remaining-requests` 或 `ratelimit-remaining`。Axon 按 provider endpoint 的 origin 独立限流，一个上游耗尽配额不会阻塞其他域名。错误日志中的 `request_id` 可来自 `x-request-id`、`openai-request-id`、`request-id` 或 `cf-ray`，应优先用它与供应商日志关联。
+遇到 429 时检查响应中的 `Retry-After`、`x-ratelimit-remaining-requests` 或 `ratelimit-remaining`。Axon 按 provider endpoint 的 origin 独立限流，一个上游耗尽配额不会阻塞其他域名。`Retry-After` 超过 60 秒，或报文明确为配额耗尽（`RESOURCE_EXHAUSTED` / `QUOTA_EXHAUSTED` / `insufficient_quota`）时，Axon 不会在同渠道原地等待，而是直接失败并交给渠道链的下一个渠道；如果所有渠道都不可用，按配额窗口恢复后再试或更换渠道。错误日志中的 `request_id` 可来自 `x-request-id`、`openai-request-id`、`request-id` 或 `cf-ray`，应优先用它与供应商日志关联。
 
 ## 移动端与语音
 

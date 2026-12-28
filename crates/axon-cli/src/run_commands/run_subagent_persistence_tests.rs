@@ -79,6 +79,51 @@ fn short_subagent_result_stays_inline() {
 }
 
 #[test]
+fn internal_child_start_skips_origin_annotation() {
+    let config_path = temp_config_path("internal-child-origin");
+    fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    let executor = ProviderRunSubagentExecutor::new(fixture_environment(config_path.clone()));
+    let input = fixture_execution_input("/root/self_iteration_probe");
+    let mut child_request = executor.child_request(&input, None).unwrap();
+    let root = super::super::super::run_session_store::resolved_axon_root(&config_path).unwrap();
+    // 预置同名 thread：旧实现会在内务起跑时给它打上 internal 来源，修复后必须保持未标注。
+    ThreadService::new(JsonlThreadEventStore)
+        .start_empty_thread(
+            &root,
+            axon_session::StartEmptyThreadCommand {
+                thread_id: child_request.run_session_id.clone(),
+                session_root_id: child_request.run_session_id.clone(),
+                parent_thread_id: None,
+                forked_from_thread_id: None,
+                source: axon_session::ThreadSource::CliRun,
+                ephemeral: false,
+                settings: axon_session::ThreadSettings {
+                    cwd: ".".to_owned(),
+                    provider: "fixture".to_owned(),
+                    model: "fixture-chat".to_owned(),
+                    selected_skill_name: None,
+                },
+                created_at_ms: 100,
+            },
+        )
+        .unwrap();
+
+    assert!(persist_child_turn_started(&mut child_request, &TurnSpec::subagent()).is_none());
+
+    let snapshot = JsonlThreadEventStore
+        .read_thread_index(&root)
+        .unwrap()
+        .expect("索引存在");
+    let origin = snapshot
+        .entries
+        .iter()
+        .find(|entry| entry.thread_id == child_request.run_session_id)
+        .and_then(|entry| entry.child_origin.clone());
+    assert_eq!(origin, None, "内务子代理不得写 thread 来源投影");
+    let _ = fs::remove_dir_all(config_path.parent().unwrap());
+}
+
+#[test]
 fn archived_result_path_and_preview_round_trip() {
     // continuation 需要**同时**保存正文与引用：strip 取正文、extract 取磁盘路径，
     // 两者必须来自同一行标记，否则摘要级恢复会丢掉结果的落盘凭据（合同 §5.3.3）。

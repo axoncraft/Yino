@@ -184,6 +184,31 @@ fn retry_after_blocks_429_even_with_positive_remaining_header() {
 }
 
 #[test]
+fn long_retry_after_is_capped_by_rate_bucket() {
+    let request = request_plan("https://retry-after-cap.example/v1/responses", None);
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        reqwest::header::RETRY_AFTER,
+        reqwest::header::HeaderValue::from_static("5508"),
+    );
+
+    observe_response(&request, StatusCode::TOO_MANY_REQUESTS, &headers);
+
+    let scope = rate_scope(&request);
+    let buckets = rate_bucket_shard(&scope)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let blocked_until = buckets[&scope]
+        .blocked_until
+        .expect("429 带 Retry-After 应设置封禁截止");
+    assert!(
+        blocked_until
+            <= StdInstant::now() + Duration::from_millis(PROVIDER_RATE_MAX_BLOCK_MS + 1_000),
+        "小时级 Retry-After 必须封顶到本地限流上限，不得把后续请求锁死数小时"
+    );
+}
+
+#[test]
 fn websocket_rate_limit_event_blocks_until_primary_reset() {
     let request = request_plan("https://websocket-limit.example/v1/responses", None);
     let reset_at = SystemTime::now()

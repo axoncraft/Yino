@@ -11,7 +11,7 @@ use crate::{
         ThreadDetail, ThreadEvent, ThreadEventRecord, ThreadHistoryItem, ThreadId, TurnStatus,
     },
     infrastructure::JsonlThreadEventStore,
-    ports::ThreadEventStore,
+    ports::{ThreadEventStore, ThreadEventStoreError},
 };
 
 use super::thread_service::ThreadService;
@@ -217,7 +217,7 @@ where
         items: Vec<crate::domain::ThreadHistoryItem>,
         recorded_at_ms: u64,
         next_sequence: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), ThreadEventStoreError> {
         let record = crate::domain::ThreadEventRecord {
             schema_version: crate::application::THREAD_EVENT_SCHEMA_VERSION,
             thread_id: thread_id.to_owned(),
@@ -274,5 +274,6 @@ where
         };
         self.store
             .append_at_expected_sequence(root, &record, sequence.saturating_sub(1))
+            .map_err(String::from)
     }
 }

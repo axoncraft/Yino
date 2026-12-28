@@ -84,7 +84,7 @@ axon models --provider openai --format json
 
 同一 `session_id` 的渠道亲和在进程内跨线程共享，并在每次命中时按 `channel_balancer.affinity_ttl_ms` 滑动续期，因此长任务、自动压缩和子代理执行不会因线程切换或间隔较长而无故漂移到其他 Provider。只有亲和渠道过期、被健康熔断，或当前请求发生可转移的瞬时失败时，才会按候选链切换渠道；切换成功后会重新绑定该会话的亲和渠道。
 
-渠道故障转移以单个渠道的 3 次尝试为界：首次请求加 2 次重试仍失败后，重试预算交给渠道链的下一个渠道，不再继续在同渠道等待。切换后会在同一个 run 内重跑 Provider turn loop。每次渠道尝试都从上一尝试之后的 turn 序号接着编号，assistant/reasoning/lifecycle 的 part 身份因此在整轮内唯一：新尝试的正文不会拼进上一尝试的流式单元，失败诊断记录也按尝试分段而不是无分隔拼接。
+渠道故障转移以单个渠道的 3 次尝试为界：首次请求加 2 次重试仍失败后，重试预算交给渠道链的下一个渠道，不再继续在同渠道等待。上游 `Retry-After` 超过 60 秒、或 429 报文明确为配额耗尽（`RESOURCE_EXHAUSTED` / `QUOTA_EXHAUSTED` / `insufficient_quota`）时，不再同渠道原地等待，直接失败并交给渠道链的下一个渠道；本地限流桶的单次封禁时长同样封顶 60 秒，避免小时级配额窗口把后续请求锁死。切换后会在同一个 run 内重跑 Provider turn loop。每次渠道尝试都从上一尝试之后的 turn 序号接着编号，assistant/reasoning/lifecycle 的 part 身份因此在整轮内唯一：新尝试的正文不会拼进上一尝试的流式单元，失败诊断记录也按尝试分段而不是无分隔拼接。
 
 失败属于连接或上游链路问题（连接超时、没等到响应头、上游流无法继续转发）且本轮还没产出任何模型输出时，渠道切换不会重放已落地的副作用：Runtime 保存失败 turn 的起始历史与本轮已完成的工具事实，下一渠道从同一位置续跑，因此即使本轮已经写过文件也允许换渠道。
 
@@ -98,7 +98,7 @@ debug 查询会先按时间跳过不可能命中的日期分片，再按最新�
 
 ## Prompt Cache 遥测
 
-每次 Provider 请求都会按 UTC 日期向 `~/.axon/data/prompt-cache-metrics/samples-YYYY-MM-DD.000000.jsonl` 追加一行缓存形状样本（单分片上限 4 MiB，超出滚到 `.000001` 依此类推）：Provider、模型、协议、尝试序号、会话指纹（`sessionFingerprint`，16 位指纹，会话原文不落盘，用于按会话聚合累计命中率）、缓存断裂原因（首轮、纯追加、system 或 tools 或请求选项变化、历史被改写等）、公共前缀条数、断点覆盖条数与实测命中 token。断点覆盖条数（`cacheBreakpointCoveredMessages`）与占比（`cacheBreakpointCoverageBasisPoints`）表示本轮有多少条历史落在最后一处缓存断点之前；多步工具循环里这个数明显低于消息总数，就说明断点没有覆盖到工具历史。`staticPrefixTokens`（system 加工具定义）与 `conversationTokens` 是本地估算的上下文构成：前者就是命中率公式里「每次请求都要重新付的静态前缀」，它越小、且第一次调用就能命中，命中率上限才抬得起来。`systemBlockFingerprints` 是 system 数组的逐块指纹：前缀变了但说不出变在哪时，比对它就能定位到具体静态段（人格、用户级约束、记忆、技能、工作区指令各占一块）。命中率掉下来时，用它可以判断究竟是换了渠道、工具表变了，还是历史被改写，而不是只看得到「这一轮很贵」。
+每次 Provider 请求都会按 UTC 日期向 `~/.axon/data/prompt-cache-metrics/samples-YYYY-MM-DD.000000.jsonl` 追加一行缓存形状样本（单分片上限 4 MiB，超出滚到 `.000001` 依此类推）：Provider、模型、协议、尝试序号、请求类型（`requestKind`：`primary` / `subagent` / `internal_subagent` / `session_title`）、会话指纹（`sessionFingerprint`，16 位指纹，会话原文不落盘，用于按会话聚合累计命中率）、缓存断裂原因（首轮、纯追加、system 或 tools 或请求选项变化、历史被改写等）、公共前缀条数、断点覆盖条数与实测命中 token。断点覆盖条数（`cacheBreakpointCoveredMessages`）与占比（`cacheBreakpointCoverageBasisPoints`）表示本轮有多少条历史落在最后一处缓存断点之前；多步工具循环里这个数明显低于消息总数，就说明断点没有覆盖到工具历史。`staticPrefixTokens`（system 加工具定义）与 `conversationTokens` 是本地估算的上下文构成：前者就是命中率公式里「每次请求都要重新付的静态前缀」，它越小、且第一次调用就能命中，命中率上限才抬得起来。`systemBlockFingerprints` 是 system 数组的逐块指纹，`systemBlockLabels` 是与之逐块对齐的标签（只保留 `<tag>` 形式的安全标识，记为 `tag:<name>`，其余记为 `untagged`，不落原文）：前缀变了但说不出变在哪时，比对它们就能定位到具体静态段（人格、用户级约束、记忆、技能、工作区指令各占一块）。命中率掉下来时，用它可以判断究竟是换了渠道、工具表变了，还是历史被改写，而不是只看得到「这一轮很贵」。
 
 登记按日志等级分流：`first_request`、`history_appended`、`exact_replay` 属于正常路径，只写 DEBUG；`system_changed`、`tools_changed`、`model_changed`、`request_options_changed` 这类硬形状变化、会话中途从别的渠道切过来（`channelSwitched: true`），以及命中率低于 80% 且未命中不少于 16Ki token 的非换窗断裂写 WARN；窗口轮转改写（`conversationRewritten: true`）与高命中局部漂移只写 DEBUG，样本仍照常落盘供事后聚合。
 

@@ -23,6 +23,24 @@ pub(super) fn handle_transport_error(
     if error.failure.code == ProviderFailureCode::ContextWindowExceeded {
         return failed_with_reason(error);
     }
+    // 上游明确要求等待超过同渠道上限（配额窗口、长 Retry-After）时不原地空等：
+    // 直接失败交给外层渠道故障转移，避免整轮挂死到用户取消。
+    let policy = provider_streaming_retry_policy();
+    if error.failure.code == ProviderFailureCode::RateLimited
+        && error
+            .retry_after_ms
+            .is_some_and(|retry_after_ms| retry_after_ms > policy.max_in_channel_retry_after_ms)
+    {
+        return failed_with_reason(ProviderStreamingTransportError {
+            message: format!(
+                "{}；retry_after_ms={} 超过同渠道等待上限 {}ms，交由外层渠道故障转移",
+                error.message,
+                error.retry_after_ms.unwrap_or_default(),
+                policy.max_in_channel_retry_after_ms
+            ),
+            ..error
+        });
+    }
     if error.failure.is_retryable() {
         if stream_terminal_retry_budget_exhausted(&plan, &error) {
             return failed_with_reason(error);

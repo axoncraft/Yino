@@ -66,6 +66,7 @@ where
         };
         self.store
             .append_at_expected_sequence(root, &record, sequence.saturating_sub(1))
+            .map_err(String::from)
     }
 
     /// 将 active turn 标记为中断，并补齐崩溃遗留的半截工具调用。

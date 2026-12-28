@@ -270,9 +270,11 @@ pub(super) fn record_prompt_cache_observation(
     transport_request: &ProviderStreamingTransportRequest,
     outcome: &ProviderStreamingTransportOutcome,
 ) {
+    let request_kind = provider_request_kind(request);
     crate::runtime_prompt_cache_metrics::record(
         &request.config_path,
         &request.session_id,
+        request_kind,
         &plan.provider_name,
         &plan.model_id,
         plan.stream_protocol,
@@ -282,6 +284,24 @@ pub(super) fn record_prompt_cache_observation(
         transport_outcome_token_usage(outcome).as_ref(),
         transport_request.context_composition.as_ref(),
     );
+}
+
+/// 请求类型：用于把 prompt-cache 样本按来源归类，区分主轮、子代理、内务与标题生成。
+fn provider_request_kind(request: &RunRequest) -> &'static str {
+    if super::super::run_session_title::is_session_title_transport(
+        request.goal_transport_context.as_ref(),
+    ) {
+        return "session_title";
+    }
+    if super::super::run_thread_children::is_internal_agent_path(
+        request.current_agent_path.as_str(),
+    ) {
+        return "internal_subagent";
+    }
+    if !request.current_agent_path.is_root() {
+        return "subagent";
+    }
+    "primary"
 }
 
 pub(super) fn log_transport_result(

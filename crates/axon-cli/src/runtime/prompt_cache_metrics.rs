@@ -57,6 +57,9 @@ pub(crate) struct PromptCacheSample {
     /// 会话指纹：用于把同一会话的请求聚合成累计命中率，不落原始会话 ID。
     #[serde(default)]
     pub session_fingerprint: String,
+    /// 请求类型：primary、subagent、internal_subagent、session_title。
+    #[serde(default)]
+    pub request_kind: String,
     /// 进程标识。
     pub pid: u32,
     /// Provider 名称。
@@ -91,6 +94,9 @@ pub(crate) struct PromptCacheSample {
     /// system 数组逐块指纹：前缀漂移时用于定位是哪个静态段变了。
     #[serde(default)]
     pub system_block_fingerprints: Vec<String>,
+    /// system 数组逐块标签（`tag:<name>` 或 `untagged`）：只保留安全标签，不落原文。
+    #[serde(default)]
+    pub system_block_labels: Vec<String>,
     /// tools 字段指纹。
     pub tools_hash: String,
     /// 请求选项指纹。
@@ -261,6 +267,7 @@ fn state() -> &'static Mutex<TelemetryState> {
 pub(crate) fn record(
     config_path: &Path,
     scope_key: &str,
+    request_kind: &str,
     provider: &str,
     model: &str,
     protocol: ProviderStreamProtocol,
@@ -290,9 +297,13 @@ pub(crate) fn record(
         ));
     }
     let comparison = compact.compare(previous.as_ref());
+    let session_fingerprint = fingerprint(&axon_crypto::sha256_hex(scope_key.as_bytes()));
     let mut sample = build_sample(
         sampled_at_ms,
-        &fingerprint(&axon_crypto::sha256_hex(scope_key.as_bytes())),
+        &SampleScope {
+            session_fingerprint: &session_fingerprint,
+            request_kind,
+        },
         provider,
         model,
         protocol,
@@ -312,10 +323,16 @@ pub(crate) fn record(
     log_sample(&sample);
 }
 
+/// 采样归属：会话指纹与请求类型。
+struct SampleScope<'a> {
+    session_fingerprint: &'a str,
+    request_kind: &'a str,
+}
+
 /// 组装采样，供落盘与测试共用同一口径。
 fn build_sample(
     sampled_at_ms: u64,
-    session_fingerprint: &str,
+    scope: &SampleScope<'_>,
     provider: &str,
     model: &str,
     protocol: ProviderStreamProtocol,
@@ -334,7 +351,8 @@ fn build_sample(
         .unwrap_or_else(|| input_tokens.saturating_add(cached_input_tokens));
     PromptCacheSample {
         sampled_at_ms,
-        session_fingerprint: session_fingerprint.to_owned(),
+        session_fingerprint: scope.session_fingerprint.to_owned(),
+        request_kind: scope.request_kind.to_owned(),
         pid: std::process::id(),
         provider: provider.to_owned(),
         model: model.to_owned(),
@@ -355,6 +373,7 @@ fn build_sample(
             .iter()
             .map(|hash| fingerprint(hash))
             .collect(),
+        system_block_labels: shape.system_block_labels.clone(),
         tools_hash: shape.tools_hash.clone(),
         options_hash: shape.options_hash.clone(),
         prompt_hash: shape.prompt_hash.clone(),
@@ -395,6 +414,7 @@ fn compact_shape(shape: &ProviderVisibleCacheShape) -> ProviderVisibleCacheShape
             .iter()
             .map(|hash| fingerprint(hash))
             .collect(),
+        system_block_labels: shape.system_block_labels.clone(),
         tools_hash: fingerprint(&shape.tools_hash),
         options_hash: fingerprint(&shape.options_hash),
         message_hashes: shape

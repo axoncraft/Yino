@@ -7,6 +7,7 @@ fn shape(messages: &[&str], tools: &str) -> ProviderVisibleCacheShape {
         model_hash: "m".repeat(64),
         system_hash: "s".repeat(64),
         system_block_fingerprints: vec!["b".repeat(64)],
+        system_block_labels: vec!["tag:assistant-profile-context".to_owned()],
         tools_hash: tools.to_owned(),
         options_hash: "o".repeat(64),
         message_hashes: messages.iter().map(|value| (*value).to_owned()).collect(),
@@ -31,6 +32,7 @@ fn sample(break_reason: &str) -> PromptCacheSample {
     PromptCacheSample {
         sampled_at_ms: 1,
         session_fingerprint: String::new(),
+        request_kind: String::new(),
         pid: 1,
         provider: "p".to_owned(),
         model: "m".to_owned(),
@@ -47,6 +49,7 @@ fn sample(break_reason: &str) -> PromptCacheSample {
         model_hash: String::new(),
         system_hash: String::new(),
         system_block_fingerprints: Vec::new(),
+        system_block_labels: Vec::new(),
         tools_hash: String::new(),
         options_hash: String::new(),
         prompt_hash: String::new(),
@@ -77,7 +80,10 @@ fn samples_round_trip_through_json() {
     };
     let built = build_sample(
         1_700_000_000_000,
-        "session-fingerprint",
+        &SampleScope {
+            session_fingerprint: "session-fingerprint",
+            request_kind: "primary",
+        },
         "probe-provider",
         "probe-model",
         ProviderStreamProtocol::OpenAiCompatible,
@@ -102,12 +108,31 @@ fn samples_round_trip_through_json() {
     assert!(
         line.contains("\"cacheBreakReason\"")
             && line.contains("\"cachedInputTokens\"")
-            && line.contains("\"sessionFingerprint\""),
+            && line.contains("\"sessionFingerprint\"")
+            && line.contains("\"requestKind\"")
+            && line.contains("\"systemBlockLabels\""),
         "落盘字段为 camelCase：{line}"
     );
     let decoded: PromptCacheSample = serde_json::from_str(&line).expect("回读");
     assert_eq!(decoded, built);
+    assert_eq!(decoded.request_kind, "primary");
+    assert_eq!(
+        decoded.system_block_labels,
+        vec!["tag:assistant-profile-context".to_owned()]
+    );
     assert!(!decoded.is_prefix_break(), "纯追加不属于前缀断裂");
+}
+
+/// 旧样本没有 requestKind 与 systemBlockLabels：回读必须兼容并得到空默认值。
+#[test]
+fn legacy_samples_without_new_fields_still_deserialize() {
+    let mut value = serde_json::to_value(sample(CACHE_REASON_FIRST_REQUEST)).expect("序列化");
+    let object = value.as_object_mut().expect("样本应为对象");
+    object.remove("requestKind");
+    object.remove("systemBlockLabels");
+    let decoded: PromptCacheSample = serde_json::from_value(value).expect("旧样本必须可回读");
+    assert!(decoded.request_kind.is_empty());
+    assert!(decoded.system_block_labels.is_empty());
 }
 
 /// 哈希只保留指纹：单行体量与形状记忆都不随会话长度线性膨胀。

@@ -38,6 +38,8 @@ pub struct ProviderStreamingRetryPolicy {
     pub base_delay_ms: u64,
     /// 指数退避最大毫秒数。
     pub max_delay_ms: u64,
+    /// 同渠道内允许按 `Retry-After` 原地等待的上限；超过则直接失败，交由外层渠道故障转移。
+    pub max_in_channel_retry_after_ms: u64,
     /// 抖动百分比上下界。
     pub jitter_percent: u64,
 }
@@ -50,6 +52,7 @@ pub const fn provider_streaming_retry_policy() -> ProviderStreamingRetryPolicy {
         websocket_failures_before_fallback: 3,
         base_delay_ms: 250,
         max_delay_ms: 4_000,
+        max_in_channel_retry_after_ms: 60_000,
         jitter_percent: 10,
     }
 }

@@ -192,7 +192,7 @@ fn mark_child_origin(request: &RunRequest) {
 
 pub(super) fn persist_child_turn_started(request: &mut RunRequest, spec: &TurnSpec) -> Option<u64> {
     if is_internal_agent_path(&request.current_agent_path) {
-        mark_child_origin(request);
+        // 内务子代理没有逐字稿 thread 可标来源：只推进会话运行态，不写 thread 来源投影。
         mark_child_session_running(request);
         return None;
     }

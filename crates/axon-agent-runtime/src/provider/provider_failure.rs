@@ -195,6 +195,11 @@ fn provider_failure_code(
     if is_request_invalid_message(normalized_message) {
         return ProviderFailureCode::RequestInvalid;
     }
+    // 配额耗尽也会以 429 返回（真实报文：`RESOURCE_EXHAUSTED` / `QUOTA_EXHAUSTED`），
+    // 但配额窗口通常以小时计，同渠道重试没有收益：按不可重试的配额不可用归类，交由外层换渠道。
+    if is_quota_unavailable_message(normalized_message) {
+        return ProviderFailureCode::Auth;
+    }
     if let Some(code) = code_for_http_status(http_status) {
         return code;
     }
@@ -289,6 +294,18 @@ fn is_request_too_large_message(normalized_message: &str) -> bool {
 fn is_request_invalid_message(normalized_message: &str) -> bool {
     contains_any(normalized_message, PROVIDER_REQUEST_INVALID_MARKERS)
 }
+
+fn is_quota_unavailable_message(normalized_message: &str) -> bool {
+    contains_any(normalized_message, PROVIDER_QUOTA_UNAVAILABLE_MARKERS)
+}
+
+/// 配额不可用标记（小写匹配）：Gemini 经中继的 `RESOURCE_EXHAUSTED` / `QUOTA_EXHAUSTED`
+/// 与 OpenAI 的 `insufficient_quota` 同属配额窗口耗尽，而不是可重试的瞬时限流。
+const PROVIDER_QUOTA_UNAVAILABLE_MARKERS: &[&str] = &[
+    "quota_exhausted",
+    "resource_exhausted",
+    "insufficient_quota",
+];
 
 /// 上下文窗口溢出标记。
 const PROVIDER_CONTEXT_OVERFLOW_MARKERS: &[&str] = &[
@@ -395,6 +412,18 @@ mod tests {
         );
         assert_eq!(auth.code, ProviderFailureCode::Auth);
         assert!(!auth.is_retryable());
+
+        // 真实报文五：429 配额耗尽（RESOURCE_EXHAUSTED / QUOTA_EXHAUSTED），不得原地盲重试。
+        let quota = classify_provider_failure(
+            Some(429),
+            r#"{"error":{"code":429,"message":"Individual quota reached. Resets in 1h31m47s.","status":"RESOURCE_EXHAUSTED","details":[{"reason":"QUOTA_EXHAUSTED"}]}}"#,
+        );
+        assert_eq!(quota.code, ProviderFailureCode::Auth);
+        assert!(!quota.is_retryable());
+        assert_eq!(
+            quota.code.legacy_kind(),
+            ProviderStreamingTransportFailureKind::Authentication
+        );
     }
 
     #[test]

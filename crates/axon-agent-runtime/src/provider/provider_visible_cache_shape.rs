@@ -102,6 +102,8 @@ pub struct ProviderVisibleCacheShape {
     ///
     /// 顺序即 provider 可见顺序；`system` 是字符串（OpenAI Responses 的 instructions）时只有一条。
     pub system_block_fingerprints: Vec<String>,
+    /// system 数组逐块标签（`tag:<name>` 或 `untagged`）：只保留安全标签，不落原文。
+    pub system_block_labels: Vec<String>,
     /// tools 字段哈希。
     pub tools_hash: String,
     /// reasoning、prompt cache key 与能力选项哈希。
@@ -131,6 +133,7 @@ impl ProviderVisibleCacheShape {
         let (system, messages) = visible_sections(protocol, &body)?;
         // 断点标记先剥离：它描述「缓存到哪」，不描述「内容是什么」。
         let system = without_cache_control(&system);
+        let system_block_labels = visible_block_labels(system.as_ref());
         let tools = without_cache_control(tools);
         let model_hash = hash_json(model)?;
         let system_hash = hash_json(system.as_ref())?;
@@ -159,6 +162,7 @@ impl ProviderVisibleCacheShape {
             model_hash,
             system_hash,
             system_block_fingerprints,
+            system_block_labels,
             tools_hash,
             options_hash,
             message_hashes,
@@ -347,6 +351,37 @@ fn hash_visible_blocks(system: &serde_json::Value) -> AxonResult<Vec<String>> {
     }
 }
 
+/// 逐块提取 system 标签：只保留 `<tag>` 前缀里的安全标识，不保留原文。
+fn visible_block_labels(system: &serde_json::Value) -> Vec<String> {
+    match system {
+        serde_json::Value::Array(blocks) => blocks.iter().map(block_label).collect(),
+        serde_json::Value::Null => Vec::new(),
+        other => vec![block_label(other)],
+    }
+}
+
+fn block_label(block: &serde_json::Value) -> String {
+    let text = ["text", MESSAGE_CONTENT_FIELD]
+        .iter()
+        .find_map(|field| block.get(field).and_then(serde_json::Value::as_str))
+        .or_else(|| block.as_str())
+        .unwrap_or_default()
+        .trim();
+    let Some((tag, _)) = text.strip_prefix('<').and_then(|rest| rest.split_once('>')) else {
+        return "untagged".to_owned();
+    };
+    let safe = !tag.is_empty()
+        && tag.len() <= 32
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if safe {
+        format!("tag:{tag}")
+    } else {
+        "untagged".to_owned()
+    }
+}
+
 /// 逐条计算剥离断点后的消息哈希，并记录最后一处断点覆盖到第几条消息。
 ///
 /// 剥离开销按「消息是否带断点」判定：`without_cache_control` 只在真的带断点时才复制，
@@ -486,6 +521,7 @@ mod event_metadata_tests {
             model_hash: "m".to_owned(),
             system_hash: "s".to_owned(),
             system_block_fingerprints: Vec::new(),
+            system_block_labels: Vec::new(),
             tools_hash: "t".to_owned(),
             options_hash: "o".to_owned(),
             message_hashes: Vec::new(),
@@ -635,5 +671,28 @@ mod event_metadata_tests {
             not_projected["projectionBreakReason"].is_null(),
             "没有投影时不得冒充压缩投影"
         );
+    }
+
+    /// system 逐块标签只保留安全 tag，不落原文；未知前缀记为 untagged。
+    #[test]
+    fn system_block_labels_keep_only_safe_tags() {
+        let shape = ProviderVisibleCacheShape::from_serialized_request(
+            ProviderStreamProtocol::AnthropicMessages,
+            r#"{"model":"m","tools":[],"system":[
+                {"type":"text","text":"<assistant-profile-context>SOUL</assistant-profile-context>"},
+                {"type":"text","text":"plain text"},
+                {"type":"text","text":"<bad tag!>x"}
+            ],"messages":[]}"#,
+        )
+        .expect("形状");
+        assert_eq!(
+            shape.system_block_labels,
+            vec![
+                "tag:assistant-profile-context".to_owned(),
+                "untagged".to_owned(),
+                "untagged".to_owned()
+            ]
+        );
+        assert_eq!(shape.system_block_fingerprints.len(), 3);
     }
 }

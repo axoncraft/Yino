@@ -18,6 +18,9 @@ const PROVIDER_RATE_REFILL_MS: u64 = 250;
 const PROVIDER_RATE_BUCKET_MAX_CAPACITY: u32 = 256;
 /// 无上游限流头时，第一轮保守探测需要连续成功多少次；之后按 TCP 慢启动逐轮减半窗口。
 const PROVIDER_RATE_PROBE_WINDOW: u32 = 8;
+/// 单次限流封顶时长：上游 `Retry-After` 可能给到小时级（配额窗口），
+/// 本地限流桶若照单全收会让后续请求在等待令牌处静默挂死；封顶后由请求本身失败并交外层换渠道。
+const PROVIDER_RATE_MAX_BLOCK_MS: u64 = 60_000;
 /// 向上探测的补 token 间隔下限；配合 256 突发容量，在无 429 时上限约 1000 req/s。
 const PROVIDER_RATE_MIN_REFILL_MS: u64 = 1;
 /// 限流桶分片数，消除全局单锁竞争。
@@ -153,7 +156,8 @@ fn observe_rate_limit(
     }
     if let Some(retry_after) = retry_after.filter(|_| rate_limited || remaining_requests == Some(0))
     {
-        bucket.blocked_until = StdInstant::now().checked_add(retry_after);
+        let capped = retry_after.min(Duration::from_millis(PROVIDER_RATE_MAX_BLOCK_MS));
+        bucket.blocked_until = StdInstant::now().checked_add(capped);
     }
     // 无上游限流头时，按成功/429 做保守 AIMD 探测；不改任何请求形状与缓存前缀。
     if adaptive_rate_probe_enabled() && !bucket.header_controlled {

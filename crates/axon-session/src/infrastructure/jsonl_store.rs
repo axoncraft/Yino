@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     application::THREAD_EVENT_SCHEMA_VERSION, domain::ThreadEventRecord,
-    ports::ThreadActivationSnapshot, ports::ThreadEventStore,
+    ports::ThreadActivationSnapshot, ports::ThreadEventStore, ports::ThreadEventStoreError,
 };
 use axon_jsonl::ShardedJsonlStore;
 #[cfg(test)]
@@ -392,14 +392,16 @@ impl ThreadEventStore for JsonlThreadEventStore {
         root: &Path,
         record: &ThreadEventRecord,
         expected_sequence: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), ThreadEventStoreError> {
         let logical = Self::thread_logical_path(root, &record.thread_id);
-        SHARD_STORE
+        let mut conflict = None;
+        let written = SHARD_STORE
             .append_with(logical, |lines| {
                 let current =
                     Self::parse_lines(root, &Self::join_lines(lines)).map_err(std::io::Error::other)?;
                 let actual = current.last().map_or(0, |event| event.sequence);
                 if actual != expected_sequence {
+                    conflict = Some((expected_sequence, actual));
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
                         format!(
@@ -409,8 +411,15 @@ impl ThreadEventStore for JsonlThreadEventStore {
                 }
                 let line = Self::encode_record_line(root, record).map_err(std::io::Error::other)?;
                 Ok(((), vec![line]))
-            })
-            .map_err(|error| error.to_string())?;
+            });
+        if let Err(error) = written {
+            return Err(match conflict {
+                Some((expected, actual)) => {
+                    ThreadEventStoreError::SequenceConflict { expected, actual }
+                }
+                None => ThreadEventStoreError::Other(error.to_string()),
+            });
+        }
         super::thread_index::append_index_patch(root, record);
         Ok(())
     }

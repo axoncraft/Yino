@@ -176,3 +176,51 @@ fn repair_open_turns_is_zero_write_when_history_is_balanced() {
         "Balanced 必须零写入，否则重复调用会不断追加终态事件"
     );
 }
+
+/// 序列冲突必须返回结构化错误：调用方据此重读重算，而不是把冲突当成普通失败。
+#[test]
+fn append_at_expected_sequence_reports_structured_sequence_conflict() {
+    let root = root("jsonl-sequence-conflict");
+    let service = ThreadService::new(JsonlThreadEventStore);
+    service
+        .start_thread(
+            &root,
+            StartThreadCommand {
+                thread_id: "thread".to_owned(),
+                session_root_id: "thread".to_owned(),
+                parent_thread_id: None,
+                forked_from_thread_id: None,
+                source: ThreadSource::CliRun,
+                ephemeral: false,
+                settings: settings(),
+                created_at_ms: 100,
+                turn: turn("done", 0, TurnStatus::Completed),
+            },
+        )
+        .unwrap();
+
+    let error = JsonlThreadEventStore
+        .append_at_expected_sequence(
+            &root,
+            &ThreadEventRecord {
+                schema_version: crate::application::THREAD_EVENT_SCHEMA_VERSION,
+                thread_id: "thread".to_owned(),
+                sequence: 1,
+                recorded_at_ms: 200,
+                event: ThreadEvent::ThreadResumed,
+            },
+            0,
+        )
+        .expect_err("过期期望序号必须被拒绝");
+    assert_eq!(
+        error,
+        crate::ThreadEventStoreError::SequenceConflict {
+            expected: 0,
+            actual: 1,
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "thread event sequence conflict: expected=0 actual=1"
+    );
+}

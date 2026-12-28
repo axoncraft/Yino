@@ -121,6 +121,79 @@ fn context_window_exceeded_failure_is_failed_not_retried() {
 }
 
 #[test]
+fn long_retry_after_rate_limit_fails_instead_of_waiting_in_channel() {
+    let context = test_context();
+    let runner = ProviderStreamingRunnerRuntime;
+    let policy = provider_streaming_retry_policy();
+
+    let long_wait = runner
+        .complete_attempt(
+            &context,
+            runner.plan_initial(&context).unwrap(),
+            ProviderStreamingTransportOutcome::Error(
+                ProviderStreamingTransportError::new("too many requests", Some(429))
+                    .with_retry_after_ms(Some(policy.max_in_channel_retry_after_ms + 1)),
+            ),
+        )
+        .unwrap();
+    match long_wait {
+        ProviderStreamingRunnerDecision::Failed(error) => {
+            assert_eq!(error.failure.code_label(), "rate_limited");
+            assert!(error.message.contains("超过同渠道等待上限"));
+        }
+        ProviderStreamingRunnerDecision::Completed(_)
+        | ProviderStreamingRunnerDecision::Retry(_) => {
+            panic!("超过同渠道等待上限的 Retry-After 不得原地重试")
+        }
+    }
+
+    let short_wait = runner
+        .complete_attempt(
+            &context,
+            runner.plan_initial(&context).unwrap(),
+            ProviderStreamingTransportOutcome::Error(
+                ProviderStreamingTransportError::new("too many requests", Some(429))
+                    .with_retry_after_ms(Some(policy.max_in_channel_retry_after_ms)),
+            ),
+        )
+        .unwrap();
+    assert!(
+        matches!(short_wait, ProviderStreamingRunnerDecision::Retry(_)),
+        "上限以内的 Retry-After 仍按原策略重试"
+    );
+}
+
+#[test]
+fn quota_exhausted_429_is_not_retried_in_channel() {
+    let context = test_context();
+    let runner = ProviderStreamingRunnerRuntime;
+    let decision = runner
+        .complete_attempt(
+            &context,
+            runner.plan_initial(&context).unwrap(),
+            ProviderStreamingTransportOutcome::Error(
+                ProviderStreamingTransportError::new(
+                    r#"{"error":{"code":429,"message":"Individual quota reached.","status":"RESOURCE_EXHAUSTED","details":[{"reason":"QUOTA_EXHAUSTED"}]}}"#,
+                    Some(429),
+                )
+                .with_retry_after_ms(Some(5_508_000)),
+            ),
+        )
+        .unwrap();
+
+    match decision {
+        ProviderStreamingRunnerDecision::Failed(error) => {
+            assert_eq!(error.failure.code_label(), "auth");
+            assert!(!error.failure.is_retryable());
+        }
+        ProviderStreamingRunnerDecision::Completed(_)
+        | ProviderStreamingRunnerDecision::Retry(_) => {
+            panic!("配额耗尽的 429 不得同渠道重试")
+        }
+    }
+}
+
+#[test]
 fn anthropic_stream_errors_retry_with_original_messages() {
     for err_msg in [
         "provider tool-call 疑似上游截断",

@@ -155,6 +155,75 @@ fn repeated_partial_writes_keep_a_single_user_message() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// 轮次已经收口后再来一次中途落盘：必须直接成功且不得把已收口的轮次重新打开。
+#[test]
+fn partial_write_after_turn_completed_does_not_reopen_turn() {
+    let root = temp_root("partial-after-completed");
+    let config_path = root.join("config.toml");
+    let service = ThreadService::new(JsonlThreadEventStore);
+    let mut started = session_record("用户问题", "", 300);
+    started.tool_calls = vec![ProviderToolCall::new(
+        "call-one",
+        "builtin.read_file",
+        r#"{"path":"Cargo.toml"}"#,
+    )];
+    started.turn_events = vec![tool_started_event_for_turn(
+        1,
+        "tool-part:stream:1:0:call-one",
+        "call-one",
+    )];
+    let _ = mirror_session_started(&config_path, &started).unwrap();
+
+    // 回执齐全：本轮按收口分支写入终态。
+    let mut completed = started.clone();
+    completed.response = "完成".to_owned();
+    completed.tool_receipts = vec![crate::run_commands::run_execution::RunToolReceipt {
+        tool_call_id: 1,
+        part_id: "tool-part:stream:1:0:call-one".to_owned(),
+        provider_call_id: "call-one".to_owned(),
+        tool_name: "builtin.read_file".to_owned(),
+        status: "completed".to_owned(),
+        summary: "读到清单".to_owned(),
+        metadata: None,
+        error_type: None,
+        remote_trigger_allowed: false,
+        filesystem_write_performed: false,
+        output_ref: None,
+        duration_ms: Some(1),
+    }];
+    let detail = service.read_thread(&root, &completed.session_id).unwrap();
+    let completed_turn = turn_from_record(&completed, 0).unwrap();
+    assert_eq!(completed_turn.status, TurnStatus::Completed);
+    mirror_existing_turn(
+        &service,
+        &root,
+        &completed.session_id,
+        &detail,
+        completed_turn,
+        &completed,
+    )
+    .unwrap();
+    let sequence_before = thread_event_sequence_snapshot(&root, &completed.session_id).unwrap();
+
+    // 迟到的中途落盘不得重新打开已收口的轮次，也不得追加任何事件。
+    crate::run_commands::run_thread_partial::mirror_session_partial(&config_path, &started)
+        .unwrap();
+    let sequence_after = thread_event_sequence_snapshot(&root, &completed.session_id).unwrap();
+    assert_eq!(sequence_after, sequence_before, "已收口轮次不得再追加事件");
+    let after = service.read_thread(&root, &completed.session_id).unwrap();
+    let turn = after
+        .turns
+        .iter()
+        .find(|turn| turn.turn_id.ends_with("assistant:session-1:stable"))
+        .expect("本轮必须还在");
+    assert_eq!(
+        turn.status,
+        TurnStatus::Completed,
+        "已收口轮次不得被重新打开"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn pending_turn_items_ignores_sequence_shift_from_inserted_tool_results() {
     let reasoning = |sequence: u64| ThreadHistoryItem::Reasoning {

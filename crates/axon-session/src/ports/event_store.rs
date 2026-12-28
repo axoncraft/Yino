@@ -4,6 +4,43 @@ use std::path::Path;
 
 use crate::domain::ThreadEventRecord;
 
+/// Thread 事件存储写入错误。
+///
+/// 序列冲突是并发写入下的可重试情形，必须与其它 I/O 失败区分开：
+/// 调用方据此重读激活快照、重算待追加内容后再试，而不是直接放弃整次落盘。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThreadEventStoreError {
+    /// 期望的末尾序号与当前实际末尾序号不一致。
+    SequenceConflict {
+        /// 调用方期望的末尾序号。
+        expected: u64,
+        /// 存储中的实际末尾序号。
+        actual: u64,
+    },
+    /// 其它存储错误，保留原始错误文本。
+    Other(String),
+}
+
+impl std::fmt::Display for ThreadEventStoreError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SequenceConflict { expected, actual } => write!(
+                formatter,
+                "thread event sequence conflict: expected={expected} actual={actual}"
+            ),
+            Self::Other(detail) => write!(formatter, "{detail}"),
+        }
+    }
+}
+
+impl std::error::Error for ThreadEventStoreError {}
+
+impl From<ThreadEventStoreError> for String {
+    fn from(error: ThreadEventStoreError) -> Self {
+        error.to_string()
+    }
+}
+
 /// Thread 启动链路使用的轻量激活快照。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ThreadActivationSnapshot {
@@ -118,15 +155,19 @@ pub trait ThreadEventStore {
         root: &Path,
         record: &ThreadEventRecord,
         expected_sequence: u64,
-    ) -> Result<(), String> {
-        let current = self.read_thread(root, &record.thread_id)?;
+    ) -> Result<(), ThreadEventStoreError> {
+        let current = self
+            .read_thread(root, &record.thread_id)
+            .map_err(ThreadEventStoreError::Other)?;
         let current_sequence = current.last().map_or(0, |event| event.sequence);
         if current_sequence != expected_sequence {
-            return Err(format!(
-                "thread event sequence conflict: expected={expected_sequence} actual={current_sequence}"
-            ));
+            return Err(ThreadEventStoreError::SequenceConflict {
+                expected: expected_sequence,
+                actual: current_sequence,
+            });
         }
         self.append(root, record)
+            .map_err(ThreadEventStoreError::Other)
     }
 
     /// 用完整 checkpoint 替换指定 thread 的历史事件。
