@@ -249,7 +249,8 @@ mod tests {
         assert_eq!(value["lastWorkspaceDir"], "C:/Users/tester/.axon");
         assert_eq!(value["lastSessionId"], "01ARZ3NDEKTSV4RRFFQ69G5FAV");
         assert_eq!(value["expandedWorkspaceIds"][0], "workspace-a");
-        assert_eq!(value["island"]["edge"], "top");
+        assert_eq!(value["island"]["enabled"], true);
+        assert_eq!(value["island"]["draggable"], true);
         assert_eq!(value["islandCapability"]["supported"], true);
     }
 

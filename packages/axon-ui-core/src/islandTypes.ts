@@ -1,19 +1,16 @@
 /*
- * 独立系统级桌面灵动岛与语音唤醒偏好的跨端类型定义。
+ * 独立系统级悬浮球与语音唤醒偏好的跨端类型定义。
  *
  * 从 `types.ts` 按领域拆出，保持类型模块内聚并严格控制在单文件行数上限内。
  */
 
-/** 独立系统级桌面灵动岛停靠边缘。 */
-export type IslandEdge = 'top' | 'bottom' | 'left' | 'right';
-
-/** 灵动岛接收消息时的本地提示音风格。 */
+/** 悬浮球接收消息时的本地提示音风格。 */
 export type IslandNotificationSound = 'knock' | 'chime' | 'bubble' | 'bell' | 'off';
 
-/** 灵动岛消息语义色调。 */
+/** 悬浮球消息语义色调。 */
 export type IslandNotificationTone = 'ok' | 'warning' | 'danger' | 'info';
 
-/** 灵动岛接管系统通知时收到的实时消息载荷。 */
+/** 悬浮球接管系统通知时收到的实时消息载荷。 */
 export interface IslandNotificationPayload {
   /** 单调递增序号，用于每次新消息重播接收微动画与去重。 */
   seq: number;
@@ -37,24 +34,39 @@ export interface IslandNotificationPayload {
   atMs?: number;
 }
 
-/** 桌面灵动岛与唤醒词客户端偏好。 */
+/** 浮窗专属全局唤出热键预设档。 */
+export type QuickShortcutPreset = 'off' | 'alt-shift-space' | 'ctrl-shift-space' | 'alt-space';
+
+/** 悬浮球自由二维坐标（相对工作区可移动区间的万分比双射 `0..=10000`）。 */
+export interface FreePosition {
+  xPermille: number;
+  yPermille: number;
+}
+
+/** 悬浮球与唤醒词客户端偏好。 */
 export interface IslandPreferences {
-  /** 是否启用独立系统级桌面灵动岛浮窗。 */
+  /** 是否启用独立系统级悬浮球浮窗。 */
   enabled: boolean;
-  /** 停靠边缘：`top` / `bottom` / `left` / `right`。 */
-  edge: IslandEdge;
-  /** 沿停靠边缘的相对位置（万分比 `1000..=9000`，默认 `5000` 居中）。 */
-  offsetPermille: number;
-  /** 是否允许鼠标拖拽切换停靠边与位置。 */
+  /** 是否允许鼠标拖拽自由摆放。 */
   draggable: boolean;
-  /** 待机静息时是否自动贴边微缩隐身。 */
-  autoSleep: boolean;
-  /** 灵动岛接收消息时的本地提示音风格。 */
+  /** 接收消息时的本地提示音风格。 */
   notificationSound?: IslandNotificationSound;
-  /** 是否启用语音唤醒词直通灵动岛通话。 */
+  /** 是否启用语音唤醒词直通通话。 */
   wakeWordEnabled: boolean;
   /** 唤醒词列表（每行一个）。 */
   wakeWords: string[];
+  /** 浮窗专属全局唤出热键预设档。 */
+  quickShortcut?: QuickShortcutPreset;
+  /** 进入主窗口默认自动贴边隐藏；开启后桌面待机静息时也自动贴边探头隐藏。 */
+  autoSleep?: boolean;
+  /** 上次停靠的显示器标识（隐式记忆）。 */
+  monitorId?: string | null;
+  /** 悬浮球自由坐标（隐式记忆）。 */
+  assistantPosition?: FreePosition | null;
+  /** 抽屉顶栏图钉态（隐式记忆）。 */
+  drawerPinned?: boolean;
+  /** 临时勿扰截止时间戳（毫秒，隐式记忆）。 */
+  dndUntilMs?: number | null;
 }
 
 /** 当前桌面平台的独立浮窗能力探测结果。 */

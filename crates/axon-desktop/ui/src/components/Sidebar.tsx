@@ -384,7 +384,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   /* 快捷键：新建会话，与按钮提示保持一致。 */
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'n') {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.altKey &&
+        !event.shiftKey &&
+        (event.code === 'KeyN' || event.key.toLowerCase() === 'n')
+      ) {
         event.preventDefault();
         void createSession();
       }

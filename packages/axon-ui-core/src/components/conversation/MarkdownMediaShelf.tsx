@@ -1,4 +1,5 @@
 import React from 'react';
+import { isDesktopHost } from '../../backend';
 import {
   attachmentKindOf,
   groupMediaShelfLanes,
@@ -16,7 +17,9 @@ import type { StandaloneMediaItem } from './markdownInlineScan';
  * 1) 按泳道分行：视觉（图/视频）、音频、附件各自一条横向轨道，同排卡片严格等高；
  * 2) 每项保留原文先后顺序，泳道顺序按各泳道首次出现先后排列；
  * 3) 只有 1 项时直接铺为普通宽卡，不套滑动框与页码；
- * 4) 多张图片共享同一个灯箱，点任意一张可左右翻完整条视觉泳道里的图。
+ * 4) 多张图片共享同一个灯箱，点任意一张可左右翻完整条视觉泳道里的图；
+ * 5) 桌面端支持鼠标按住左右拖拽滚动（避开音视频底部控制条）、Shift+滚轮横滚、
+ *    点击圆点与 `<` `>` 切页按钮（含 396px 悬浮球窄窗）。
  */
 
 const LANE_TITLE: Record<MediaShelfLane, string> = {
@@ -24,6 +27,9 @@ const LANE_TITLE: Record<MediaShelfLane, string> = {
   audio: '音频',
   attachment: '附件',
 };
+
+const DRAG_THRESHOLD_PX = 6;
+const MEDIA_CONTROLS_GUARD_PX = 48;
 
 const Chevron: React.FC<{ direction: 'prev' | 'next' }> = ({ direction }) => (
   <svg width={13} height={13} viewBox="0 0 16 16" fill="none" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -67,11 +73,15 @@ const MediaShelfLaneTrack: React.FC<{
 }> = ({ lane, items, art, showLaneTitle }) => {
   const scrollerRef = React.useRef<HTMLDivElement>(null);
   const rafRef = React.useRef<number | null>(null);
+  const dragCleanupRef = React.useRef<(() => void) | null>(null);
+  const suppressClickRef = React.useRef(false);
   const [active, setActive] = React.useState(0);
+  const [dragging, setDragging] = React.useState(false);
 
   React.useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      dragCleanupRef.current?.();
     };
   }, []);
 
@@ -120,6 +130,70 @@ const MediaShelfLaneTrack: React.FC<{
     setActive(clamped);
   };
 
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    const el = scrollerRef.current;
+    if (el === null) return;
+    const target = event.target as HTMLElement | null;
+    const mediaEl = target?.closest('audio, video');
+    if (mediaEl !== null && mediaEl !== undefined) {
+      const rect = mediaEl.getBoundingClientRect();
+      // 保留音视频底部原生控制条（播放、进度条、音量、全屏）的交互。
+      if (rect.bottom - event.clientY <= MEDIA_CONTROLS_GUARD_PX) return;
+    }
+
+    const startX = event.clientX;
+    const startScrollLeft = el.scrollLeft;
+    let moved = false;
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      if (!moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
+      if (!moved) {
+        moved = true;
+        setDragging(true);
+      }
+      moveEvent.preventDefault();
+      el.scrollLeft = startScrollLeft - dx;
+    };
+
+    const cleanup = () => {
+      dragCleanupRef.current = null;
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      if (moved) {
+        setDragging(false);
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 60);
+      }
+    };
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+  };
+
+  const handleClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!suppressClickRef.current) return;
+    suppressClickRef.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    const el = scrollerRef.current;
+    if (el === null) return;
+    if (event.shiftKey && Math.abs(event.deltaX) === 0 && event.deltaY !== 0) {
+      el.scrollLeft += event.deltaY;
+      event.preventDefault();
+    }
+  };
+
   const cardSizeClass =
     lane === 'visual'
       ? 'h-[216px] w-[min(78vw,300px)] sm:w-[320px]'
@@ -128,6 +202,7 @@ const MediaShelfLaneTrack: React.FC<{
         : 'w-[min(80vw,300px)] sm:w-[320px]';
 
   const gallery = lane === 'visual' ? buildImageGallery(items, art) : [];
+  const desktop = isDesktopHost();
   let imageCursor = -1;
 
   return (
@@ -141,14 +216,17 @@ const MediaShelfLaneTrack: React.FC<{
         </div>
         <div className="flex shrink-0 items-center gap-2.5">
           {items.length <= 6 ? (
-            <div className="flex items-center gap-1.5" aria-hidden="true">
+            <div className="flex items-center gap-1.5">
               {items.map((_, dotIndex) => (
-                <span
+                <button
                   key={dotIndex}
-                  className={`h-1.5 rounded-full transition-[transform,opacity] duration-150 ease-out ${
+                  type="button"
+                  aria-label={`切换到第 ${dotIndex + 1} 项`}
+                  onClick={() => scrollToIndex(dotIndex)}
+                  className={`h-1.5 rounded-full cursor-pointer transition-[transform,opacity] duration-150 ease-out ${
                     dotIndex === active
                       ? 'w-4 bg-text-primary opacity-85'
-                      : 'w-1.5 bg-text-tertiary opacity-35'
+                      : 'w-1.5 bg-text-tertiary opacity-35 hover:opacity-65'
                   }`}
                 />
               ))}
@@ -158,7 +236,7 @@ const MediaShelfLaneTrack: React.FC<{
               {active + 1} / {items.length}
             </span>
           )}
-          <div className="hidden sm:flex items-center gap-1">
+          <div className={`${desktop ? 'flex' : 'hidden sm:flex'} items-center gap-1`}>
             <button
               type="button"
               aria-label={`${LANE_TITLE[lane]}上一项`}
@@ -186,7 +264,13 @@ const MediaShelfLaneTrack: React.FC<{
         role="region"
         aria-label={`${LANE_TITLE[lane]}横向列表`}
         onScroll={syncActive}
-        className="relative flex min-w-0 snap-x snap-proximity items-stretch gap-2.5 overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x no-scrollbar"
+        onPointerDown={handlePointerDown}
+        onClickCapture={handleClickCapture}
+        onDragStart={(event) => event.preventDefault()}
+        onWheel={handleWheel}
+        className={`relative flex min-w-0 items-stretch gap-2.5 overflow-x-auto overflow-y-hidden overscroll-x-contain touch-pan-x no-scrollbar select-none ${
+          dragging ? 'cursor-grabbing' : 'snap-x snap-proximity'
+        }`}
       >
         {items.map((item, index) => {
           const isImage =

@@ -1,4 +1,4 @@
-//! 桌面灵动岛浮窗与唤醒词的客户端偏好模型。
+//! 悬浮球浮窗与唤醒词的客户端偏好模型。
 //!
 //! 这些字段属于桌面外壳级体验偏好（与后端 Agent 运行配置 `config.toml` 无关），
 //! 随 [`crate::connection::store::ClientLayer`] 落盘在 `~/.axon-desktop/desktop-state.v2.json`。
@@ -8,52 +8,76 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-/// 沿停靠边缘偏移万分比的下限（对应 10%）。
-pub const MIN_OFFSET_PERMILLE: u16 = 1_000;
-/// 沿停靠边缘偏移万分比的上限（对应 90%）。
-pub const MAX_OFFSET_PERMILLE: u16 = 9_000;
-/// 沿停靠边缘偏移万分比的默认值（居中 50%）。
-pub const CENTER_OFFSET_PERMILLE: u16 = 5_000;
 /// 单条唤醒词的字符上限，防止误粘贴整段文本。
 pub const MAX_WAKE_WORD_CHARS: usize = 32;
 /// 唤醒词总条数上限。
 pub const MAX_WAKE_WORDS: usize = 20;
 
-/// 桌面灵动岛停靠的屏幕边缘。
+/// 自由摆放坐标万分比下限（0%，完整贴合工作区边界）。
+pub const MIN_FREE_COORD_PERMILLE: u16 = 0;
+/// 自由摆放坐标万分比上限（100%，完整贴合工作区边界）。
+pub const MAX_FREE_COORD_PERMILLE: u16 = 10_000;
+
+/// 浮窗专属全局唤出热键预设档。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum IslandEdge {
-    /// 停靠在屏幕上边缘（默认）。
+#[serde(rename_all = "kebab-case")]
+pub enum QuickShortcutPreset {
+    /// 关闭专属热键。
+    Off,
+    /// `Alt + Shift + Space`（默认，避开 Windows 系统菜单冲突）。
     #[default]
-    Top,
-    /// 停靠在屏幕下边缘（任务栏 / Dock 上方）。
-    Bottom,
-    /// 停靠在屏幕左边缘（自动转为竖向窄条）。
-    Left,
-    /// 停靠在屏幕右边缘（自动转为竖向窄条）。
-    Right,
+    AltShiftSpace,
+    /// `Ctrl + Shift + Space`。
+    CtrlShiftSpace,
+    /// `Alt + Space`。
+    AltSpace,
 }
 
-impl IslandEdge {
-    /// 是否属于横向水平边缘（`top` / `bottom`）。
+impl QuickShortcutPreset {
+    /// 转换为 Tauri global-shortcut 加速器字符串；`Off` 返回 `None`。
     #[must_use]
-    pub const fn is_horizontal(self) -> bool {
-        matches!(self, Self::Top | Self::Bottom)
-    }
-
-    /// 归一化外部字符串；未知值安全回落为 `Top`。
-    #[must_use]
-    pub fn from_token(raw: &str) -> Self {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "bottom" => Self::Bottom,
-            "left" => Self::Left,
-            "right" => Self::Right,
-            _ => Self::Top,
+    pub const fn as_accelerator(self) -> Option<&'static str> {
+        match self {
+            Self::Off => None,
+            Self::AltShiftSpace => Some("alt+shift+space"),
+            Self::CtrlShiftSpace => Some("ctrl+shift+space"),
+            Self::AltSpace => Some("alt+space"),
         }
     }
 }
 
-/// 桌面灵动岛接收消息时的本地提示音风格。
+/// 悬浮球自由二维坐标（相对当前显示器工作区可移动区间的万分比双射）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreePosition {
+    /// 水平相对位置（`0..=10000`）。
+    pub x_permille: u16,
+    /// 垂直相对位置（`0..=10000`）。
+    pub y_permille: u16,
+}
+
+impl FreePosition {
+    /// 夹取坐标至 `0..=10000` 安全区间。
+    #[must_use]
+    pub const fn clamped(self) -> Self {
+        let x = if self.x_permille > MAX_FREE_COORD_PERMILLE {
+            MAX_FREE_COORD_PERMILLE
+        } else {
+            self.x_permille
+        };
+        let y = if self.y_permille > MAX_FREE_COORD_PERMILLE {
+            MAX_FREE_COORD_PERMILLE
+        } else {
+            self.y_permille
+        };
+        Self {
+            x_permille: x,
+            y_permille: y,
+        }
+    }
+}
+
+/// 悬浮球接收消息时的本地提示音风格。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IslandNotificationSound {
@@ -66,7 +90,7 @@ pub enum IslandNotificationSound {
     Chime,
     /// 柔铃提醒（温和玻璃铃声）。
     Bell,
-    /// 静音（仅展示灵动岛接收微动画）。
+    /// 静音（仅展示悬浮球接收微动画）。
     Off,
 }
 
@@ -84,56 +108,63 @@ impl IslandNotificationSound {
     }
 }
 
-/// 桌面灵动岛与唤醒词偏好。
+/// 悬浮球与唤醒词偏好。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct IslandPreferences {
-    /// 是否启用独立系统级桌面灵动岛浮窗。
+    /// 是否启用独立系统级悬浮球浮窗。
     pub enabled: bool,
-    /// 停靠边缘：`top` / `bottom` / `left` / `right`。
-    pub edge: IslandEdge,
-    /// 沿停靠边缘的相对位置（万分比 `1000..=9000`，默认 `5000` 居中）。
-    pub offset_permille: u16,
-    /// 是否允许通过鼠标拖拽灵动岛切换边缘与位置。
+    /// 是否允许通过鼠标拖拽悬浮球自由摆放。
     pub draggable: bool,
-    /// 待机静息时是否自动贴边微缩隐身。
-    pub auto_sleep: bool,
-    /// 灵动岛接收消息时的本地提示音风格。
+    /// 悬浮球接收消息时的本地提示音风格。
     pub notification_sound: IslandNotificationSound,
-    /// 是否开启语音唤醒词直通灵动岛通话。
+    /// 是否开启语音唤醒词直通悬浮球通话。
     pub wake_word_enabled: bool,
     /// 唤醒词列表（系统设置中一行一个，已去空白与去重）。
     pub wake_words: Vec<String>,
+    /// 浮窗专属全局唤出热键预设档。
+    pub quick_shortcut: QuickShortcutPreset,
+    /// 进入主窗口默认自动贴边隐藏；开启本项后桌面待机静息时也自动贴边探头隐藏。
+    pub auto_sleep: bool,
+    /// 上次停靠的显示器标识（隐式记忆）。
+    pub monitor_id: Option<String>,
+    /// 悬浮球自由坐标（隐式记忆）。
+    pub assistant_position: Option<FreePosition>,
+    /// 抽屉顶栏图钉态（隐式记忆，钉住后失焦不自动收起）。
+    pub drawer_pinned: bool,
+    /// 临时勿扰截止时间戳（毫秒，隐式记忆）。
+    pub dnd_until_ms: Option<u64>,
 }
 
 impl Default for IslandPreferences {
     fn default() -> Self {
         Self {
             enabled: true,
-            edge: IslandEdge::Top,
-            offset_permille: CENTER_OFFSET_PERMILLE,
             draggable: true,
-            auto_sleep: false,
             notification_sound: IslandNotificationSound::Bubble,
             wake_word_enabled: false,
             wake_words: default_wake_words(),
+            quick_shortcut: QuickShortcutPreset::AltShiftSpace,
+            auto_sleep: false,
+            monitor_id: None,
+            assistant_position: None,
+            drawer_pinned: false,
+            dnd_until_ms: None,
         }
     }
 }
 
 impl IslandPreferences {
-    /// 返回合法化后的副本：夹取偏移范围并归一化唤醒词清单。
+    /// 返回合法化后的副本：夹取自由坐标并归一化唤醒词清单。
     #[must_use]
     pub fn normalized(mut self) -> Self {
-        self.offset_permille = clamp_offset_permille(self.offset_permille);
         self.wake_words = normalize_wake_words(&self.wake_words);
+        self.monitor_id = self
+            .monitor_id
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        self.assistant_position = self.assistant_position.map(FreePosition::clamped);
         self
-    }
-
-    /// 以 `0.1..=0.9` 浮点比例读取沿边偏移。
-    #[must_use]
-    pub fn offset_ratio(&self) -> f64 {
-        f64::from(clamp_offset_permille(self.offset_permille)) / 10_000.0
     }
 }
 
@@ -141,32 +172,6 @@ impl IslandPreferences {
 #[must_use]
 pub fn default_wake_words() -> Vec<String> {
     vec!["知微".to_owned(), "小知".to_owned()]
-}
-
-/// 夹取沿边偏移万分比到安全区间。
-#[must_use]
-pub const fn clamp_offset_permille(raw: u16) -> u16 {
-    if raw < MIN_OFFSET_PERMILLE {
-        MIN_OFFSET_PERMILLE
-    } else if raw > MAX_OFFSET_PERMILLE {
-        MAX_OFFSET_PERMILLE
-    } else {
-        raw
-    }
-}
-
-/// 把 `0.0..=1.0` 比例转为夹取后的万分比整数；非有限数回落居中。
-#[must_use]
-pub fn offset_permille_from_ratio(ratio: f64) -> u16 {
-    if !ratio.is_finite() {
-        return CENTER_OFFSET_PERMILLE;
-    }
-    let clamped = ratio.clamp(0.1, 0.9);
-    let rounded = (clamped * 10_000.0).round();
-    let parsed = format!("{rounded:.0}")
-        .parse::<u16>()
-        .unwrap_or(CENTER_OFFSET_PERMILLE);
-    clamp_offset_permille(parsed)
 }
 
 /// 归一化唤醒词清单：拆分多行、去首尾空白、去空行、截断超长项并大小写无关去重。
@@ -198,16 +203,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_center_on_top_with_wake_disabled() {
+    fn defaults_enable_assistant_with_wake_disabled() {
         let prefs = IslandPreferences::default();
         assert!(prefs.enabled);
-        assert_eq!(prefs.edge, IslandEdge::Top);
-        assert_eq!(prefs.offset_permille, CENTER_OFFSET_PERMILLE);
         assert!(prefs.draggable);
-        assert!(!prefs.auto_sleep);
         assert_eq!(prefs.notification_sound, IslandNotificationSound::Bubble);
         assert!(!prefs.wake_word_enabled);
         assert_eq!(prefs.wake_words, vec!["知微", "小知"]);
+        assert_eq!(prefs.quick_shortcut, QuickShortcutPreset::AltShiftSpace);
+        assert!(!prefs.auto_sleep);
     }
 
     #[test]
@@ -246,18 +250,34 @@ mod tests {
     }
 
     #[test]
-    fn offset_clamping_rejects_out_of_bounds_and_nan() {
-        assert_eq!(clamp_offset_permille(0), MIN_OFFSET_PERMILLE);
-        assert_eq!(clamp_offset_permille(10_000), MAX_OFFSET_PERMILLE);
-        assert_eq!(offset_permille_from_ratio(f64::NAN), CENTER_OFFSET_PERMILLE);
-        assert_eq!(offset_permille_from_ratio(0.25), 2_500);
-        assert_eq!(offset_permille_from_ratio(-1.0), MIN_OFFSET_PERMILLE);
-        assert_eq!(offset_permille_from_ratio(2.0), MAX_OFFSET_PERMILLE);
-    }
-
-    #[test]
     fn deserializes_missing_fields_gracefully() {
         let parsed: IslandPreferences = serde_json::from_str("{}").expect("空对象应按默认反序列化");
         assert_eq!(parsed, IslandPreferences::default());
+    }
+
+    #[test]
+    fn normalizes_free_positions_and_monitor_id() {
+        let prefs = IslandPreferences {
+            monitor_id: Some("   ".to_owned()),
+            assistant_position: Some(FreePosition {
+                x_permille: 0,
+                y_permille: 12_000,
+            }),
+            ..IslandPreferences::default()
+        }
+        .normalized();
+        assert_eq!(prefs.monitor_id, None);
+        assert_eq!(
+            prefs.assistant_position,
+            Some(FreePosition {
+                x_permille: MIN_FREE_COORD_PERMILLE,
+                y_permille: MAX_FREE_COORD_PERMILLE,
+            })
+        );
+        assert_eq!(
+            QuickShortcutPreset::AltShiftSpace.as_accelerator(),
+            Some("alt+shift+space")
+        );
+        assert_eq!(QuickShortcutPreset::Off.as_accelerator(), None);
     }
 }

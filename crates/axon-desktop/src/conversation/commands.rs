@@ -242,10 +242,13 @@ pub fn conversation_set_active_session(session_id: String, title: String) -> Res
 /// 同一个目标重复订阅是幂等的。
 #[tauri::command(async)]
 pub fn conversation_watch(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     workspace_id: String,
     interaction_id: String,
     resume_cursor: Option<String>,
+    session_id: Option<String>,
+    session_title: Option<String>,
 ) -> Result<(), String> {
     if interaction_id.trim().is_empty() {
         return Err("Interaction 标识不能为空".to_string());
@@ -253,11 +256,24 @@ pub fn conversation_watch(
     if workspace_id.trim().is_empty() {
         return Err("工作区标识不能为空".to_string());
     }
-    state.conversation.watch(SubscribeTarget::Interaction {
+    let target = SubscribeTarget::Interaction {
         workspace_id,
         interaction_id,
         resume_cursor,
+    };
+    let meta = session_id.and_then(|sid| {
+        let trimmed = sid.trim().to_owned();
+        (!trimmed.is_empty()).then(|| crate::stream_window_router::SubscriptionSessionMeta {
+            session_id: trimmed,
+            title: session_title.unwrap_or_default(),
+        })
     });
+    crate::stream_window_router::StreamWindowRouter::shared().acquire_lease(
+        window.label(),
+        &target.subscribe_id(),
+        meta,
+    );
+    state.conversation.watch(target);
     Ok(())
 }
 
@@ -267,9 +283,11 @@ pub fn conversation_watch(
 /// 界面靠这一路订阅发现新轮，再回来读一次索引。
 #[tauri::command(async)]
 pub fn conversation_watch_turns(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     workspace_id: String,
     session_id: String,
+    session_title: Option<String>,
 ) -> Result<(), String> {
     if session_id.trim().is_empty() {
         return Err("会话标识不能为空".to_string());
@@ -277,10 +295,19 @@ pub fn conversation_watch_turns(
     if workspace_id.trim().is_empty() {
         return Err("工作区标识不能为空".to_string());
     }
-    state.conversation.watch(SubscribeTarget::SessionTurns {
+    let target = SubscribeTarget::SessionTurns {
         workspace_id,
-        session_id,
-    });
+        session_id: session_id.clone(),
+    };
+    crate::stream_window_router::StreamWindowRouter::shared().acquire_lease(
+        window.label(),
+        &target.subscribe_id(),
+        Some(crate::stream_window_router::SubscriptionSessionMeta {
+            session_id,
+            title: session_title.unwrap_or_default(),
+        }),
+    );
+    state.conversation.watch(target);
     Ok(())
 }
 
@@ -289,9 +316,11 @@ pub fn conversation_watch_turns(
 /// 通知是会话级事实，不借道任何 Interaction；首帧会补齐尚未撤回的通知。
 #[tauri::command(async)]
 pub fn conversation_watch_notifications(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     workspace_id: String,
     session_id: String,
+    session_title: Option<String>,
 ) -> Result<(), String> {
     if session_id.trim().is_empty() {
         return Err("会话标识不能为空".to_string());
@@ -299,27 +328,38 @@ pub fn conversation_watch_notifications(
     if workspace_id.trim().is_empty() {
         return Err("工作区标识不能为空".to_string());
     }
-    state
-        .conversation
-        .watch(SubscribeTarget::SessionNotifications {
-            workspace_id,
+    let target = SubscribeTarget::SessionNotifications {
+        workspace_id,
+        session_id: session_id.clone(),
+    };
+    crate::stream_window_router::StreamWindowRouter::shared().acquire_lease(
+        window.label(),
+        &target.subscribe_id(),
+        Some(crate::stream_window_router::SubscriptionSessionMeta {
             session_id,
-        });
+            title: session_title.unwrap_or_default(),
+        }),
+    );
+    state.conversation.watch(target);
     Ok(())
 }
 
 /// Tauri IPC 命令：取消一条订阅。
 ///
-/// 必须按**订阅标识**精确取消：每个订阅目标各持一条连接，按标识退订才不会误伤同视图
-/// 的其他目标（子代理视图与车道视图正是这种并存关系）。
+/// 必须按**订阅标识**精确取消：先摘除当前调用窗口的租约，仅当所有窗口都已退订时
+/// 才关闭底层订阅连接，避免悬浮球收起时误杀主窗口正在观看的会话流。
 #[tauri::command(async)]
 pub fn conversation_unsubscribe(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     subscribe_id: String,
 ) -> Result<(), String> {
     if subscribe_id.trim().is_empty() {
         return Err("订阅标识不能为空".to_string());
     }
-    state.conversation.unsubscribe(subscribe_id.trim());
+    let id = subscribe_id.trim();
+    if crate::stream_window_router::StreamWindowRouter::shared().release_lease(window.label(), id) {
+        state.conversation.unsubscribe(id);
+    }
     Ok(())
 }

@@ -1,10 +1,16 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { isDesktopHost, isNativeHost } from '../../backend';
-import { downloadAttachment, attachmentMediaUrl } from '../../ipc';
+import { downloadAttachment, attachmentMediaUrl, saveAttachmentAs } from '../../ipc';
 import { DownloadIcon, OpenInAppIcon } from '../../icons';
 import { Z_MODAL } from './chatChrome';
 import { isAbsoluteMediaPath } from './media';
+import {
+  DOWNLOAD_KIND_ATTR,
+  DOWNLOAD_NAME_ATTR,
+  DOWNLOAD_SOURCE_ATTR,
+  resolveDownloadTarget,
+} from './mediaDownload';
 
 /*
  * 正文里的可下载附件（`![说明](<绝对路径>)`，后缀为 apk / pdf / 文档 / 压缩包等）。
@@ -121,6 +127,11 @@ export const MarkdownAttachment: React.FC<{
   const extension = extensionOfName(fileName);
   const extLabel = extension.toUpperCase().slice(0, 8) || '文件';
   const canPreview = PREVIEWABLE_EXTENSIONS.has(extension) && onPreview !== undefined;
+  const downloadTarget = React.useMemo(
+    () => resolveDownloadTarget(destination, candidatesRef.current, alt),
+    [destination, candidateKey, alt],
+  );
+  const desktopSave = isDesktopHost() && downloadTarget !== null;
 
   /** 解析下载地址：云档案走网关，本机桌面退回自定义协议，远程地址直接用。 */
   const resolveUrl = React.useCallback(async (): Promise<string | null> => {
@@ -188,6 +199,20 @@ export const MarkdownAttachment: React.FC<{
   };
 
   const confirmDownload = async () => {
+    if (desktopSave && downloadTarget !== null) {
+      if (downloading) return;
+      setDownloading(true);
+      setFailureReason(null);
+      try {
+        await saveAttachmentAs(downloadTarget.source, fileName);
+        setMenuOpen(false);
+      } catch (error) {
+        setFailureReason(error instanceof Error ? error.message : String(error));
+      } finally {
+        setDownloading(false);
+      }
+      return;
+    }
     if (useNativeDownload) {
       if (nativePath === null || downloading) return;
       setDownloading(true);
@@ -215,7 +240,7 @@ export const MarkdownAttachment: React.FC<{
     setMenuOpen(false);
   };
 
-  const canDownload = useNativeDownload ? nativePath !== null : readyUrl !== null;
+  const canDownload = desktopSave || (useNativeDownload ? nativePath !== null : readyUrl !== null);
   const meta = [extLabel, sizeLabel].filter(Boolean).join(' · ');
   const displayTitle = alt.length > 0 ? alt : fileName;
   const subtitle =
@@ -309,6 +334,13 @@ export const MarkdownAttachment: React.FC<{
         title={displayTitle}
         aria-label={`${actionLabel}附件：${displayTitle}`}
         onClick={() => void openMenu()}
+        {...(downloadTarget !== null
+          ? {
+              [DOWNLOAD_SOURCE_ATTR]: downloadTarget.source,
+              [DOWNLOAD_NAME_ATTR]: fileName,
+              [DOWNLOAD_KIND_ATTR]: '附件',
+            }
+          : {})}
         className={`surface-precision-panel flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left cursor-pointer transition-[transform,opacity] duration-150 ease-out hover:opacity-95 active:scale-[0.985] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40 ${
           variant === 'shelf' ? 'h-full w-full min-h-[68px]' : 'my-1 w-full max-w-[440px] min-h-[68px]'
         }`}

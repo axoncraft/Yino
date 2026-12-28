@@ -27,8 +27,9 @@ fn display_names_keep_the_user_wording_and_drop_directories() {
 #[test]
 fn staging_rejects_invalid_payloads_before_touching_disk() {
     // 两条分支共用同一个解码入口：非法负载在落盘与上传之前就被拒。
-    assert!(stage_locally("a.png", "").is_err());
-    assert!(stage_locally("a.png", "不是 base64").is_err());
+    assert!(stage("a.png", "").is_err());
+    assert!(stage("a.png", "不是 base64").is_err());
+    assert!(stage_bytes("a.png", &[]).is_err());
     assert!(decode_payload("").is_err());
     assert!(decode_payload("不是 base64").is_err());
 }

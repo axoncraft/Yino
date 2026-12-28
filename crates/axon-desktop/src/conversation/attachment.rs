@@ -4,7 +4,7 @@ pub use axon_client_core::conversation::attachment::{
     ATTACHMENT_SCHEME, MediaChunk, MediaChunkError, RangeSpec, StagedAttachment, adopt,
     is_trusted_protocol_origin, media_mime_for_path, parse_range, path_from_scheme_uri,
     percent_decode, read_media_chunk, read_preview, read_preview_data_url, read_preview_range,
-    resolve_media, safe_name,
+    resolve_media, safe_name, stage_bytes,
 };
 
 /// 落地一个粘贴或上传的附件（切片入参版本，供调试桥调用）。

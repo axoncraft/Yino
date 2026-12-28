@@ -15,6 +15,7 @@ import { PersonaStatusPanel } from '@axon/ui-core/components/settings/PersonaSta
 import { DocumentEditor } from '@axon/ui-core/components/settings/DocumentEditor';
 import { SystemInfoSettings } from './settings/SystemInfoSettings';
 import { SystemSettings } from './settings/SystemSettings';
+import { CompanionSettings } from './settings/CompanionSettings';
 import { UsageStatistics } from './settings/UsageStatistics';
 import { PricingSettings } from '@axon/ui-core/components/settings/PricingSettings';
 import { HeaderDocumentAction } from './settings/HeaderDocumentAction';
@@ -326,6 +327,8 @@ export const BasicSettingsPanel: React.FC<BasicSettingsPanelProps> = ({
                         placeholder="写下必须遵守的行为约束与工程规范"
                       />
                     )}
+
+                    {section === 'companion' && <CompanionSettings />}
 
                     {section === 'system' && <SystemSettings />}
 

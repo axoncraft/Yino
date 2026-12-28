@@ -41,7 +41,7 @@
 | `ws://<http 监听地址>/api/v1/voice` | 语音上行与朗读下行：鉴权后发 `start`（必带目标会话 `sessionId`，另有 `mode`、`tts`、`submit` 及可选 `model`、`reasoningEffort`），推 `0x01` 音频帧收 `partial` / `final` / `turn`（含 `background: true` 委派执行挂载帧）与 `0x02` 下行朗读音频；同一工作区并发第二路语音返回 `voice_busy`；输入坞连续对话传 `mode="full_duplex"`、`submit=true`、`tts=true`，服务端对停滞 `partial` 自动触发收口，客户端亦可在聆听期主动发 `stop` 立即结束当前句 |
 | `POST /api/v1/voice/tts`、`POST /api/v1/voice/cue`、`GET /api/v1/voice/status` | 单条语音合成、短提示音合成与语音运行时状态读数（音色由 `[voice.models[].voice]` 直填官方标识，不设 `/presets` 与 `/preview`） |
 | `GET /api/v1/goals`、`/goals/<goalId>` | 目标看板的列表与详情；目标执行会话的逐字稿与侧栏会话同链路：`GET /api/v1/sessions/<id>/interactions` 取索引、`/interactions/<id>/events` 取逐轮帧、WS `interaction:<id>` 订阅实时尾 |
-| `GET /api/v1/persona/summary`、`GET /api/v1/persona/assets`、`GET /api/v1/persona/portrait/<file>` | 读取人格内核摘要、形象目录图片清单与指定 `.png`/`.webp` 形象及 L2 差分图层 |
+| `GET /api/v1/persona/summary`、`GET /api/v1/persona/assets`、`GET /api/v1/persona/portrait/<file>` | 读取人格内核摘要、形象目录图片清单与指定 `.png`/`.webp` 形象及 L2 差分图层（单文件上限 48 MiB） |
 | `GET /api/v1/location/status`、`POST /api/v1/location/refresh`、`POST /api/v1/location/test`、`POST /api/v1/location/resolve` | 设置 › 位置与客户端坐标逆地理：读取总状态与网关当前位置、强刷网关硬件定位、测试厂商密钥连通性、经服务端 L2 网格解析硬件坐标 |
 
 工作台打开的会话订阅会计入 `axon daemon health` 的 `streamSubscribers`：切换会话与关闭窗口后该数应回落到 0，不回落说明订阅未释放。
@@ -128,10 +128,14 @@
 | 最大化事件 | 宿主只在最大化状态真的翻转时推 `axon://window-maximized-changed`，界面不轮询 `isMaximized()` |
 | `Ctrl + K` / `Cmd + K` | 打开命令面板：搜索页面跳转、设置分区、主题与工作区会话 |
 | `Ctrl + F` / `Cmd + F` | 转义为命令面板（桌面工具里查找的语义是跳过去，不是高亮网页文字） |
-| `Ctrl + Alt + Space` | 系统级全局快捷键：窗口收进托盘或不在前台时，直接唤回主窗口并把光标送进输入坞 |
+| `Ctrl + Alt + Space` / `Control + Option + Space` | 系统级全局快捷键：窗口收进托盘或不在前台时，直接唤回主窗口并把光标送进输入坞 |
+| `Alt + Shift + Space` / `Option + Shift + Space` | 悬浮球快捷对话热键（统一在设置 › 系统 › 快捷键查看与调整）：快速展开/收起悬浮球快问抽屉 |
+| `Alt + Shift + V` / `Option + Shift + V` | 悬浮球语音通话热键：开启悬浮球时全局有效，立即展开并接通语音通话 |
+| `Alt + Shift + A` / `Option + Shift + A` | 悬浮球区域截屏问图热键：开启悬浮球时全局有效，截取屏幕区域并带图进入快问 |
+| `Ctrl + Alt + A` / `Cmd + Option + A` | 输入坞区域截屏问图：框选屏幕区域并直接暂存为 PNG 附件随消息发送 |
 | `F5`、`Ctrl + R`、`Ctrl + P`、`Ctrl + U` | 被压制：桌面应用没有刷新、打印与查看源码 |
 | `F12`、`Ctrl + Shift + I` | 只在开发构建可用，生产构建被压制 |
-| 右键菜单 | 除 `[data-allow-native-menu]` 区域外由应用内菜单接管；正文、代码与报错详情仍可取词复制 |
+| 右键菜单 | 正文图片、音视频、附件与灯箱大图支持右击下载（另存为，云档案复用网关分块下载）；除 `[data-allow-native-menu]` 区域外由应用内菜单接管 |
 
 ## 运行态文件
 
@@ -139,7 +143,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `desktop-state.v2.json` | 客户端状态：主题、通知开关、左侧导航折叠偏好、输入坞最近选过的模型名称与思考强度、独立系统级桌面灵动岛（含停靠、提示音与多行唤醒词，`client.island`）、生效与上一次生效的档案 id、引导版本，以及每个档案的工作区与会话投影 |
+| `desktop-state.v2.json` | 客户端状态：主题、通知开关、左侧导航折叠偏好、输入坞最近选过的模型名称与思考强度、独立系统级悬浮球（含自由坐标、贴边自动隐藏 `autoSleep`、提示音、快捷对话热键与多行唤醒词，`client.island`）、生效与上一次生效的档案 id、引导版本，以及每个档案的工作区与会话投影 |
 | `desktop-state.json.superseded` | 迁移前的 v1 状态归档，只生成一份，不再读写 |
 | `desktop-state.v1.json.bak` | 首次写入 v2 之前的 v1 备份 |
 | `attachments/` | 附件暂存目录，按一次附件一个子目录落盘 |
@@ -178,7 +182,7 @@
 | 文档与输入历史 | `document_catalog`、`document_read`、`document_write`、`open_document`、`open_external_url`、`input_history_list`、`input_history_append` |
 | 凭据 | `secret_status_of`、`secret_set`、`secret_clear` |
 | 人格与形象 | `persona_summary`、`persona_assets`、`persona_portrait`、`persona_portrait_file`、`persona_notify_updated` |
-| 系统与偏好 | `system_info`、`check_update`、`desktop_update_state`、`desktop_update_check`、`desktop_update_download`、`desktop_update_cancel`、`desktop_update_inspect_restart`、`desktop_update_install`、`gateway_health`、`gateway_start_service`、`desktop_preferences`、`desktop_set_notifications`、`desktop_set_sidebar_collapsed`、`desktop_set_theme`、`desktop_set_composer_model`、`desktop_set_composer_reasoning_effort`、`desktop_set_island_preferences`、`desktop_reset_island_position`、`island_notify_ready`、`island_set_surface`、`island_begin_drag`、`island_trigger_wake_call`、`island_sync_state`、`island_get_state`、`island_set_voice_active`、`island_sync_wake_status`、`island_get_wake_status`、`island_notify_session_changed`、`island_open_main`、`island_test_notification`、`island_play_audio_fallback`、`voice_active_owner`、`pick_directory`、`attachment_stage` |
+| 系统与偏好 | `system_info`、`check_update`、`desktop_update_state`、`desktop_update_check`、`desktop_update_download`、`desktop_update_cancel`、`desktop_update_inspect_restart`、`desktop_update_install`、`gateway_health`、`gateway_start_service`、`desktop_preferences`、`desktop_set_notifications`、`desktop_set_sidebar_collapsed`、`desktop_set_theme`、`desktop_set_composer_model`、`desktop_set_composer_reasoning_effort`、`desktop_set_island_preferences`、`desktop_reset_island_position`、`island_notify_ready`、`island_set_surface`、`island_begin_drag`、`island_end_drag`、`island_show_context_menu`、`island_shortcut_status`、`island_trigger_wake_call`、`island_sync_state`、`island_get_state`、`island_set_voice_active`、`island_sync_wake_status`、`island_get_wake_status`、`island_notify_session_changed`、`island_open_main`、`island_test_notification`、`island_play_audio_fallback`、`clipboard_inspect_summary`、`clipboard_stage_image`、`screen_capture_capability`、`screen_capture_region`、`voice_active_owner`、`pick_directory`、`attachment_stage` |
 | 目标看板 | `goal_list`（`limit`、`workspaceId`）、`goal_get`（`goalId`）；两条都只读，参数非法在本地直接返回中文错误，不发请求 |
 | 地理位置 | `location_status`、`location_refresh_daemon`、`location_test_provider`、`client_location_state`、`client_refresh_location` |
 

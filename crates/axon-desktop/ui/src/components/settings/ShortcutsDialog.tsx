@@ -1,25 +1,25 @@
 import React from 'react';
 
-import { SHORTCUT_GROUPS, type ShortcutEntry } from '../../shortcuts';
+import * as ipc from '@axon/ui-core/ipc';
+import type { ShortcutRegistrationStatus } from '@axon/ui-core/ipcPreferences';
+import {
+  isMacPlatform,
+  quickShortcutPresetOptions,
+} from '@axon/ui-core/platformShortcuts';
+import type { IslandPreferences, QuickShortcutPreset } from '@axon/ui-core/types';
+import { getShortcutGroups, type ShortcutEntry } from '../../shortcuts';
 import { Input, Kbd } from '@axon/ui-core/components/ui/controls';
-import { Dialog } from '@axon/ui-core/components/ui/overlays';
+import { Dialog, Select } from '@axon/ui-core/components/ui/overlays';
 import { Text } from '@axon/ui-core/components/ui/surfaces';
 
 /*
- * 快捷键速查弹窗。
+ * 全站快捷键弹窗（设置 › 系统 › 快捷键）。
  *
- * 与设置里其它分区的关系：这一屏只回答「有哪些键可按」，不做键位自定义
- * （自定义需要一套冲突检测与持久化协议，本工作台尚未提供，界面不伪装成可编辑）。
- *
- * 三条实现纪律：
- * 1. 数据只有一份（`src/shortcuts.ts`），弹窗只负责筛选与排版；
- * 2. 搜索同时命中动作名、键位与说明，输入 `ctrl` 或 `esc` 都能直接筛出来；
- * 3. **层级是两级的**：组标题吸顶并带条目数，组内行缩进在一根发丝引导线之后，
- *    动作名与说明在左、键帽在右。分组不是装饰：它决定「这个键属于哪一层」
- *    （外壳、对话、输入坞、浮层），读者按层找比按字母找快。
+ * 1. 数据只有一份（`src/shortcuts.ts`），按当前平台自动映射 Cmd / Option / Control；
+ * 2. 悬浮球专属快捷对话热键也收口在此处调整，并实时回显系统注册状态；
+ * 3. 搜索同时命中动作名、键位与说明。
  */
 
-/** 一条快捷键的检索文本。 */
 function searchText(entry: ShortcutEntry): string {
   return [entry.label, entry.keys.join(' '), entry.note ?? ''].join(' ').toLowerCase();
 }
@@ -29,28 +29,80 @@ export interface ShortcutsDialogProps {
   open: boolean;
   /** 关闭。 */
   onClose: () => void;
+  /** 当前悬浮球偏好（用于在弹窗内调整快捷对话热键）。 */
+  island?: IslandPreferences | null;
+  /** 当前平台是否支持悬浮球独立浮窗。 */
+  islandSupported?: boolean;
+  /** 修改悬浮球快捷对话热键预设。 */
+  onChangeQuickShortcut?: (preset: QuickShortcutPreset) => Promise<void>;
 }
 
-export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({ open, onClose }) => {
+export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({
+  open,
+  onClose,
+  island = null,
+  islandSupported = false,
+  onChangeQuickShortcut,
+}) => {
   const [query, setQuery] = React.useState('');
+  const [shortcutStatus, setShortcutStatus] = React.useState<ShortcutRegistrationStatus | null>(null);
+  const mac = React.useMemo(() => isMacPlatform(), []);
+  const presetOptions = React.useMemo(() => quickShortcutPresetOptions(mac), [mac]);
 
-  // 每次打开都回到干净状态：上一次的筛选词留着会让「查看」变成「继续上次的筛选」。
+  // 每次打开都回到干净状态并刷新热键注册回执。
   React.useEffect(() => {
-    if (open) setQuery('');
-  }, [open]);
+    if (!open) return undefined;
+    setQuery('');
+    if (!islandSupported) return undefined;
+    let cancelled = false;
+    void ipc
+      .islandShortcutStatus()
+      .then((status) => {
+        if (!cancelled) setShortcutStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [islandSupported, open]);
 
+  const handlePresetChange = React.useCallback(
+    async (value: string) => {
+      if (!onChangeQuickShortcut) return;
+      await onChangeQuickShortcut(value as QuickShortcutPreset);
+      void ipc
+        .islandShortcutStatus()
+        .then((status) => setShortcutStatus(status))
+        .catch(() => undefined);
+    },
+    [onChangeQuickShortcut],
+  );
+
+  const quickPreset: QuickShortcutPreset = island?.quickShortcut ?? 'alt-shift-space';
   const keyword = query.trim().toLowerCase();
-  const groups = React.useMemo(
-    () =>
-      SHORTCUT_GROUPS.map((group) => ({
+  const groups = React.useMemo(() => {
+    const baseGroups = getShortcutGroups({ mac, quickShortcut: quickPreset });
+    return baseGroups
+      .map((group) => ({
         ...group,
         entries:
           keyword.length === 0
             ? group.entries
             : group.entries.filter((entry) => searchText(entry).includes(keyword)),
-      })).filter((group) => group.entries.length > 0),
-    [keyword],
-  );
+      }))
+      .filter((group) => group.entries.length > 0);
+  }, [keyword, mac, quickPreset]);
+
+  const orbChatNote = (() => {
+    if (!islandSupported) return '当前环境不支持悬浮球独立浮窗';
+    if (island !== null && !island.enabled) return '未开启悬浮球，开启后生效';
+    if (shortcutStatus?.error) return shortcutStatus.error;
+    if (quickPreset === 'off') return '已关闭专属对话热键，可在右侧切换预设';
+    if (shortcutStatus?.registered) return '已注册生效，任意窗口按下展开或收起快问';
+    return '开启悬浮球时全局有效，展开或收起快问';
+  })();
+
+  const orbChatDanger = Boolean(islandSupported && island?.enabled !== false && shortcutStatus?.error);
 
   return (
     <Dialog
@@ -78,7 +130,6 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({ open, onClose 
         <div className="space-y-1">
           {groups.map((group) => (
             <section key={group.id} aria-label={group.title}>
-              {/* 组标题吸顶：长列表滚到中段时仍然知道自己在哪一层。 */}
               <div className="sticky top-0 z-10 flex items-baseline gap-2 bg-surface pb-1 pt-2">
                 <Text size="row" strong className="shrink-0">
                   {group.title}
@@ -91,25 +142,48 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({ open, onClose 
                   className="mb-1 flex-1 h-hairline bg-border-hairline self-center"
                 />
               </div>
-              {/* 组内行缩进在一根发丝引导线之后：层级靠缩进与对齐表达，不靠底色。 */}
               <div className="ml-1 pl-3 border-l border-border-hairline">
-                {group.entries.map((entry) => (
-                  <div key={entry.id} className="flex items-start gap-3 py-1.5">
-                    <div className="min-w-0 flex-1">
-                      <Text size="row" className="block">
-                        {entry.label}
-                      </Text>
-                      {entry.note !== undefined && (
-                        <Text tone="tertiary" size="meta" className="mt-0.5 block">
-                          {entry.note}
+                {group.entries.map((entry) => {
+                  const isOrbChat = entry.id === 'orb-chat' && islandSupported && Boolean(onChangeQuickShortcut);
+                  return (
+                    <div key={entry.id} className="flex items-start gap-3 py-1.5">
+                      <div className="min-w-0 flex-1">
+                        <Text size="row" className="block">
+                          {entry.label}
                         </Text>
-                      )}
+                        {isOrbChat ? (
+                          <Text
+                            tone={orbChatDanger ? 'danger' : 'tertiary'}
+                            size="meta"
+                            className="mt-0.5 block"
+                          >
+                            {orbChatNote}
+                          </Text>
+                        ) : (
+                          entry.note !== undefined && (
+                            <Text tone="tertiary" size="meta" className="mt-0.5 block">
+                              {entry.note}
+                            </Text>
+                          )
+                        )}
+                      </div>
+                      <span className="shrink-0 pt-px">
+                        {isOrbChat ? (
+                          <Select
+                            label="悬浮球快捷对话热键"
+                            value={quickPreset}
+                            options={presetOptions}
+                            disabled={island === null || !island.enabled}
+                            onChange={(value) => void handlePresetChange(value)}
+                            className="w-[176px]"
+                          />
+                        ) : (
+                          <Kbd keys={entry.keys} />
+                        )}
+                      </span>
                     </div>
-                    <span className="shrink-0 pt-px">
-                      <Kbd keys={entry.keys} />
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           ))}

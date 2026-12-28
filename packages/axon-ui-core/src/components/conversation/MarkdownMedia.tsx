@@ -3,6 +3,12 @@ import { isDesktopHost, isNativeHost } from '../../backend';
 import { attachmentMediaUrl } from '../../ipc';
 import { SpeakerIcon } from '../../icons';
 import { isAbsoluteMediaPath, type MediaKind } from './media';
+import {
+  DOWNLOAD_KIND_ATTR,
+  DOWNLOAD_NAME_ATTR,
+  DOWNLOAD_SOURCE_ATTR,
+  resolveDownloadTarget,
+} from './mediaDownload';
 
 /*
  * 正文里的一段音频或视频。
@@ -133,6 +139,19 @@ export const MarkdownMedia: React.FC<{
   }, [candidateKey, destination, retry, visible]);
 
   const label = alt.length > 0 ? alt : kind === 'audio' ? '音频' : '视频';
+  const downloadKind = kind === 'audio' ? '音频' : '视频';
+  const downloadTarget = React.useMemo(
+    () => resolveDownloadTarget(destination, candidatesRef.current, alt),
+    [destination, candidateKey, alt],
+  );
+  const downloadAttrs =
+    downloadTarget !== null
+      ? {
+          [DOWNLOAD_SOURCE_ATTR]: downloadTarget.source,
+          [DOWNLOAD_NAME_ATTR]: downloadTarget.fileName,
+          [DOWNLOAD_KIND_ATTR]: downloadKind,
+        }
+      : {};
   /** 媒体元素加载失败时进入失败态，由用户点重试再走一遍地址解析。 */
   const handleMediaError = (event: React.SyntheticEvent<HTMLMediaElement>) => {
     const code = event.currentTarget.error?.code;
@@ -245,6 +264,7 @@ export const MarkdownMedia: React.FC<{
       return (
         <span
           ref={anchor}
+          {...downloadAttrs}
           className="flex h-full w-full flex-col justify-between rounded-xl bg-surface p-3 hairline border-border-hairline"
         >
           <span className="flex min-w-0 items-center gap-2">
@@ -267,7 +287,7 @@ export const MarkdownMedia: React.FC<{
       );
     }
     return (
-      <span ref={anchor} className="my-3 block min-h-14 max-w-full">
+      <span ref={anchor} {...downloadAttrs} className="my-3 block min-h-14 max-w-full">
         <audio
           controls
           preload="metadata"
@@ -286,6 +306,7 @@ export const MarkdownMedia: React.FC<{
     return (
       <span
         ref={anchor}
+        {...downloadAttrs}
         className="flex h-full w-full flex-col overflow-hidden rounded-xl bg-surface hairline border-border-hairline"
       >
         <span className="flex min-h-0 w-full flex-1 items-center justify-center bg-surface-sunken">
@@ -311,7 +332,7 @@ export const MarkdownMedia: React.FC<{
   }
 
   return (
-    <span ref={anchor} className="my-3 block max-w-full">
+    <span ref={anchor} {...downloadAttrs} className="my-3 block max-w-full">
       <video
         controls
         preload="metadata"

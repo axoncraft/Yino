@@ -37,7 +37,10 @@ void syncThemeFromBackend();
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
     {isIslandSurface ? (
-      <CompanionIslandApp />
+      <>
+        <CompanionIslandApp />
+        <TextSelectionMenuHost />
+      </>
     ) : (
       <>
         <App />

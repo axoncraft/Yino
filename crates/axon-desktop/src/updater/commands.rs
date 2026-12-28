@@ -59,7 +59,7 @@ pub(super) fn notify_ready_if_unfocused(app: &AppHandle, target_version: &str) {
     }
     let title = "Axon 新版本已就绪".to_owned();
     let body = format!("版本 {target_version} 已下载完成，点击前往重启更新");
-    // 开启桌面灵动岛时由灵动岛接管新版本提醒，点击卡片直达「设置 › 关于」。
+    // 开启悬浮球时由悬浮球接管新版本提醒，点击卡片直达「设置 › 关于」。
     if crate::companion_island::deliver_notification(
         app,
         crate::companion_island::IslandNotificationInput {

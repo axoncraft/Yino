@@ -481,7 +481,7 @@ export const App: React.FC = () => {
 
   const { heroPendingQuestion } = useCompanionIslandBridge({
     workspaces, activeWorkspace, selection, sessionTitle: selectedSession?.title ?? null,
-    sessionRuntime, health, configRevision, onSelectSession: selectSession, onOpenSettingsAt: openSettingsAt,
+    sessionRuntime, health, configRevision, onSelectSession: openBackgroundSession, onOpenSettingsAt: openSettingsAt,
     onWorkspacesChange: workspaceFeed.setWorkspaces, onRefreshWorkspaces: workspaceFeed.retry,
   });
 

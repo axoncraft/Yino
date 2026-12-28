@@ -35,7 +35,7 @@ export function useRailShortcuts(openFiles: () => void, newTerminal: () => void)
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
-      if (event.altKey && event.key.toLowerCase() === 'p') {
+      if (event.altKey && (event.code === 'KeyP' || event.key.toLowerCase() === 'p')) {
         event.preventDefault();
         openFiles();
         return;

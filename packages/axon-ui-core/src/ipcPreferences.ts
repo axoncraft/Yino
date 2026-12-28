@@ -49,10 +49,16 @@ export interface IslandRuntimeSyncState {
   workingText: string | null;
   /** 正在执行的工具意图/命令或流式回复实时节选。 */
   workingDetail?: string | null;
-  /** 本轮开始时间戳（毫秒），供灵动岛本地渲染等宽耗时。 */
+  /** 与主窗口工作状态行同源的主文案（含轮次序号与渠道）。 */
+  workingPrimary?: string | null;
+  /** 本轮开始时间戳（毫秒），供悬浮球本地渲染等宽耗时。 */
   workingStartedAtMs?: number | null;
-  /** 当前运行轮次是否支持在灵动岛原位停止。 */
+  /** 当前运行轮次是否支持在悬浮球原位停止。 */
   canInterrupt?: boolean;
+  /** 主窗口当前生效/运行中的模型名。 */
+  activeModel?: string | null;
+  /** 主窗口当前生效/运行中的推理强度。 */
+  activeReasoningEffort?: string | null;
   /** 静息态最近一条助手回复简短预览。 */
   lastReplyPreview?: string | null;
   /** 主工作台窗口当前是否位于前台聚焦态（前台时灵动岛自动吸边隐身，避免遮挡指标条）。 */
@@ -101,14 +107,75 @@ export interface IslandWakeStatusPayload {
 export const islandNotifyReady = (): Promise<IslandWakeCallPayload | null> =>
   call('island_notify_ready');
 
-/** 调整灵动岛窗口形态（折叠 / 隐身 / 消息横幅 / 展开与内容高度，可选控制是否聚焦）。 */
+/** 调整悬浮球窗口形态（收起 / 边缘探头 / 消息横幅 / 展开抽屉）。 */
 export const islandSetSurface = (params: {
   expanded: boolean;
-  tucked?: boolean;
   alert?: boolean;
+  tucked?: boolean;
+  edgePeek?: boolean;
   height?: number;
   focus?: boolean;
-}): Promise<void> => call('island_set_surface', params);
+}): Promise<void> => call('island_set_surface', { params });
+
+/** 弹出悬浮球原生操作系统右键菜单（浮出窗外、不裁切）。 */
+export const islandShowContextMenu = (): Promise<void> => call('island_show_context_menu');
+
+/** 订阅原生右键菜单点击动作事件。 */
+export async function listenIslandMenuAction(
+  handler: (action: 'chat' | 'call' | 'snip') => void,
+): Promise<() => void> {
+  if (!isDesktopHost()) return () => undefined;
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<string>('axon://island-menu-action', (event) => {
+    const action = event.payload;
+    if (action === 'chat' || action === 'call' || action === 'snip') {
+      handler(action);
+    }
+  });
+}
+
+/** 伴侣专属全局热键注册状态。 */
+export interface ShortcutRegistrationStatus {
+  preset: 'off' | 'alt-shift-space' | 'ctrl-shift-space' | 'alt-space';
+  accelerator: string | null;
+  registered: boolean;
+  error: string | null;
+}
+
+/** 查询伴侣专属全局热键注册状态。 */
+export const islandShortcutStatus = (): Promise<ShortcutRegistrationStatus> =>
+  call('island_shortcut_status');
+
+/** 区域截屏能力探测结果。 */
+export interface ScreenCaptureCapability {
+  supported: boolean;
+  platform: string;
+  reason: string | null;
+}
+
+/** 区域截屏执行结果。 */
+export interface ScreenCaptureResult {
+  status: 'captured' | 'cancelled' | 'unsupported';
+  attachment: { name: string; path: string; size?: number } | null;
+  reason: string | null;
+  /** 截图指纹（Windows 路径返回，供剪贴板芯片忽略刚截的图）。 */
+  fingerprint?: string | null;
+}
+
+/** 探测当前环境的区域截屏能力。 */
+export const screenCaptureCapability = (): Promise<ScreenCaptureCapability> =>
+  call('screen_capture_capability');
+
+/** 发起区域截屏并暂存为 PNG 附件。 */
+export const screenCaptureRegion = (): Promise<ScreenCaptureResult> =>
+  call('screen_capture_region');
+
+/** 订阅伴侣专属全局热键唤出快问事件。 */
+export async function listenIslandToggleQuickAsk(handler: () => void): Promise<() => void> {
+  if (!isDesktopHost()) return () => undefined;
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<void>('axon://island-toggle-quick-ask', () => handler());
+}
 
 /** 向灵动岛发送一条试听/预览消息，验证接收微动画与提示音链路。 */
 export const islandTestNotification = (params?: {
@@ -126,6 +193,9 @@ export const islandPlayAudioFallback = (params: {
 
 /** 发起灵动岛原生拖拽。 */
 export const islandBeginDrag = (): Promise<void> => call('island_begin_drag');
+
+/** 前端松手时 0ms 主动触发磁吸与落盘。 */
+export const islandEndDrag = (): Promise<void> => call('island_end_drag');
 
 /** 触发唤醒词直通灵动岛语音通话。 */
 export const islandTriggerWakeCall = (params?: {

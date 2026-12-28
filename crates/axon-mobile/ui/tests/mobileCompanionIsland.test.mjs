@@ -6,6 +6,10 @@ import {
   summarizePendingQuestions,
 } from '../src/components/mobileIslandModel.ts';
 import {
+  isMobileIslandEnabled,
+  setMobileIslandEnabled,
+} from '../src/components/mobileIslandPrefs.ts';
+import {
   getCallControlSnapshot,
   markCallStarted,
   resetCallControlState,
@@ -285,4 +289,10 @@ test('callControlStore: 静音、起呼准备态、开播时间戳保持与真�
     startedAtMs: null,
     starting: false,
   });
+});
+
+test('mobileIslandPrefs: supports boolean enabled toggle', () => {
+  assert.equal(typeof isMobileIslandEnabled(), 'boolean');
+  setMobileIslandEnabled(false);
+  setMobileIslandEnabled(true);
 });

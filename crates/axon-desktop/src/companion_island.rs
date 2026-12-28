@@ -1,59 +1,65 @@
-//! 独立系统级桌面灵动岛浮窗（`companion-island`）的宿主管控。
+//! 独立系统级悬浮球浮窗（`companion-island`）的宿主管控。
 //!
 //! 职责单一：
 //! - 按 `IslandPreferences` 与平台能力按需创建、首帧就绪后静默显现（带 450ms 兜底）、显隐与重定位；
-//! - 根据停靠边（`top`/`bottom`/`left`/`right`）与折叠/贴边隐身/展开形态，按工作区逻辑像素动态收敛窗口外框；
-//! - 处理跨屏自由拖拽与松手磁吸落边，并将结果持久化到 `ClientLayer` 后向双窗口广播；
+//! - 维护收起态（头像悬浮球）、消息横幅态、展开抽屉态三态几何；
+//! - 绑定原生 OS 右键菜单与无锁跨屏拖拽落点持久化；
 //! - 持久化待消费的冷启唤醒通话、语音通话活跃归属（防主窗收进托盘误挂断）、唤醒监听状态与人格刷新通知。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axon_client_core::island_prefs::{CENTER_OFFSET_PERMILLE, IslandPreferences};
+use axon_client_core::island_prefs::IslandPreferences;
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, Theme, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, Theme,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+use crate::companion_floating_platform::{compute_assistant_frame, default_assistant_position};
+pub(crate) use crate::companion_island_drag::{
+    cancel_drag_state, finish_drag_now, mark_drag_begin, record_window_moved,
+    spawn_drag_settle_watcher,
+};
 pub(crate) use crate::companion_island_ipc::dispatch_dev_command;
 pub use crate::companion_island_ipc::{
-    island_begin_drag, island_get_state, island_get_wake_status, island_notify_ready,
-    island_notify_session_changed, island_open_main, island_play_audio_fallback,
-    island_set_surface, island_set_voice_active, island_sync_state, island_sync_wake_status,
-    island_test_notification, island_trigger_wake_call, persona_notify_updated,
+    island_begin_drag, island_end_drag, island_get_state, island_get_wake_status,
+    island_notify_ready, island_notify_session_changed, island_open_main,
+    island_play_audio_fallback, island_set_surface, island_set_voice_active, island_sync_state,
+    island_sync_wake_status, island_test_notification, island_trigger_wake_call,
+    persona_notify_updated,
 };
+pub use crate::companion_island_menu::island_show_context_menu;
 use crate::companion_island_platform::{
-    IslandCapability, IslandSurfaceMode, IslandWindowFrame, WorkAreaRect, compute_window_frame,
-    detect_capability, snap_center_to_edge,
+    IslandCapability, IslandSurfaceMode, IslandWindowFrame, WorkAreaRect, detect_capability,
 };
 
 /// 主工作台窗口标签。
 pub(crate) const MAIN_WINDOW_LABEL: &str = "main";
-/// 独立灵动岛窗口标签。
+/// 独立悬浮球窗口标签。
 pub const ISLAND_WINDOW_LABEL: &str = "companion-island";
 /// 双窗口主题同步事件。
 pub const THEME_CHANGED_EVENT: &str = "axon://theme-changed";
-/// 双窗口灵动岛偏好同步事件。
+/// 双窗口悬浮球偏好同步事件。
 pub const ISLAND_PREFS_EVENT: &str = "axon://island-preferences-changed";
-/// 唤醒词或快捷入口直通灵动岛通话事件（定向发给灵动岛）。
+/// 唤醒词或快捷入口直通悬浮球通话事件（定向发给悬浮球）。
 pub const ISLAND_WAKE_CALL_EVENT: &str = "axon://island-wake-call";
-/// 主窗口向灵动岛同步运行态摘要（定向发给灵动岛）。
+/// 主窗口向悬浮球同步运行态摘要（定向发给悬浮球）。
 pub const ISLAND_STATE_EVENT: &str = "axon://island-state";
-/// 灵动岛向主窗口派发跳转动作（定向发给主窗口）。
+/// 悬浮球向主窗口派发跳转动作（定向发给主窗口）。
 pub const ISLAND_MAIN_ACTION_EVENT: &str = "axon://island-main-action";
-/// 灵动岛向主窗口静默通报会话创建/提交/问答已变更，不抢焦点。
+/// 悬浮球向主窗口静默通报会话创建/提交/问答已变更，不抢焦点。
 pub const ISLAND_SESSION_CHANGED_EVENT: &str = "axon://island-session-changed";
-/// 灵动岛向主窗口同步实时语音唤醒监听状态（定向发给主窗口）。
+/// 悬浮球向主窗口同步实时语音唤醒监听状态（定向发给主窗口）。
 pub const ISLAND_WAKE_STATUS_EVENT: &str = "axon://island-wake-status";
 /// 人格资料或形象资产更新事件（跨窗刷新头像与问候）。
 pub const PERSONA_UPDATED_EVENT: &str = "axon://persona-updated";
-/// 灵动岛接管系统通知的实时消息事件（定向发给灵动岛）。
+/// 悬浮球接管系统通知的实时消息事件（定向发给悬浮球）。
 pub const ISLAND_NOTIFICATION_EVENT: &str = "axon://island-notification";
-/// 灵动岛冷启动未解锁 Web Audio 时的主窗提示音兜底事件（定向发给主窗口）。
+/// 悬浮球冷启动未解锁 Web Audio 时的主窗提示音兜底事件（定向发给主窗口）。
 pub const ISLAND_AUDIO_FALLBACK_EVENT: &str = "axon://island-audio-fallback";
 
-/// 投递到灵动岛的系统消息载荷。
+/// 投递到悬浮球的系统消息载荷。
 #[derive(Debug, Clone)]
 pub struct IslandNotificationInput {
     /// 消息类别：`turn` / `question` / `update` / `test`。
@@ -74,83 +80,112 @@ pub struct IslandNotificationInput {
     pub silent: bool,
 }
 
-/// 拖拽松手后触发磁吸判定的静默窗口（毫秒）：留出挑选落点停顿余量。
-const DRAG_SETTLE_DELAY_MS: u64 = 380;
-/// 零位移拖拽后自动复位拖拽标记的保护超时（毫秒）。
-const DRAG_IDLE_ABORT_MS: u64 = 1_200;
-/// 拖拽静默监测轮询步长（毫秒）。
-const DRAG_POLL_STEP_MS: u64 = 40;
-/// 程序化改位置/尺寸期间忽略 `Moved` 事件的保护窗（毫秒）。
-const PROGRAMMATIC_MOVE_GUARD_MS: u64 = 320;
-/// 灵动岛首帧就绪兜底超时（毫秒）：前端异常时仍能按时显现。
+/// 首帧就绪兜底超时（毫秒）：前端异常时仍能按时显现。
 const READY_REVEAL_TIMEOUT_MS: u64 = 450;
 
-/// 应用句柄缓存，供无句柄 IPC 与偏好变更同步浮窗。
 static APP: OnceLock<AppHandle> = OnceLock::new();
-/// 进程级平台能力缓存（启动探测一次，生命周期内不变）。
 static CAPABILITY: OnceLock<IslandCapability> = OnceLock::new();
-/// 当前灵动岛视觉形态（折叠 / 隐身 / 展开高度）。
 static SURFACE_MODE: OnceLock<Mutex<IslandSurfaceMode>> = OnceLock::new();
-/// 上一次实际下发给系统的窗口几何，用于跳过无变化重排并确定缩放/定位先后顺序。
 static LAST_FRAME: OnceLock<Mutex<Option<IslandWindowFrame>>> = OnceLock::new();
-/// 灵动岛 WebView 是否已报到首帧就绪。
 static ISLAND_READY: AtomicBool = AtomicBool::new(false);
-/// 灵动岛当前是否持有活跃语音通话（主窗收进托盘时据此避免误挂断）。
 static ISLAND_VOICE_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// 用户是否正在原生拖拽灵动岛窗口。
-static DRAGGING: AtomicBool = AtomicBool::new(false);
-/// 本次拖拽是否收到过至少一次真实位移事件。
-static DRAG_MOVED: AtomicBool = AtomicBool::new(false);
-/// 单实例拖拽静默守护任务是否正在运行（避免每次 `Moved` 派生新线程）。
-static DRAG_SETTLE_RUNNING: AtomicBool = AtomicBool::new(false);
-/// 最近一次真实拖拽位移时刻。
-static LAST_DRAG_MOVE_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
-/// 最近一次程序化移动窗口的时刻，用来区分宿主重定位与用户拖拽。
-static PROGRAMMATIC_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
-/// 获取当前平台的灵动岛支持结论。
+/// 获取当前平台的独立悬浮球支持结论。
 #[must_use]
 pub fn capability() -> IslandCapability {
     CAPABILITY.get_or_init(detect_capability).clone()
 }
 
-/// 灵动岛当前是否处于活跃免提语音通话中。
+/// 悬浮球当前是否处于活跃免提语音通话中。
 #[must_use]
 pub fn is_voice_active() -> bool {
     ISLAND_VOICE_ACTIVE.load(Ordering::SeqCst)
 }
 
-/// 当前是否应由独立灵动岛接管系统级桌面通知。
-///
-/// 仅当平台支持、用户开启了灵动岛、已过引导期且独立浮窗确实存活时才接管；
-/// 任一条件不满足均返回 `false`，由调用方无缝回落至操作系统原生通知。
+/// 判定当前是否处于临时勿扰窗口内。
 #[must_use]
-pub fn is_active_for_notifications(app: &AppHandle) -> bool {
-    if !capability().supported || onboarding_active() {
+pub fn is_dnd_active(prefs: &IslandPreferences) -> bool {
+    let Some(until_ms) = prefs.dnd_until_ms else {
         return false;
-    }
-    let prefs = crate::connection::runtime().island_preferences();
-    prefs.enabled && app.get_webview_window(ISLAND_WINDOW_LABEL).is_some()
+    };
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0);
+    now_ms < until_ms
 }
 
-/// 当灵动岛处于启用且存活状态时接管系统通知，返回 `true` 表示已由灵动岛呈递。
+/// 生成稳定的显示器标识（名称 + 物理原点）。
+pub(crate) fn monitor_id_of(monitor: &Monitor) -> String {
+    let name = monitor.name().map_or("monitor", String::as_str);
+    let pos = monitor.position();
+    format!("{name}@{}x{}", pos.x, pos.y)
+}
+
+/// 计算悬浮球在指定形态下的窗口逻辑像素外框。
+pub(crate) fn compute_active_frame(
+    work_area: WorkAreaRect,
+    prefs: &IslandPreferences,
+    mode: IslandSurfaceMode,
+) -> IslandWindowFrame {
+    compute_assistant_frame(
+        work_area,
+        prefs
+            .assistant_position
+            .unwrap_or_else(default_assistant_position),
+        mode,
+    )
+}
+
+fn main_window_is_fullscreen(app: &AppHandle) -> bool {
+    app.get_webview_window(MAIN_WINDOW_LABEL)
+        .and_then(|window| window.is_fullscreen().ok())
+        .unwrap_or(false)
+}
+
+/// 悬浮球是否处于「可托管系统通知」状态（不含勿扰/全屏抑制判定）。
+fn is_hosted_for_notifications(app: &AppHandle, prefs: &IslandPreferences) -> bool {
+    capability().supported
+        && !onboarding_active()
+        && prefs.enabled
+        && app.get_webview_window(ISLAND_WINDOW_LABEL).is_some()
+}
+
+/// 当前是否应由独立悬浮球弹出横幅通知（供试听与 UI 查询）。
+#[must_use]
+pub fn is_active_for_notifications(app: &AppHandle) -> bool {
+    let prefs = crate::connection::runtime().island_preferences();
+    is_hosted_for_notifications(app, &prefs)
+        && !is_dnd_active(&prefs)
+        && !main_window_is_fullscreen(app)
+}
+
+/// 投递系统通知到悬浮球。
+///
+/// 返回 `true` 表示通知已被悬浮球**接管或静默抑制**（勿扰/全屏时返回 `true`，绝不反向弹系统原生通知）；
+/// 仅当悬浮球未启用、平台不支持、处于引导期或浮窗不存在时返回 `false`，由调用方回落至系统原生通知。
 pub fn deliver_notification(app: &AppHandle, input: IslandNotificationInput) -> bool {
-    if !is_active_for_notifications(app) {
+    let prefs = crate::connection::runtime().island_preferences();
+    if !is_hosted_for_notifications(app, &prefs) {
         return false;
+    }
+    if is_dnd_active(&prefs) || main_window_is_fullscreen(app) {
+        return true;
     }
     crate::companion_island_ipc::emit_notification(app, input);
     true
 }
 
-/// 启动阶段注入应用句柄，并按当前持久化偏好初始化灵动岛浮窗。
+/// 启动阶段注入应用句柄，并按当前持久化偏好初始化悬浮球浮窗与专属热键。
 pub fn install(app: &AppHandle) {
     let _ = APP.set(app.clone());
     let _ = CAPABILITY.get_or_init(detect_capability);
     let prefs = crate::connection::runtime().island_preferences();
+    let _ = crate::companion_shortcut::sync_shortcut(app, prefs.quick_shortcut, prefs.enabled);
     sync_with_preferences(app, &prefs);
 }
 
-/// 同步灵动岛窗口的原生暗/亮外观，并向双窗口广播最新主题标识。
+/// 同步悬浮球窗口的原生暗/亮外观，并向双窗口广播最新主题标识。
 pub fn sync_theme(theme: &str, is_dark: bool) {
     let Some(app) = APP.get() else {
         return;
@@ -162,16 +197,17 @@ pub fn sync_theme(theme: &str, is_dark: bool) {
     let _ = app.emit(THEME_CHANGED_EVENT, theme);
 }
 
-/// 偏好变更后同步独立浮窗可见性与位置，并向所有窗口广播最新偏好。
+/// 偏好变更后同步独立浮窗可见性、热键与位置，并向所有窗口广播最新偏好。
 pub fn apply_preferences(prefs: &IslandPreferences) {
     let Some(app) = APP.get() else {
         return;
     };
+    let _ = crate::companion_shortcut::sync_shortcut(app, prefs.quick_shortcut, prefs.enabled);
     sync_with_preferences(app, prefs);
     let _ = app.emit(ISLAND_PREFS_EVENT, prefs);
 }
 
-/// 托盘菜单切换灵动岛显隐：写入持久化开关并即时生效。
+/// 托盘菜单切换悬浮球显隐：写入持久化开关并即时生效。
 pub fn toggle_from_tray(app: &AppHandle) {
     if !capability().supported {
         return;
@@ -180,26 +216,45 @@ pub fn toggle_from_tray(app: &AppHandle) {
     let mut prefs = runtime.island_preferences();
     prefs.enabled = !prefs.enabled;
     if let Ok(saved) = runtime.set_island_preferences(prefs) {
+        let _ = crate::companion_shortcut::sync_shortcut(app, saved.quick_shortcut, saved.enabled);
         sync_with_preferences(app, &saved);
         let _ = app.emit(ISLAND_PREFS_EVENT, &saved);
     }
 }
 
-/// 零档案首开引导期间暂不弹出灵动岛，避免干扰首次连接流程。
+/// 唤起主窗口并可选路由至指定动作与设置分区。
+pub(crate) fn open_main_window_with_route(
+    action: Option<String>,
+    settings_section: Option<String>,
+    session_id: Option<String>,
+) {
+    let Some(app) = APP.get() else {
+        return;
+    };
+    crate::desktop_shell::show_main_window(app);
+    if let Some(action_name) = action {
+        let _ = app.emit_to(
+            MAIN_WINDOW_LABEL,
+            ISLAND_MAIN_ACTION_EVENT,
+            serde_json::json!({
+                "action": action_name,
+                "sessionId": session_id,
+                "settingsSection": settings_section,
+            }),
+        );
+    }
+}
+
 fn onboarding_active() -> bool {
     crate::connection::runtime().onboarding_version() == 0
 }
 
-/// 引导完成或跳过后重新同步灵动岛显隐状态。
+/// 引导完成或跳过后重新同步悬浮球显隐状态。
 pub fn refresh_visibility(app: &AppHandle) {
     let prefs = crate::connection::runtime().island_preferences();
     sync_with_preferences(app, &prefs);
 }
 
-/// 按给定偏好决定创建、定位或彻底销毁灵动岛窗口。
-///
-/// 关闭开关或引导期直接销毁辅助 WebView 窗口，彻底释放第二个渲染进程与内存，
-/// 避免隐藏窗口持续占用内存、消耗桌面合成资源或干扰主窗内存看护水位。
 fn sync_with_preferences(app: &AppHandle, prefs: &IslandPreferences) {
     if !capability().supported || !prefs.enabled || onboarding_active() {
         teardown_island_window(app);
@@ -208,25 +263,54 @@ fn sync_with_preferences(app: &AppHandle, prefs: &IslandPreferences) {
     let Ok((window, created)) = ensure_window(app) else {
         return;
     };
-    let mode = current_surface_mode();
-    position_window(&window, prefs, mode, created);
+    // 冷启动新建窗口已在 `ensure_window` 中按 `preferred_monitor_geometry` 精确定位，不再二次覆盖回主屏。
+    if !created {
+        position_window(&window, prefs, current_surface_mode(), false);
+    }
+    if main_window_is_fullscreen(app) {
+        let _ = window.hide();
+        return;
+    }
     if !created || ISLAND_READY.load(Ordering::SeqCst) {
         let _ = window.show();
     } else {
-        // 新建窗口等待前端首帧就绪再显形（450ms 兜底），彻底消除透明白闪。
         spawn_reveal_fallback(app.clone());
     }
 }
 
-/// 彻底收口并销毁辅助灵动岛窗口，重置全部宿主运行态槽位与唤醒状态。
+/// 主窗口进入或退出全屏时同步独立浮窗显隐。
+pub fn sync_fullscreen_visibility(app: &AppHandle) {
+    let prefs = crate::connection::runtime().island_preferences();
+    if !capability().supported || !prefs.enabled || onboarding_active() {
+        return;
+    }
+    let Some(window) = app.get_webview_window(ISLAND_WINDOW_LABEL) else {
+        return;
+    };
+    if main_window_is_fullscreen(app) {
+        let _ = window.hide();
+    } else if ISLAND_READY.load(Ordering::SeqCst) {
+        let _ = window.show();
+    }
+}
+
+fn release_window_stream_leases() {
+    for id in crate::stream_window_router::StreamWindowRouter::shared()
+        .release_all_for_window(ISLAND_WINDOW_LABEL)
+    {
+        crate::conversation::stream::shared().unsubscribe(&id);
+    }
+}
+
 fn teardown_island_window(app: &AppHandle) {
     if ISLAND_VOICE_ACTIVE.swap(false, Ordering::SeqCst) {
         crate::voice::stop_session_for_owner(ISLAND_WINDOW_LABEL);
     }
+    release_window_stream_leases();
     ISLAND_READY.store(false, Ordering::SeqCst);
-    DRAGGING.store(false, Ordering::SeqCst);
-    DRAG_MOVED.store(false, Ordering::SeqCst);
-    set_surface_mode(IslandSurfaceMode::Collapsed);
+    crate::companion_shortcut::clear_pending_action();
+    crate::companion_island_drag::reset_drag_flags();
+    set_surface_mode(IslandSurfaceMode::Collapsed { edge_peek: false });
     *last_frame_slot()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -243,10 +327,13 @@ pub(crate) fn spawn_reveal_fallback(app: AppHandle) {
     });
 }
 
-/// 按需显现已启用的灵动岛窗口（幂等）。
 pub(crate) fn reveal_if_enabled(app: &AppHandle) {
     let prefs = crate::connection::runtime().island_preferences();
-    if !capability().supported || !prefs.enabled || onboarding_active() {
+    if !capability().supported
+        || !prefs.enabled
+        || onboarding_active()
+        || main_window_is_fullscreen(app)
+    {
         return;
     }
     if let Some(window) = app.get_webview_window(ISLAND_WINDOW_LABEL) {
@@ -254,31 +341,28 @@ pub(crate) fn reveal_if_enabled(app: &AppHandle) {
     }
 }
 
-/// 创建（或复用）独立透明置顶的 `companion-island` 窗口；返回 `(窗口, 是否本次新建)`。
 pub(crate) fn ensure_window_ready(app: &AppHandle) -> tauri::Result<(WebviewWindow, bool)> {
     ensure_window(app)
 }
 
-/// 创建（或复用）独立透明置顶的 `companion-island` 窗口；返回 `(窗口, 是否本次新建)`。
 fn ensure_window(app: &AppHandle) -> tauri::Result<(WebviewWindow, bool)> {
     if let Some(existing) = app.get_webview_window(ISLAND_WINDOW_LABEL) {
         return Ok((existing, false));
     }
     ISLAND_READY.store(false, Ordering::SeqCst);
     let prefs = crate::connection::runtime().island_preferences();
-    let monitor = primary_monitor_geometry(app);
-    let frame = compute_window_frame(
+    let monitor = preferred_monitor_geometry(app, prefs.monitor_id.as_deref());
+    let frame = compute_active_frame(
         monitor.logical_work_area(),
-        prefs.edge,
-        prefs.offset_ratio(),
-        IslandSurfaceMode::Collapsed,
+        &prefs,
+        IslandSurfaceMode::Collapsed { edge_peek: false },
     );
     let builder = WebviewWindowBuilder::new(
         app,
         ISLAND_WINDOW_LABEL,
         WebviewUrl::App("index.html?surface=island".into()),
     )
-    .title("Axon 灵动岛")
+    .title("Axon 悬浮球")
     .inner_size(frame.width, frame.height)
     .decorations(false)
     .transparent(true)
@@ -288,27 +372,26 @@ fn ensure_window(app: &AppHandle) -> tauri::Result<(WebviewWindow, bool)> {
     .shadow(false)
     .visible(false)
     .focused(false)
-    // 与主窗口一致关闭原生拖放拦截，让系统拖入的文件直接到达前端 `onDrop` 暂存附件。
     .disable_drag_drop_handler();
-
     let window = builder.build()?;
     let phys = monitor.physical_position_for(frame);
     let _ = window.set_position(phys);
     *last_frame_slot()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(frame);
-    // Windows WebView2 对受信任本地源静默放行麦克风权限，杜绝浏览器式 URL 权限栏。
     let _ = axon_webview2_failure::install_media_permission(&window);
     let _ = window.set_theme(Some(crate::window_effects::stored_window_theme()));
     #[cfg(target_os = "macos")]
     {
         let _ = window.set_visible_on_all_workspaces(true);
     }
+    window.on_menu_event(move |win, event| {
+        crate::companion_island_menu::handle_menu_event(win.app_handle(), event.id().as_ref());
+    });
     watch_window_events(&window);
     Ok((window, true))
 }
 
-/// 监听灵动岛窗口事件：系统关闭（如 Alt+F4）同步持久化开关并广播，拖拽期间跟踪位移与松手信号。
 fn watch_window_events(window: &WebviewWindow) {
     let handle = window.clone();
     window.on_window_event(move |event| match event {
@@ -322,20 +405,22 @@ fn watch_window_events(window: &WebviewWindow) {
                 let saved = runtime
                     .set_island_preferences(prefs.clone())
                     .unwrap_or(prefs);
+                let _ = crate::companion_shortcut::sync_shortcut(
+                    &app,
+                    saved.quick_shortcut,
+                    saved.enabled,
+                );
                 let _ = app.emit(ISLAND_PREFS_EVENT, &saved);
             }
             teardown_island_window(&app);
         }
-        WindowEvent::Moved(_) => {
-            if !DRAGGING.load(Ordering::SeqCst) || is_programmatic_move_active() {
-                return;
-            }
-            DRAG_MOVED.store(true, Ordering::SeqCst);
-            *last_drag_move_slot()
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+        WindowEvent::Destroyed => {
+            release_window_stream_leases();
         }
-        WindowEvent::ScaleFactorChanged { .. } if !DRAGGING.load(Ordering::SeqCst) => {
+        WindowEvent::Moved(_) => {
+            record_window_moved();
+        }
+        WindowEvent::ScaleFactorChanged { .. } if !crate::companion_island_drag::is_dragging() => {
             let prefs = crate::connection::runtime().island_preferences();
             if prefs.enabled {
                 position_window(&handle, &prefs, current_surface_mode(), true);
@@ -345,78 +430,23 @@ fn watch_window_events(window: &WebviewWindow) {
     });
 }
 
-/// 启动唯一一个拖拽收尾监测协程：等位移静默后执行磁吸。
-pub(crate) fn spawn_drag_settle_watcher(window: WebviewWindow) {
-    if DRAG_SETTLE_RUNNING
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        struct RunningGuard;
-        impl Drop for RunningGuard {
-            fn drop(&mut self) {
-                DRAG_SETTLE_RUNNING.store(false, Ordering::SeqCst);
-            }
-        }
-        let _guard = RunningGuard;
-        loop {
-            tokio::time::sleep(Duration::from_millis(DRAG_POLL_STEP_MS)).await;
-            if !DRAGGING.load(Ordering::SeqCst) {
-                break;
-            }
-            let last_move = *last_drag_move_slot()
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let quiet = last_move.map_or(Duration::ZERO, |at| at.elapsed());
-            if DRAG_MOVED.load(Ordering::SeqCst) {
-                if quiet >= Duration::from_millis(DRAG_SETTLE_DELAY_MS) {
-                    if DRAGGING.swap(false, Ordering::SeqCst) {
-                        snap_window_after_drag(&window);
-                    }
-                    break;
-                }
-            } else if quiet >= Duration::from_millis(DRAG_IDLE_ABORT_MS) {
-                DRAGGING.store(false, Ordering::SeqCst);
-                break;
-            }
-        }
-    });
+pub(crate) fn remember_actual_frame(pos: PhysicalPosition<i32>, size: PhysicalSize<u32>) {
+    let scale = APP
+        .get()
+        .and_then(|app| app.get_webview_window(ISLAND_WINDOW_LABEL))
+        .map(|w| monitor_geometry(&w))
+        .unwrap_or_else(MonitorGeometry::fallback);
+    let frame = IslandWindowFrame {
+        x: ((f64::from(pos.x) - scale.phys_origin_x) / scale.scale).round(),
+        y: ((f64::from(pos.y) - scale.phys_origin_y) / scale.scale).round(),
+        width: (f64::from(size.width) / scale.scale).round(),
+        height: (f64::from(size.height) / scale.scale).round(),
+    };
+    *last_frame_slot()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(frame);
 }
 
-/// 拖拽静默后按当前所在显示器的物理坐标换算相对中心点，磁吸到最近边缘并落盘偏好。
-fn snap_window_after_drag(window: &WebviewWindow) {
-    let Ok(outer) = window.outer_position() else {
-        return;
-    };
-    let Ok(size) = window.inner_size() else {
-        return;
-    };
-    let monitor = monitor_geometry(window);
-    // 统一在当前显示器相对逻辑坐标系下判定最近边，彻底规避异构 DPI 多屏偏移漂移。
-    let center_x =
-        (f64::from(outer.x) + f64::from(size.width) * 0.5 - monitor.phys_origin_x) / monitor.scale;
-    let center_y =
-        (f64::from(outer.y) + f64::from(size.height) * 0.5 - monitor.phys_origin_y) / monitor.scale;
-    let (edge, offset_permille) =
-        snap_center_to_edge(center_x, center_y, monitor.logical_work_area());
-
-    let runtime = crate::connection::runtime();
-    let mut prefs = runtime.island_preferences();
-    prefs.edge = edge;
-    prefs.offset_permille = offset_permille;
-    let saved = runtime.set_island_preferences(prefs).unwrap_or_else(|_| {
-        let mut fallback = runtime.island_preferences();
-        fallback.edge = edge;
-        fallback.offset_permille = offset_permille;
-        fallback
-    });
-    position_window(window, &saved, current_surface_mode(), true);
-    let _ = window.app_handle().emit(ISLAND_PREFS_EVENT, &saved);
-}
-
-/// 按当前形态与偏好更新窗口外框尺寸和坐标（同框跳过，展开/收缩按方向排定次序减闪烁）。
 pub(crate) fn position_window(
     window: &WebviewWindow,
     prefs: &IslandPreferences,
@@ -424,12 +454,7 @@ pub(crate) fn position_window(
     force: bool,
 ) {
     let monitor = monitor_geometry(window);
-    let frame = compute_window_frame(
-        monitor.logical_work_area(),
-        prefs.edge,
-        prefs.offset_ratio(),
-        mode,
-    );
+    let frame = compute_active_frame(monitor.logical_work_area(), prefs, mode);
     let previous = {
         let mut slot = last_frame_slot()
             .lock()
@@ -439,7 +464,7 @@ pub(crate) fn position_window(
         }
         slot.replace(frame)
     };
-    mark_programmatic_move();
+    crate::companion_island_drag::mark_programmatic_move();
     let phys_pos = monitor.physical_position_for(frame);
     let growing_up_or_left = previous.is_some_and(|prev| {
         (frame.width > prev.width || frame.height > prev.height)
@@ -454,12 +479,11 @@ pub(crate) fn position_window(
     }
 }
 
-/// 单个显示器的物理原点、缩放因子与相对逻辑宽高（天然支持负坐标与异构 DPI 多屏）。
 #[derive(Debug, Clone, Copy)]
-struct MonitorGeometry {
-    phys_origin_x: f64,
-    phys_origin_y: f64,
-    scale: f64,
+pub(crate) struct MonitorGeometry {
+    pub(crate) phys_origin_x: f64,
+    pub(crate) phys_origin_y: f64,
+    pub(crate) scale: f64,
     logical_width: f64,
     logical_height: f64,
 }
@@ -487,7 +511,7 @@ impl MonitorGeometry {
         }
     }
 
-    fn logical_work_area(self) -> WorkAreaRect {
+    pub(crate) fn logical_work_area(self) -> WorkAreaRect {
         WorkAreaRect {
             x: 0.0,
             y: 0.0,
@@ -496,18 +520,16 @@ impl MonitorGeometry {
         }
     }
 
-    fn physical_position_for(self, frame: IslandWindowFrame) -> PhysicalPosition<i32> {
+    pub(crate) fn physical_position_for(self, frame: IslandWindowFrame) -> PhysicalPosition<i32> {
         let px = (self.phys_origin_x + frame.x * self.scale).round();
         let py = (self.phys_origin_y + frame.y * self.scale).round();
-        // SAFETY-FREE 范围夹取：屏幕像素坐标远小于 i32 极值。
         let ix = px.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
         let iy = py.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
         PhysicalPosition::new(ix, iy)
     }
 }
 
-/// 取窗口所在显示器的几何描述；拿不到时退回主显示器。
-fn monitor_geometry(window: &WebviewWindow) -> MonitorGeometry {
+pub(crate) fn monitor_geometry(window: &WebviewWindow) -> MonitorGeometry {
     if let Ok(Some(monitor)) = window.current_monitor() {
         return MonitorGeometry::from_monitor(&monitor);
     }
@@ -517,7 +539,6 @@ fn monitor_geometry(window: &WebviewWindow) -> MonitorGeometry {
     primary_monitor_geometry(window.app_handle())
 }
 
-/// 取应用主显示器的几何描述。
 fn primary_monitor_geometry(app: &AppHandle) -> MonitorGeometry {
     if let Ok(Some(monitor)) = app.primary_monitor() {
         return MonitorGeometry::from_monitor(&monitor);
@@ -525,11 +546,24 @@ fn primary_monitor_geometry(app: &AppHandle) -> MonitorGeometry {
     MonitorGeometry::fallback()
 }
 
-fn surface_mode_slot() -> &'static Mutex<IslandSurfaceMode> {
-    SURFACE_MODE.get_or_init(|| Mutex::new(IslandSurfaceMode::Collapsed))
+fn preferred_monitor_geometry(app: &AppHandle, monitor_id: Option<&str>) -> MonitorGeometry {
+    if let Some(target_id) = monitor_id
+        && let Ok(monitors) = app.available_monitors()
+    {
+        for monitor in monitors {
+            if monitor_id_of(&monitor) == target_id {
+                return MonitorGeometry::from_monitor(&monitor);
+            }
+        }
+    }
+    primary_monitor_geometry(app)
 }
 
-fn current_surface_mode() -> IslandSurfaceMode {
+fn surface_mode_slot() -> &'static Mutex<IslandSurfaceMode> {
+    SURFACE_MODE.get_or_init(|| Mutex::new(IslandSurfaceMode::Collapsed { edge_peek: false }))
+}
+
+pub(crate) fn current_surface_mode() -> IslandSurfaceMode {
     *surface_mode_slot()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -553,60 +587,35 @@ pub(crate) fn set_voice_active_flag(active: bool) {
     ISLAND_VOICE_ACTIVE.store(active, Ordering::SeqCst);
 }
 
-pub(crate) fn mark_drag_begin(now: Instant) {
-    clear_programmatic_move();
-    DRAG_MOVED.store(false, Ordering::SeqCst);
-    touch_drag_move(now);
-    DRAGGING.store(true, Ordering::SeqCst);
-}
-
-pub(crate) fn cancel_drag_state() {
-    DRAGGING.store(false, Ordering::SeqCst);
-}
-
-pub(crate) fn touch_drag_move(now: Instant) {
-    *last_drag_move_slot()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(now);
-}
-
 fn last_frame_slot() -> &'static Mutex<Option<IslandWindowFrame>> {
     LAST_FRAME.get_or_init(|| Mutex::new(None))
 }
 
-fn last_drag_move_slot() -> &'static Mutex<Option<Instant>> {
-    LAST_DRAG_MOVE_AT.get_or_init(|| Mutex::new(None))
-}
-
-fn mark_programmatic_move() {
-    *PROGRAMMATIC_UNTIL
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(Instant::now() + Duration::from_millis(PROGRAMMATIC_MOVE_GUARD_MS));
-}
-
-fn clear_programmatic_move() {
-    *PROGRAMMATIC_UNTIL
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-}
-
-fn is_programmatic_move_active() -> bool {
-    let guard = PROGRAMMATIC_UNTIL
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    guard.is_some_and(|until| Instant::now() < until)
-}
-
-/// 复位当前停靠边偏移至居中（`5000`）并同步浮窗位置。
+/// 复位悬浮球位置至默认右下角并同步浮窗。
 pub fn reset_position() -> Result<IslandPreferences, String> {
     let runtime = crate::connection::runtime();
     let mut prefs = runtime.island_preferences();
-    prefs.offset_permille = CENTER_OFFSET_PERMILLE;
+    prefs.assistant_position = None;
+    prefs.monitor_id = None;
     let saved = runtime.set_island_preferences(prefs)?;
     apply_preferences(&saved);
     Ok(saved)
+}
+
+/// 从托盘切换 1 小时临时勿扰。
+pub fn toggle_dnd_from_tray(app: &AppHandle) {
+    let runtime = crate::connection::runtime();
+    let mut prefs = runtime.island_preferences();
+    if is_dnd_active(&prefs) {
+        prefs.dnd_until_ms = None;
+    } else {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(0))
+            .unwrap_or(0);
+        prefs.dnd_until_ms = Some(now_ms + 3_600_000);
+    }
+    if let Ok(saved) = runtime.set_island_preferences(prefs) {
+        let _ = app.emit(ISLAND_PREFS_EVENT, &saved);
+    }
 }

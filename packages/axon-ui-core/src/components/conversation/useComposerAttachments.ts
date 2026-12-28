@@ -44,6 +44,8 @@ export interface ComposerAttachmentsController {
   handlePaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => boolean;
   /** 系统文件选择器登记附件。 */
   pick: () => void;
+  /** 区域截屏并暂存为 PNG 附件（桌面端）。 */
+  captureScreen: () => void;
   remove: (path: string) => void;
   /** 提交之后清空。 */
   clear: () => void;
@@ -65,7 +67,9 @@ export function useComposerAttachments(
    * 否则上一条会话的附件会跟着新会话一起发出去。
    */
   draftKey: string | null = null,
+  options?: { enableScreenCapture?: boolean },
 ): ComposerAttachmentsController {
+  const enableScreenCapture = options?.enableScreenCapture === true;
   const [attachments, setAttachments] = React.useState<AttachmentRef[]>([]);
   const [notice, setNotice] = React.useState<ComposerNotice | null>(null);
   const [dragging, setDragging] = React.useState(false);
@@ -174,6 +178,44 @@ export function useComposerAttachments(
     );
   }, [notify]);
 
+  const captureScreen = React.useCallback(() => {
+    void ipc.screenCaptureRegion().then(
+      (result) => {
+        if (result.status === 'captured' && result.attachment !== null) {
+          const item = result.attachment;
+          setAttachments((current) => [
+            ...current,
+            { name: item.name, path: item.path, image: true, bytes: item.size ?? 0 },
+          ]);
+          notify('已添加区域截屏');
+          return;
+        }
+        if (result.status === 'unsupported') {
+          notify(result.reason ?? '当前环境不支持区域截屏', 'danger');
+        }
+      },
+      (error: unknown) =>
+        notify(error instanceof Error ? error.message : '区域截屏失败', 'danger'),
+    );
+  }, [notify]);
+
+  React.useEffect(() => {
+    if (!enableScreenCapture || typeof window === 'undefined') return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.altKey &&
+        !event.shiftKey &&
+        (event.code === 'KeyA' || event.key.toLowerCase() === 'a')
+      ) {
+        event.preventDefault();
+        captureScreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [captureScreen, enableScreenCapture]);
+
   const remove = React.useCallback((path: string) => {
     setAttachments((current) => current.filter((item) => item.path !== path));
   }, []);
@@ -232,6 +274,7 @@ export function useComposerAttachments(
     notify,
     handlePaste,
     pick,
+    captureScreen,
     remove,
     clear,
     stageLargeText,

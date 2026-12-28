@@ -79,6 +79,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
   'soul',
   'agents',
   'usage',
+  'companion',
   'system',
   'about',
 ]);
@@ -148,6 +149,8 @@ export function useCompanionIslandBridge({
   const [mainFocused, setMainFocused] = useState<boolean>(
     () => typeof document !== 'undefined' && !document.hidden && document.hasFocus(),
   );
+  const mainFocusedRef = useRef(mainFocused);
+  mainFocusedRef.current = mainFocused;
   const [sessionSyncTick, setSessionSyncTick] = useState(0);
   const lastPushedSignatureRef = useRef('');
   const latestBaseSnapshotRef = useRef<IslandRuntimeSyncState | null>(null);
@@ -273,7 +276,7 @@ export function useCompanionIslandBridge({
   const effectiveWorking = selectedWorking || bgRun !== null;
   const effectiveWorkingText = selectedWorking
     ? rtTurnRunning
-      ? '正在处理当前回复…'
+      ? '准备中'
       : rtActiveSubagents > 0
         ? `子代理执行中（${rtActiveSubagents}）`
         : `后台作业执行中（${rtActiveJobs}）`
@@ -349,9 +352,12 @@ export function useCompanionIslandBridge({
         working: effectiveWorking,
         workingText: effectiveWorkingText,
         workingDetail: null,
+        workingPrimary: null,
         workingStartedAtMs: null,
         canInterrupt: false,
         lastReplyPreview: null,
+        activeModel: null,
+        activeReasoningEffort: null,
         mainFocused,
         pendingQuestion,
         gatewayAvailable: health?.available !== false,
@@ -364,9 +370,12 @@ export function useCompanionIslandBridge({
             ...baseSnapshot,
             workingText: live.working && live.stage ? live.stage : baseSnapshot.workingText,
             workingDetail: live.working ? live.detail : null,
+            workingPrimary: live.working ? (live.workingPrimary ?? live.stage ?? baseSnapshot.workingText) : null,
             workingStartedAtMs: live.working ? live.startedAtMs : null,
             canInterrupt: live.working ? live.canInterrupt : false,
             lastReplyPreview: !baseSnapshot.working ? live.lastReplyPreview : null,
+            activeModel: live.model ?? null,
+            activeReasoningEffort: live.reasoningEffort ?? null,
           }
         : baseSnapshot;
       const signature = JSON.stringify(snapshot);
@@ -420,9 +429,12 @@ export function useCompanionIslandBridge({
             ...base,
             workingText: live.working && live.stage ? live.stage : base.workingText,
             workingDetail: live.working ? live.detail : null,
+            workingPrimary: live.working ? (live.workingPrimary ?? live.stage ?? base.workingText) : null,
             workingStartedAtMs: live.working ? live.startedAtMs : null,
             canInterrupt: live.working ? live.canInterrupt : false,
             lastReplyPreview: !base.working ? live.lastReplyPreview : null,
+            activeModel: live.model ?? null,
+            activeReasoningEffort: live.reasoningEffort ?? null,
           }
         : base;
       const signature = JSON.stringify(merged);
@@ -433,14 +445,15 @@ export function useCompanionIslandBridge({
 
     const unsubscribe = subscribeTurnProgress((next) => {
       turnProgressRef.current = next;
-      const stageKey = `${next.sessionId ?? ''}:${next.working ? 1 : 0}:${next.stage ?? ''}:${next.canInterrupt ? 1 : 0}`;
+      const stageKey = `${next.sessionId ?? ''}:${next.working ? 1 : 0}:${next.stage ?? ''}:${next.workingPrimary ?? ''}:${next.canInterrupt ? 1 : 0}:${next.model ?? ''}:${next.reasoningEffort ?? ''}`;
       if (stageKey !== lastStageKey) {
         lastStageKey = stageKey;
         flush();
         return;
       }
+      if (mainFocusedRef.current) return;
       if (progressTimerRef.current === null) {
-        progressTimerRef.current = window.setTimeout(flush, 280);
+        progressTimerRef.current = window.setTimeout(flush, 500);
       }
     });
 

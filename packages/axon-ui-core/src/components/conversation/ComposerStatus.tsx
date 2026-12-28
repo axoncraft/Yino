@@ -1,6 +1,7 @@
 import React from 'react';
 import { formatElapsedClock } from '../../conversation/format';
 import { WorkingMeter } from '../ui/WorkingMeter';
+import { StateDot } from '../ui/surfaces';
 import { ComposerStatusCell } from './ComposerStatusCell';
 
 /*
@@ -66,6 +67,8 @@ export interface ComposerWorkingLineProps {
   interruptHint?: string | null;
   /** 移动端：排队读数只留个数，不写整句。 */
   mobile?: boolean;
+  /** 紧凑单行模式（悬浮球小窗用）：去掉卡片边框与厚重底衬，保留转圈、状态文案与耗时。 */
+  compact?: boolean;
 }
 
 /**
@@ -90,8 +93,29 @@ export const ComposerWorkingLine: React.FC<ComposerWorkingLineProps> = ({
   interruptible = true,
   interruptHint = WORKING_INTERRUPT_HINT,
   mobile = false,
+  compact = false,
 }) => {
   const elapsed = elapsedMs !== null && elapsedMs > 0 ? formatElapsedClock(elapsedMs) : undefined;
+  if (compact) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex items-center justify-between gap-2 px-1 py-0.5 text-meta text-text-secondary"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <StateDot state="ongoing" tone="accent" />
+          <span className="truncate font-medium text-text-secondary">{primary}</span>
+          {elapsed !== undefined && (
+            <span className="shrink-0 text-micro tabular-nums text-text-tertiary">{elapsed}</span>
+          )}
+        </div>
+        {interruptible && interruptHint && (
+          <span className="shrink-0 text-micro text-text-tertiary">{interruptHint}</span>
+        )}
+      </div>
+    );
+  }
   return (
     <ComposerStatusCell
       role="status"

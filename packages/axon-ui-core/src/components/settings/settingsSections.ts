@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AgentIcon,
   BrainIcon,
   ChartIcon,
   ChecklistIcon,
@@ -139,6 +140,14 @@ export const SETTINGS_SECTIONS: SettingsSectionSpec[] = [
     description: '请求、Token 与成本',
     footer: '',
     icon: ChartIcon,
+    prefixes: [],
+  },
+  {
+    id: 'companion',
+    label: '悬浮球',
+    description: '常驻悬浮球、快捷键与语音唤醒',
+    footer: '',
+    icon: AgentIcon,
     prefixes: [],
   },
   {

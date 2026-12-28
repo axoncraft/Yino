@@ -20,7 +20,7 @@ export const ISLAND_SOUND_OPTIONS: readonly IslandSoundOption[] = [
   { value: 'knock', label: '轻叩双响', description: '类经典即时通讯轻叩提示' },
   { value: 'chime', label: '清脆双音', description: '现代桌面清亮上升五度双音' },
   { value: 'bell', label: '柔铃提醒', description: '温和清脆玻璃铃声' },
-  { value: 'off', label: '静音', description: '仅展示灵动岛接收微动画' },
+  { value: 'off', label: '静音', description: '仅展示悬浮球接收微动画' },
 ];
 
 export interface IslandCuePlayResult {

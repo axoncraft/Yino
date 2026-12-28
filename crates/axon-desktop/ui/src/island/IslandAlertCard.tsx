@@ -6,7 +6,6 @@ import {
 } from '@axon/ui-core/components/persona/LivingPortrait';
 import type { PersonaVisualBundle } from '@axon/ui-core/personaAssets';
 import type {
-  IslandEdge,
   IslandNotificationPayload,
   IslandNotificationTone,
 } from '@axon/ui-core/types';
@@ -24,7 +23,6 @@ const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:
 export interface IslandAlertCardProps {
   visuals: PersonaVisualBundle;
   name: string;
-  edge: IslandEdge;
   active: boolean;
   notice: IslandNotificationPayload;
   exiting: boolean;
@@ -79,7 +77,6 @@ function deriveAlertMood(tone: IslandNotificationTone): LivingPortraitMood {
 export const IslandAlertCard: React.FC<IslandAlertCardProps> = ({
   visuals,
   name,
-  edge,
   active,
   notice,
   exiting,
@@ -104,7 +101,6 @@ export const IslandAlertCard: React.FC<IslandAlertCardProps> = ({
         ref={cardRef}
         role="button"
         tabIndex={0}
-        data-edge={edge}
         data-island-alert-seq={notice.seq}
         aria-label={interactiveLabel}
         onClick={(event) => {
@@ -159,7 +155,7 @@ export const IslandAlertCard: React.FC<IslandAlertCardProps> = ({
 
         <button
           type="button"
-          aria-label="关闭灵动岛消息"
+          aria-label="关闭悬浮球消息"
           title="关闭"
           onClick={(event) => {
             event.stopPropagation();

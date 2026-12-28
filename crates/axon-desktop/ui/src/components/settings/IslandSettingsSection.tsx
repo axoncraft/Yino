@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
-  SegmentedControl,
   Switch,
   Textarea,
-  type SegmentedOption,
 } from '@axon/ui-core/components/ui/controls';
 import { Select, type SelectOption } from '@axon/ui-core/components/ui/overlays';
 import { Banner, Panel, Text, ToggleField } from '@axon/ui-core/components/ui/surfaces';
@@ -20,24 +18,14 @@ import { openMicrophoneSettings } from '@axon/ui-core/speech/voicePermission';
 import { formatWakeWordsText, parseWakeWordsText } from '@axon/ui-core/speech/wakeWord';
 import type {
   IslandCapability,
-  IslandEdge,
   IslandNotificationSound,
   IslandPreferences,
 } from '@axon/ui-core/types';
 
 /*
- * 设置 › 系统设置中的「桌面灵动岛」与「语音唤醒通话」分区。
- *
- * 生动度固定为 L2 并随形象资产自动无感降级，不在此暴露档位开关。
- * 唤醒词按行编辑（一行一个），失焦或按 Ctrl+Enter 时去空行去重并原子写回客户端状态。
+ * 设置 › 悬浮球：常驻悬浮球、贴边自动隐藏、提示音与语音唤醒配置。
+ * 偏好仅落盘在客户端状态文件 ClientLayer，不写入网关 config.toml。
  */
-
-const EDGE_OPTIONS: readonly SegmentedOption<IslandEdge>[] = [
-  { value: 'top', label: '上' },
-  { value: 'bottom', label: '下' },
-  { value: 'left', label: '左' },
-  { value: 'right', label: '右' },
-];
 
 const SOUND_SELECT_OPTIONS: SelectOption[] = ISLAND_SOUND_OPTIONS.map((item) => ({
   value: item.value,
@@ -113,7 +101,7 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
           onChange(saved.island);
         }
       } catch (failure: unknown) {
-        onError(failure instanceof Error ? failure.message : '保存灵动岛设置失败');
+        onError(failure instanceof Error ? failure.message : '保存悬浮球设置失败');
         try {
           const current = await ipc.desktopPreferences();
           if (current.island !== undefined) {
@@ -134,7 +122,7 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
       const saved = await ipc.desktopResetIslandPosition();
       if (saved.island !== undefined) onChange(saved.island);
     } catch (failure: unknown) {
-      onError(failure instanceof Error ? failure.message : '重置灵动岛位置失败');
+      onError(failure instanceof Error ? failure.message : '重置悬浮球位置失败');
     }
   }, [onChange, onError]);
 
@@ -160,7 +148,7 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
         source: 'settings-test',
       });
     } catch (failure: unknown) {
-      onError(failure instanceof Error ? failure.message : '试唤灵动岛通话失败');
+      onError(failure instanceof Error ? failure.message : '试唤悬浮球通话失败');
     } finally {
       setTestingWake(false);
     }
@@ -187,13 +175,13 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
         void playIslandCue(currentSound, 'ok', { bypassThrottle: true });
       }
       await ipc.islandTestNotification({
-        title: '灵动岛消息提醒',
+        title: '悬浮球消息提醒',
         body: '后台任务完成或需要确认时，将在此以微动画与提示音轻柔送达。',
         tone: 'ok',
         silent: true,
       });
     } catch (failure: unknown) {
-      onError(failure instanceof Error ? failure.message : '预览灵动岛消息失败');
+      onError(failure instanceof Error ? failure.message : '预览悬浮球消息失败');
     } finally {
       setTestingNotice(false);
     }
@@ -212,7 +200,7 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
       <Panel clip>
         <div className="px-3.5 py-3 hairline-b border-border-hairline">
           <ToggleField
-            label="桌面灵动岛"
+            label="悬浮球"
             description="独立置顶浮窗，主窗口收进托盘后仍常驻桌面"
             control={
               island === null ? (
@@ -224,25 +212,25 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
                   checked={supported && island.enabled}
                   disabled={!supported}
                   onChange={(next) => void persist({ enabled: next })}
-                  label="桌面灵动岛"
+                  label="悬浮球"
                 />
               )
             }
           />
         </div>
 
-        <div className="flex items-center justify-between gap-3 px-3.5 py-3 hairline-b border-border-hairline">
-          <div className="min-w-0 space-y-0.5">
-            <Text size="sm">停靠位置</Text>
-            <Text tone="secondary" size="xs" className="block">
-              停靠左右边缘时自动切换为竖向窄条
-            </Text>
-          </div>
-          <SegmentedControl<IslandEdge>
-            label="停靠位置"
-            options={EDGE_OPTIONS.map((item) => ({ ...item, disabled: controlsDisabled }))}
-            value={island?.edge ?? 'top'}
-            onChange={(edge) => void persist({ edge })}
+        <div className="px-3.5 py-3 hairline-b border-border-hairline">
+          <ToggleField
+            label="贴边自动隐藏"
+            description="进入主窗口时自动贴边探头隐藏；开启后桌面待机静息时也自动贴边隐藏，鼠标移入边缘立即滑出"
+            control={
+              <Switch
+                checked={island?.autoSleep ?? false}
+                disabled={controlsDisabled}
+                onChange={(next) => void persist({ autoSleep: next })}
+                label="贴边自动隐藏"
+              />
+            }
           />
         </div>
 
@@ -250,7 +238,7 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
           <div className="min-w-0 space-y-0.5">
             <Text size="sm">允许拖拽移动</Text>
             <Text tone="secondary" size="xs" className="block">
-              拖动灵动岛自动磁吸到最近边缘，双击胶囊复位居中
+              可自由拖拽摆放位置，可在右侧或右键菜单复位默认位置
             </Text>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -260,7 +248,7 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
               disabled={controlsDisabled}
               onClick={() => void resetPosition()}
             >
-              居中
+              复位
             </Button>
             <Switch
               checked={island?.draggable ?? true}
@@ -271,31 +259,16 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
           </div>
         </div>
 
-        <div className="px-3.5 py-3 hairline-b border-border-hairline">
-          <ToggleField
-            label="贴边自动隐身"
-            description="待机时极限吸边几乎不可见，鼠标移入感应区即刻恢复待命，移开自动隐身"
-            control={
-              <Switch
-                checked={island?.autoSleep ?? false}
-                disabled={controlsDisabled}
-                onChange={(next) => void persist({ autoSleep: next })}
-                label="贴边自动隐身"
-              />
-            }
-          />
-        </div>
-
         <div className="flex items-center justify-between gap-3 px-3.5 py-3 hairline-b border-border-hairline">
           <div className="min-w-0 space-y-0.5">
             <Text size="sm">消息提示音</Text>
             <Text tone="secondary" size="xs" className="block">
-              开启灵动岛时接管系统消息，到达时伴随微动画与提示音
+              开启悬浮球时接管系统消息，到达时伴随微动画与提示音
             </Text>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Select
-              label="灵动岛消息提示音"
+              label="悬浮球消息提示音"
               value={currentSound}
               options={SOUND_SELECT_OPTIONS}
               disabled={controlsDisabled}
@@ -316,7 +289,7 @@ export const IslandSettingsSection: React.FC<IslandSettingsSectionProps> = ({
         <div className="px-3.5 py-3 hairline-b border-border-hairline space-y-2">
           <ToggleField
             label="语音唤醒通话"
-            description="识别到唤醒词后自动展开灵动岛并接通语音通话"
+            description="识别到唤醒词后自动展开悬浮球并接通语音通话"
             control={
               <Switch
                 checked={island?.wakeWordEnabled ?? false}

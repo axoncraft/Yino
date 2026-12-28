@@ -56,13 +56,13 @@ impl Runtime {
         self.update_client_layer(|client| client.composer_reasoning_effort = pick)
     }
 
-    /// 读取桌面灵动岛与唤醒词偏好（返回归一化后的副本）。
+    /// 读取悬浮球与唤醒词偏好（返回归一化后的副本）。
     #[must_use]
     pub fn island_preferences(&self) -> IslandPreferences {
         self.read().document.client.island.clone().normalized()
     }
 
-    /// 持久化桌面灵动岛与唤醒词偏好，不重置连接探活事实。
+    /// 持久化悬浮球与唤醒词偏好，不重置连接探活事实。
     ///
     /// # Errors
     ///

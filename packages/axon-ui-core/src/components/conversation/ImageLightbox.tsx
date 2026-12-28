@@ -1,8 +1,15 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { CloseIcon } from '../../icons';
+import { isDesktopHost, isNativeHost } from '../../backend';
+import { CloseIcon, DownloadIcon } from '../../icons';
 import { Z_MODAL } from './chatChrome';
 import { acquireFirstImage, acquireImageUrl, type ImageHandle } from './imageSources';
+import {
+  DOWNLOAD_KIND_ATTR,
+  DOWNLOAD_NAME_ATTR,
+  DOWNLOAD_SOURCE_ATTR,
+  triggerMediaDownload,
+} from './mediaDownload';
 
 /*
  * 图片放大查看：点击遮罩或按 Esc 关闭。
@@ -51,6 +58,7 @@ export const ImageLightbox: React.FC<{
     items === null ? 0 : Math.min(Math.max(initialIndex, 0), items.length - 1),
   );
   const [fetched, setFetched] = React.useState<string | null>(null);
+  const [downloading, setDownloading] = React.useState(false);
   const touchStartXRef = React.useRef<number | null>(null);
 
   const active = items === null ? null : items[index] ?? items[0];
@@ -112,6 +120,22 @@ export const ImageLightbox: React.FC<{
   }, [activeSource, activePath, candidateKey]);
 
   const resolved = activeSource ?? fetched;
+  const downloadSource =
+    (activePath !== undefined && activePath.length > 0 ? activePath : undefined) ??
+    resolved ??
+    null;
+  const showDownloadButton = isDesktopHost() || !isNativeHost();
+
+  const handleDownload = React.useCallback(() => {
+    if (downloadSource === null || downloading) return;
+    setDownloading(true);
+    void triggerMediaDownload({
+      source: downloadSource,
+      fileName: activeAlt !== '预览' ? activeAlt : undefined,
+    })
+      .catch(() => undefined)
+      .finally(() => setDownloading(false));
+  }, [activeAlt, downloadSource, downloading]);
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -155,14 +179,28 @@ export const ImageLightbox: React.FC<{
         ) : (
           <span />
         )}
-        <button
-          type="button"
-          aria-label="关闭预览"
-          onClick={onClose}
-          className="pointer-events-auto flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-surface/90 text-text-primary hairline border-border-hairline transition-[transform,opacity] duration-150 ease-out hover:opacity-95 active:scale-95"
-        >
-          <CloseIcon size={16} />
-        </button>
+        <div className="pointer-events-auto flex items-center gap-2">
+          {showDownloadButton && downloadSource !== null && (
+            <button
+              type="button"
+              aria-label="下载图片"
+              title="下载图片"
+              disabled={downloading}
+              onClick={handleDownload}
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-surface/90 text-text-primary hairline border-border-hairline transition-[transform,opacity] duration-150 ease-out hover:opacity-95 active:scale-95 disabled:opacity-50 disabled:cursor-default"
+            >
+              <DownloadIcon size={16} />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="关闭预览"
+            onClick={onClose}
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-surface/90 text-text-primary hairline border-border-hairline transition-[transform,opacity] duration-150 ease-out hover:opacity-95 active:scale-95"
+          >
+            <CloseIcon size={16} />
+          </button>
+        </div>
       </div>
 
       {items !== null && items.length > 1 && (
@@ -199,6 +237,13 @@ export const ImageLightbox: React.FC<{
           src={resolved}
           alt={activeAlt}
           data-axon-save-image={activePath ?? activeAlt}
+          {...(downloadSource !== null
+            ? {
+                [DOWNLOAD_SOURCE_ATTR]: downloadSource,
+                [DOWNLOAD_NAME_ATTR]: activeAlt !== '预览' ? activeAlt : 'image',
+                [DOWNLOAD_KIND_ATTR]: '图片',
+              }
+            : {})}
           className="max-w-full max-h-[82vh] object-contain"
           onClick={(event) => event.stopPropagation()}
         />

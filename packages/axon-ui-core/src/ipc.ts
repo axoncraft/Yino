@@ -76,8 +76,7 @@ export * from './backend';
 // ---------------------------------------------------------------- 连接档案
 
 /*
- * 连接相关的命令只回一份快照或一份结论：界面不在本地推导健康态，也不自己拼地址。
- * 凭据只以「输入一次」的形态出现，任何回执里都不含 Key 明文。
+ * 连接相关命令只回一份快照或结论：凭据只以「输入一次」形态出现，回执不含 Key 明文。
  */
 
 /** 读取连接快照。 */
@@ -364,15 +363,7 @@ export const conversationSessionQuestions = (sessionId: string): Promise<Questio
 export const conversationSetActiveSession = (sessionId: string, title: string): Promise<void> =>
   call('conversation_set_active_session', { sessionId, title });
 
-/**
- * 按车道读取历史 Interaction。
- *
- * 分页口径是「一次一条」：不给游标取最近一条，给出游标取它之前的一条。
- * 会话正文靠逐条订阅回放，因此这里只负责按需把游标往前推。
- *
- * 回执里另带整条车道的累计 token 用量：这个数与会话翻到第几页无关，由网关按会话聚合，
- * 界面据此在打开历史会话时就得到整条会话的消耗，而不必先把前面几十条都回放一遍。
- */
+/** 读一条车道的历史 Interaction（游标分页，回执含整条会话累计 token 用量）。 */
 export const conversationHistory = (
   sessionId: string,
   limit = 1,
@@ -423,12 +414,21 @@ export const conversationHistoryEvents = (
 ): Promise<HistoryPage> =>
   call('conversation_history_events', { interactionId, after, limit, tail });
 
-/** 订阅一条 Interaction 的事件流。 */
+/** 订阅一条 Interaction 的事件流（可选携带会话归属元数据供多窗路由与通知使用）。 */
 export const conversationWatch = (
   workspaceId: string,
   interactionId: string,
   resumeCursor: string | null,
-): Promise<void> => call('conversation_watch', { workspaceId, interactionId, resumeCursor });
+  sessionId?: string | null,
+  sessionTitle?: string | null,
+): Promise<void> =>
+  call('conversation_watch', {
+    workspaceId,
+    interactionId,
+    resumeCursor,
+    sessionId: sessionId ?? null,
+    sessionTitle: sessionTitle ?? null,
+  });
 
 /** 订阅一条会话的轮次头：只推「多了一轮」与「这一轮收口了」；独立会话靠它发现新轮。 */
 export const conversationWatchTurns = (
@@ -436,16 +436,9 @@ export const conversationWatchTurns = (
   sessionId: string,
 ): Promise<void> => call('conversation_watch_turns', { workspaceId, sessionId });
 /** 订阅一条会话的通知：卡片是会话级事实，不借道任何用户轮次。 */
-export const conversationWatchNotifications = (
-  workspaceId: string,
-  sessionId: string,
-): Promise<void> => call('conversation_watch_notifications', { workspaceId, sessionId });
-/**
- * 取消一条订阅。
- *
- * 必须按订阅标识精确取消：一条连接上并存多路订阅，整体关闭会把仍在服务的那一路
- * 一起掐掉（子代理视图与车道视图正是这种并存关系）。
- */
+export const conversationWatchNotifications = (workspaceId: string, sessionId: string): Promise<void> =>
+  call('conversation_watch_notifications', { workspaceId, sessionId });
+/** 取消一条订阅（按 subscribeId 精确取消，避免误关同连接其他流）。 */
 export const conversationUnsubscribe = (subscribeId: string): Promise<void> =>
   call('conversation_unsubscribe', { subscribeId });
 

@@ -13,6 +13,7 @@ export interface MobileWorkspaceLayoutProps {
   windowClass: MobileWindowClass;
   viewportState?: ViewportState;
   gestureLeft?: number;
+  keyboardVisible?: boolean;
   navMode?: 'gesture' | 'buttons' | 'unknown';
   snapshot: ConnectionFact['snapshot'];
   factBusy: boolean;

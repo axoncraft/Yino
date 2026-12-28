@@ -1,5 +1,10 @@
 import React from 'react';
 import { IconNewChat } from '../../icons';
+import {
+  NEW_SESSION_SHORTCUT_TOKENS,
+  formatShortcutKeys,
+  formatShortcutLabel,
+} from '../../platformShortcuts';
 import { INTERACTIVE_ROW, Text } from './surfaces';
 import { Kbd } from './controls';
 /*
@@ -52,7 +57,7 @@ export const NewSessionButton: React.FC<NewSessionButtonProps> = ({ onClick, com
         type="button"
         onClick={onClick}
         aria-label="新会话"
-        title="新会话 (Ctrl + Alt + N)"
+        title={`新会话 (${formatShortcutLabel(NEW_SESSION_SHORTCUT_TOKENS)})`}
         className={`w-9 h-9 flex items-center justify-center rounded-md hairline border-border-strong bg-surface text-text-primary shadow-btn-outline active:scale-[0.98] ${INTERACTIVE_ROW}`}
       >
         <IconNewChat size={16} />
@@ -74,7 +79,7 @@ export const NewSessionButton: React.FC<NewSessionButtonProps> = ({ onClick, com
         </Text>
       </span>
       <span className="absolute right-2.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
-        <Kbd keys={['Ctrl', 'Alt', 'N']} />
+        <Kbd keys={formatShortcutKeys(NEW_SESSION_SHORTCUT_TOKENS)} />
       </span>
     </button>
   );

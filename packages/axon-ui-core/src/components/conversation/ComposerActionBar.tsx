@@ -1,6 +1,8 @@
 import React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowUpIcon, MicrophoneIcon, PlusIcon, StopIcon } from '../../icons';
+import { ScissorsIcon } from '../../companionIcons';
+import { COMPOSER_SNIP_SHORTCUT_TOKENS, formatShortcutLabel } from '../../platformShortcuts';
 import type { VoicePhase } from '../../speech/voiceProtocol';
 import { ComposerPicker } from './ComposerPicker';
 import type { HoldToTalkHandlers } from './useHoldToTalk';
@@ -50,6 +52,8 @@ export interface ComposerActionBarProps {
     handlers: HoldToTalkHandlers;
   };
   onPickAttachment: () => void;
+  /** 区域截屏问图（仅桌面主输入坞传入）。 */
+  onCaptureScreen?: () => void;
   onModelChange?: (value: string) => void;
   onReasoningEffortChange?: (value: string) => void;
   onInterrupt: () => void;
@@ -80,6 +84,7 @@ export const ComposerActionBar: React.FC<ComposerActionBarProps> = ({
   onToggleVoice,
   holdToTalk,
   onPickAttachment,
+  onCaptureScreen,
   onModelChange,
   onReasoningEffortChange,
   onInterrupt,
@@ -111,6 +116,18 @@ export const ComposerActionBar: React.FC<ComposerActionBarProps> = ({
           }`}
         >
           <PlusIcon size={mobile ? 18 : 16} />
+        </button>
+      )}
+      {!compact && !mobile && onCaptureScreen !== undefined && (
+        <button
+          type="button"
+          aria-label={`区域截屏问图（${formatShortcutLabel(COMPOSER_SNIP_SHORTCUT_TOKENS)}）`}
+          title={`区域截屏问图（${formatShortcutLabel(COMPOSER_SNIP_SHORTCUT_TOKENS)}）`}
+          disabled={!enabled}
+          onClick={onCaptureScreen}
+          className="axon-touch-target shrink-0 w-7 h-7 rounded-sm flex items-center justify-center text-text-secondary transition-colors duration-100 active:scale-95 hover:bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ScissorsIcon size={15} />
         </button>
       )}
 

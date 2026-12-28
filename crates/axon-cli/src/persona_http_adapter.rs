@@ -223,6 +223,8 @@ impl GatewayHttpRouteHandler for PersonaHttpAdapter {
     }
 }
 
+/// 形象资产单文件体积上限（48 MiB），防止误放大文件导致内存峰值失控。
+const MAX_PERSONA_ASSET_BYTES: u64 = 48 * 1024 * 1024;
 impl PersonaHttpAdapter {
     /// 列出人格目录下的图片资产清单（仅暴露 `.png` / `.webp` 一级文件名）。
     fn assets(&self) -> GatewayHttpResponse {
@@ -250,6 +252,19 @@ impl PersonaHttpAdapter {
 
     /// 读取形象资产：只暴露 `persona/` 下白名单图片（`.png` / `.webp`），避免任意路径读取。
     fn portrait(&self, rest: &[&str]) -> GatewayHttpResponse {
+        self.read_image_asset(
+            &self.axon_root.join("persona"),
+            rest,
+            MAX_PERSONA_ASSET_BYTES,
+        )
+    }
+
+    fn read_image_asset(
+        &self,
+        dir: &std::path::Path,
+        rest: &[&str],
+        max_bytes: u64,
+    ) -> GatewayHttpResponse {
         if rest.len() != 1 {
             return GatewayHttpResponse::json(404, &json!({"error": "portrait_not_found"}));
         }
@@ -260,7 +275,16 @@ impl PersonaHttpAdapter {
         if name.contains("..") || name.contains('/') || name.contains('\\') {
             return GatewayHttpResponse::json(404, &json!({"error": "portrait_not_found"}));
         }
-        let path = self.axon_root.join("persona").join(name);
+        let path = dir.join(name);
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            return GatewayHttpResponse::json(404, &json!({"error": "portrait_not_found"}));
+        };
+        if !metadata.is_file() {
+            return GatewayHttpResponse::json(404, &json!({"error": "portrait_not_found"}));
+        }
+        if metadata.len() > max_bytes {
+            return GatewayHttpResponse::json(413, &json!({"error": "asset_too_large"}));
+        }
         let Ok(bytes) = std::fs::read(&path) else {
             return GatewayHttpResponse::json(404, &json!({"error": "portrait_not_found"}));
         };
@@ -365,6 +389,7 @@ mod tests {
         std::fs::write(dir.join("overlay-eye-closed.webp"), b"RIFF").unwrap();
         std::fs::write(dir.join("avatar-base.webp"), b"RIFF").unwrap();
         std::fs::write(dir.join("art-halfbody.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        std::fs::write(dir.join("assistant.vrm"), b"glTF").unwrap();
         std::fs::write(dir.join("character.md"), b"# bio").unwrap();
         std::fs::write(dir.join(".hidden.png"), [0x89, b'P', b'N', b'G']).unwrap();
         let adapter = PersonaHttpAdapter::new(root.path().to_path_buf());
@@ -394,6 +419,11 @@ mod tests {
         assert_eq!(webp.status, 200);
         let webp_body: Value = serde_json::from_slice(&webp.body).unwrap();
         assert_eq!(webp_body["mime"], "image/webp");
+
+        let vrm = adapter
+            .handle_request("GET", "/api/v1/persona/portrait/assistant.vrm", None, b"")
+            .expect("vrm 路由必须命中");
+        assert_eq!(vrm.status, 404);
     }
 
     #[test]

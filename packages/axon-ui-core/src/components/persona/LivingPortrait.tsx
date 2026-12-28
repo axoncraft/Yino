@@ -155,8 +155,8 @@ export const LivingPortrait: React.FC<LivingPortraitProps> = ({
 
   const liveVisible = active && docVisible;
   const hasBase = visuals.baseUrl !== null;
-  // 极小 22px 图标档位（侧栏/抽屉顶栏）不启动眨眼定时器，肉眼难辨且节省待机唤醒。
-  const canBlink = px >= 32 && hasBase && (visuals.eyeClosedUrl !== null || visuals.eyeHalfUrl !== null);
+  // 极小 22px 图标档位（侧栏）不启动眨眼定时器；28px 及以上档位保留 L2 自然眨眼。
+  const canBlink = px >= 28 && hasBase && (visuals.eyeClosedUrl !== null || visuals.eyeHalfUrl !== null);
   const canLipSync = hasBase && (visuals.mouthMidUrl !== null || visuals.mouthOpenUrl !== null);
   const voiceActive = liveVisible && (audioReactive || mood === 'speaking' || mood === 'listening');
   // 静息态零持续 GPU 合成动画：仅在 L1（缺口型差分图层）且处于活跃语音/思考相位时启用轻呼吸。

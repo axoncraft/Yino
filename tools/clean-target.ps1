@@ -100,7 +100,7 @@ if ($Deep) {
     foreach ($profile in @('debug', 'release')) {
         $deps = Join-Path $targetRoot "$profile\deps"
         if (-not (Test-Path $deps)) { continue }
-        $files = @(Get-ChildItem $deps -File -Include $patterns -ErrorAction SilentlyContinue |
+        $files = @(Get-ChildItem (Join-Path $deps '*') -File -Include $patterns -ErrorAction SilentlyContinue |
             Where-Object { ($now - $_.LastWriteTime).TotalDays -gt $ArtifactKeepDays })
         $bytes = [double](($files | Measure-Object Length -Sum).Sum)
         if ($files.Count -gt 0 -and -not $ReportOnly.IsPresent -and $PSCmdlet.ShouldProcess($deps, "delete $($files.Count) stale artifacts")) {

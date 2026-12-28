@@ -157,7 +157,7 @@ export const MobileWorkspaceHome: React.FC<MobileWorkspaceHomeProps> = ({
   const health = snapshot?.health;
   const isConnected = snapshot !== null && health?.dot === 'done';
 
-  const { imeComposing, gestureLeft, navMode } = viewportInsets ?? {
+  const { imeComposing, gestureLeft, keyboardVisible, navMode } = viewportInsets ?? {
     keyboardInset: 0,
     keyboardVisible: false,
     imeComposing: false,
@@ -275,6 +275,7 @@ export const MobileWorkspaceHome: React.FC<MobileWorkspaceHomeProps> = ({
       windowClass={windowClass}
       viewportState={effectiveViewport}
       gestureLeft={gestureLeft}
+      keyboardVisible={keyboardVisible}
       navMode={navMode}
       snapshot={snapshot}
       factBusy={fact.busy}

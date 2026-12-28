@@ -18,35 +18,26 @@ export interface TurnProgressSnapshot {
   stage: string | null;
   /** 实时细节摘要（正在调用的工具意图/命令，或流式正文/思考尾部节选）。 */
   detail: string | null;
-  /** 本轮开始时间戳（毫秒），供灵动岛本地渲染实时耗时。 */
+  /** 与主窗口工作状态行同源的主文案（含轮次序号与渠道）。 */
+  workingPrimary?: string | null;
+  /** 本轮开始时间戳（毫秒），供悬浮球本地渲染实时耗时。 */
   startedAtMs: number | null;
   /** 当前会话是否允许原位中断。 */
   canInterrupt: boolean;
   /** 静息态最近一条助手回复的简短预览。 */
   lastReplyPreview: string | null;
+  /** 主窗口当前生效/运行中的模型名。 */
+  model?: string | null;
+  /** 主窗口当前生效/运行中的推理强度。 */
+  reasoningEffort?: string | null;
 }
 
 const TOOL_IN_FLIGHT: ReadonlySet<string> = new Set(['running', 'started', 'waiting']);
 
-const FRIENDLY_TOOL_NAMES: Readonly<Record<string, string>> = {
-  shell: '执行命令',
-  run_command: '执行命令',
-  read_file: '读取文件',
-  edit_file: '编辑文件',
-  write_file: '写入文件',
-  search_web: '联网搜索',
-  web_search: '联网搜索',
-  grep: '检索代码',
-  glob: '查找文件',
-  ask_user_question: '等待确认',
-};
-
 function friendlyToolStage(toolName: string): string {
   const key = toolName.trim().toLowerCase();
-  if (key.length === 0) return '执行工具';
-  const mapped = FRIENDLY_TOOL_NAMES[key];
-  if (mapped !== undefined) return mapped;
-  return `工具 · ${toolName.trim()}`;
+  if (key === 'ask_user_question') return '等待确认中';
+  return '调用工具中';
 }
 
 function cleanSnippet(raw: string, maxChars: number, fromTail = false): string | null {
@@ -87,17 +78,30 @@ export function deriveTurnProgress(params: {
   working: boolean;
   loadingHistory: boolean;
   canInterrupt: boolean;
+  model?: string | null;
+  reasoningEffort?: string | null;
 }): TurnProgressSnapshot {
-  const { sessionId, turns, working, loadingHistory, canInterrupt } = params;
+  const {
+    sessionId,
+    turns,
+    working,
+    loadingHistory,
+    canInterrupt,
+    model = null,
+    reasoningEffort = null,
+  } = params;
   if (sessionId === null) {
     return {
       sessionId: null,
       working: false,
       stage: null,
       detail: null,
+      workingPrimary: null,
       startedAtMs: null,
       canInterrupt: false,
       lastReplyPreview: null,
+      model: null,
+      reasoningEffort: null,
     };
   }
 
@@ -110,9 +114,12 @@ export function deriveTurnProgress(params: {
       working: false,
       stage: null,
       detail: null,
+      workingPrimary: null,
       startedAtMs: null,
       canInterrupt: false,
       lastReplyPreview: extractLastReplyPreview(turns),
+      model,
+      reasoningEffort,
     };
   }
 
@@ -143,21 +150,41 @@ export function deriveTurnProgress(params: {
     } else if (latestAssistant !== null) {
       stage = '正在回复';
       detail = cleanSnippet(latestAssistant.text, 96, true);
+    } else if (runningTurn.activityPhase === 'connecting') {
+      stage = '连接模型中';
+    } else if (runningTurn.activityPhase === 'retrying') {
+      stage = '重试中';
+    } else if (runningTurn.activityPhase === 'failover') {
+      stage = '切换渠道中';
+    } else if (runningTurn.activityPhase === 'connected' || runningTurn.activityPhase === 'generating') {
+      stage = '思考中';
+    } else if (runningTurn.status === 'pending') {
+      stage = '排队等待中';
     } else {
-      stage = workingStatusPrimary(runningTurn, loadingHistory, 0, false);
+      stage = loadingHistory ? '加载会话中' : '准备中';
     }
   } else {
-    stage = loadingHistory ? '正在加载会话…' : '正在准备本轮…';
+    stage = loadingHistory ? '加载会话中' : '准备中';
   }
+
+  const workingPrimary = workingStatusPrimary(
+    runningTurn,
+    loadingHistory,
+    runningIndex >= 0 ? runningIndex + 1 : 0,
+    true,
+  );
 
   return {
     sessionId,
     working: true,
     stage,
     detail,
+    workingPrimary,
     startedAtMs: runningTurn?.startedAtMs ?? null,
     canInterrupt: canInterrupt && !loadingHistory,
     lastReplyPreview: null,
+    model,
+    reasoningEffort,
   };
 }
 
@@ -168,9 +195,12 @@ const EMPTY_PROGRESS: TurnProgressSnapshot = {
   working: false,
   stage: null,
   detail: null,
+  workingPrimary: null,
   startedAtMs: null,
   canInterrupt: false,
   lastReplyPreview: null,
+  model: null,
+  reasoningEffort: null,
 };
 
 let latestProgress: TurnProgressSnapshot = EMPTY_PROGRESS;
@@ -182,9 +212,12 @@ function sameProgress(a: TurnProgressSnapshot, b: TurnProgressSnapshot): boolean
     a.working === b.working &&
     a.stage === b.stage &&
     a.detail === b.detail &&
+    (a.workingPrimary ?? null) === (b.workingPrimary ?? null) &&
     a.startedAtMs === b.startedAtMs &&
     a.canInterrupt === b.canInterrupt &&
-    a.lastReplyPreview === b.lastReplyPreview
+    a.lastReplyPreview === b.lastReplyPreview &&
+    (a.model ?? null) === (b.model ?? null) &&
+    (a.reasoningEffort ?? null) === (b.reasoningEffort ?? null)
   );
 }
 

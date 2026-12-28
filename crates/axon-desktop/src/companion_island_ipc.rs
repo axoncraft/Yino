@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axon_client_core::island_prefs::IslandPreferences;
 use serde_json::{Value, json};
@@ -70,6 +70,21 @@ pub(crate) fn reset_wake_status_off(app: &AppHandle) {
 pub fn island_notify_ready(app: AppHandle) -> Result<Value, String> {
     mark_island_ready();
     reveal_if_enabled(&app);
+    if let Some(action) = crate::companion_shortcut::take_pending_action() {
+        if action == "toggle-chat" {
+            let _ = app.emit_to(
+                ISLAND_WINDOW_LABEL,
+                crate::companion_shortcut::ISLAND_TOGGLE_QUICK_ASK_EVENT,
+                (),
+            );
+        } else {
+            let _ = app.emit_to(
+                ISLAND_WINDOW_LABEL,
+                crate::companion_island_menu::ISLAND_MENU_ACTION_EVENT,
+                action,
+            );
+        }
+    }
     let pending = pending_wake_slot()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -102,16 +117,36 @@ pub(crate) fn emit_notification(app: &AppHandle, input: IslandNotificationInput)
     let _ = app.emit_to(ISLAND_WINDOW_LABEL, ISLAND_NOTIFICATION_EVENT, payload);
 }
 
-/// Tauri IPC 命令：调整灵动岛窗口形态（折叠 / 贴边隐身 / 消息横幅 / 展开）。
+/// 形态调整请求参数。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IslandSurfaceParams {
+    /// 是否展开主抽屉。
+    pub expanded: bool,
+    /// 是否消息横幅。
+    pub alert: Option<bool>,
+    /// 是否收拢为边缘探头态。
+    pub tucked: Option<bool>,
+    /// 是否从边缘探头态因鼠标悬停原位滑出。
+    pub edge_peek: Option<bool>,
+    /// 展开或横幅内容高度。
+    pub height: Option<f64>,
+    /// 是否抢占窗口焦点。
+    pub focus: Option<bool>,
+}
+
+/// Tauri IPC 命令：调整悬浮球窗口形态（收起 / 边缘探头 / 消息横幅 / 展开抽屉）。
 #[tauri::command(async)]
-pub fn island_set_surface(
-    app: AppHandle,
-    expanded: bool,
-    tucked: Option<bool>,
-    alert: Option<bool>,
-    height: Option<f64>,
-    focus: Option<bool>,
-) -> Result<(), String> {
+pub fn island_set_surface(app: AppHandle, params: IslandSurfaceParams) -> Result<(), String> {
+    let IslandSurfaceParams {
+        expanded,
+        alert,
+        tucked,
+        edge_peek,
+        height,
+        focus,
+    } = params;
+    let allow_tuck = tucked.unwrap_or(false) && !crate::companion_island_drag::is_dragging();
     let mode = if expanded {
         IslandSurfaceMode::Expanded {
             content_height: height.unwrap_or(EXPANDED_DEFAULT_HEIGHT),
@@ -120,10 +155,12 @@ pub fn island_set_surface(
         IslandSurfaceMode::Alert {
             content_height: height.unwrap_or(ALERT_DEFAULT_HEIGHT),
         }
-    } else if tucked.unwrap_or(false) {
+    } else if allow_tuck {
         IslandSurfaceMode::Tucked
     } else {
-        IslandSurfaceMode::Collapsed
+        IslandSurfaceMode::Collapsed {
+            edge_peek: edge_peek.unwrap_or(false),
+        }
     };
     set_surface_mode(mode);
     let prefs = crate::connection::runtime().island_preferences();
@@ -135,6 +172,7 @@ pub fn island_set_surface(
             focus.unwrap_or(false)
         };
         if should_focus {
+            let _ = window.show();
             let _ = window.set_focus();
         }
     }
@@ -164,7 +202,7 @@ pub fn island_test_notification(
             title: title
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "灵动岛消息预览".to_owned()),
+                .unwrap_or_else(|| "悬浮球消息预览".to_owned()),
             body: body
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
@@ -205,13 +243,21 @@ pub fn island_begin_drag(app: AppHandle) -> Result<(), String> {
     let Some(window) = app.get_webview_window(ISLAND_WINDOW_LABEL) else {
         return Ok(());
     };
-    mark_drag_begin(Instant::now());
+    mark_drag_begin();
     if let Err(error) = window.start_dragging() {
         crate::companion_island::cancel_drag_state();
-        return Err(format!("拖拽灵动岛失败：{error}"));
+        return Err(format!("拖拽悬浮球失败：{error}"));
     }
-    crate::companion_island::touch_drag_move(Instant::now());
     spawn_drag_settle_watcher(window);
+    Ok(())
+}
+
+/// Tauri IPC 命令：前端松手时 0ms 主动完成磁吸与位置落盘。
+#[tauri::command(async)]
+pub fn island_end_drag(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(ISLAND_WINDOW_LABEL) {
+        crate::companion_island::finish_drag_now(&window);
+    }
     Ok(())
 }
 
@@ -381,11 +427,35 @@ pub(crate) fn dispatch_dev_command(command: &str, args: &Value) -> Option<Result
         "island_notify_ready" => Some(Ok(Value::Null)),
         "island_set_surface"
         | "island_begin_drag"
+        | "island_end_drag"
         | "island_open_main"
         | "island_notify_session_changed"
         | "island_trigger_wake_call"
         | "island_play_audio_fallback"
+        | "island_show_context_menu"
         | "persona_notify_updated" => Some(Ok(Value::Null)),
+        "island_shortcut_status" => Some(
+            serde_json::to_value(crate::companion_shortcut::current_status())
+                .map_err(|err| err.to_string()),
+        ),
+        "clipboard_inspect_summary" => Some(
+            crate::clipboard::inspect_summary()
+                .and_then(|value| serde_json::to_value(value).map_err(|err| err.to_string())),
+        ),
+        "clipboard_stage_image" => Some(
+            crate::clipboard::stage_image("clipboard.png")
+                .and_then(|value| serde_json::to_value(value).map_err(|err| err.to_string())),
+        ),
+        "screen_capture_capability" => Some(
+            serde_json::to_value(crate::screen_capture::detect_capture_capability())
+                .map_err(|err| err.to_string()),
+        ),
+        "screen_capture_region" => Some(Ok(serde_json::json!({
+            "status": "unsupported",
+            "attachment": null,
+            "reason": "浏览器调试模式不支持系统区域截屏，请在桌面客户端窗口中使用",
+            "fingerprint": null
+        }))),
         "island_test_notification" => Some(Ok(Value::Bool(false))),
         "voice_active_owner" => Some(Ok(
             crate::voice::current_owner().map_or(Value::Null, Value::String)

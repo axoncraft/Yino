@@ -35,6 +35,10 @@ export interface RuntimeFactsOptions {
   settling?: boolean;
   /** 外部刷新令牌（如手动重加载或回到前台）。 */
   reloadNonce?: number;
+  /** 当前会话生效或运行中的模型名（同步给悬浮球输入坞）。 */
+  model?: string | null;
+  /** 当前会话生效或运行中的推理强度（同步给悬浮球输入坞）。 */
+  reasoningEffort?: string | null;
 }
 
 export interface RuntimeFacts {
@@ -55,6 +59,8 @@ export function useRuntimeFactsReport({
   onRuntimeFacts,
   settling = false,
   reloadNonce = 0,
+  model = null,
+  reasoningEffort = null,
 }: RuntimeFactsOptions): RuntimeFacts {
   /*
    * 子代理与主会话同一条路径：直接把它当成一条会话选中，历史索引、分页、过程折叠与
@@ -129,6 +135,8 @@ export function useRuntimeFactsReport({
         working: conversation.working,
         loadingHistory: conversation.loadingHistory,
         canInterrupt: canInterruptTurn,
+        model,
+        reasoningEffort,
       }),
     );
   }, [
@@ -136,6 +144,8 @@ export function useRuntimeFactsReport({
     conversation.loadingHistory,
     conversation.state.turns,
     conversation.working,
+    model,
+    reasoningEffort,
     selectedSessionId,
     settling,
   ]);

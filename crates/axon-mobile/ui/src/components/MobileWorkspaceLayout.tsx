@@ -35,6 +35,7 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
   windowClass,
   viewportState,
   gestureLeft = 0,
+  keyboardVisible = false,
   navMode = 'unknown',
   snapshot,
   factBusy,
@@ -346,6 +347,8 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
           inSessionDetail={section === 'chat' && isConnected && chatMeta.inSessionDetail}
           callActive={incomingCall}
           callMinimized={callMinimized}
+          shortViewport={shortViewport}
+          keyboardVisible={keyboardVisible}
           workspaces={workspaces}
           localNotice={localNotice}
           personaName={personaName}
@@ -354,6 +357,7 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
           onHangupCall={onHangupCall}
           onOpenNoticeSession={onOpenSessionById}
           onSelectWorkspaceSession={handleSelectIslandSession}
+          onRefreshWorkspaces={onRetryWorkspaces}
           onDismissNotice={onDismissLocalNotice}
         />
 

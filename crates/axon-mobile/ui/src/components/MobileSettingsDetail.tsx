@@ -179,7 +179,7 @@ export const MobileSettingsDetail: React.FC<MobileSettingsDetailProps> = ({
 }) => {
   const isCompact = compactContent ?? windowClass === 'compact';
   const [enterToSendMode, setEnterToSendMode] = useEnterToSendMode();
-  const [islandEnabled, setIslandEnabled] = useMobileIslandEnabled();
+  const [mobileIslandEnabled, setMobileIslandEnabled] = useMobileIslandEnabled();
   const [config, setConfig] = useState<ConfigReadResult | null>(null);
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [loading, setLoading] = useState(false);
@@ -494,13 +494,13 @@ export const MobileSettingsDetail: React.FC<MobileSettingsDetailProps> = ({
                   <Panel clip className="p-4">
                     <ToggleField
                       label="App 内随身微岛"
-                      description="静息时自动隐藏；通话最小化、后台运行进度或跨会话待确认时在顶栏下方浮出"
+                      description="静息时自动隐藏；通话最小化、后台运行进度或跨会话待确认时提醒"
                       control={
                         <Switch
-                          checked={islandEnabled}
+                          checked={mobileIslandEnabled}
                           onChange={(next) => {
                             triggerHaptic('selection');
-                            setIslandEnabled(next);
+                            setMobileIslandEnabled(next);
                           }}
                           label="App 内随身微岛"
                         />

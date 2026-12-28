@@ -23,7 +23,6 @@ import { ConversationActionsProvider, UnfoldingProvider } from '@axon/ui-core/co
 import { useConversationActionsValue } from '@axon/ui-core/components/conversation/useConversationActionsValue';
 import { sessionReferenceIndex } from '@axon/ui-core/components/conversation/referenceAnchors';
 import {
-  startHeroVoiceCall,
   useIslandQuestionReconcile,
   type HeroPendingQuestionTarget,
 } from '../../useCompanionIslandBridge';
@@ -405,6 +404,8 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
     selection,
     onSelectSession,
     onRuntimeFacts,
+    model: effectiveModel.label || null,
+    reasoningEffort: fixedReasoningEffort ?? explicitReasoningEffort ?? config?.reasoningEffort ?? null,
   });
 
   /*
@@ -542,18 +543,17 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                       : (heroPendingQuestion?.count ?? 0),
                     onQuickPrompt:
                       workspace !== null || selection !== null
-                        ? (prompt) => {
+                        ? (prompt, attachments = []) => {
                             setFollowToken((value) => value + 1);
                             submitFromHero(
                               prompt,
-                              [],
+                              attachments,
                               '',
                               explicitModel,
                               explicitReasoningEffort,
                             );
                           }
                         : undefined,
-                    onStartVoiceCall: startHeroVoiceCall,
                     busy: creating || conversation.submitting,
                     onOpenPendingQuestion: conversation.activeQuestion
                       ? () => {

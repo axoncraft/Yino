@@ -360,22 +360,35 @@ fn decode_payload(data_base64: &str) -> Result<Vec<u8>, String> {
 ///
 /// 内容为空、base64 非法、超过上限，或云档案下上传失败时返回原因。
 pub fn stage(name: &str, data_base64: &str) -> Result<StagedAttachment, String> {
-    if current_source() == FileSource::Gateway {
-        let bytes = decode_payload(data_base64)?;
-        return stage_remote(name, &bytes);
-    }
-    stage_locally(name, data_base64)
+    let bytes = decode_payload(data_base64)?;
+    stage_bytes(name, &bytes)
 }
 
-/// 本机档案下的附件落地：写进客户端自有根。
-fn stage_locally(name: &str, data_base64: &str) -> Result<StagedAttachment, String> {
-    let bytes = decode_payload(data_base64)?;
+/// 直接以原始字节落地一个附件（省去 Base64 编解码与内存峰值放大）。
+///
+/// # Errors
+///
+/// 内容为空、超过上限，或云档案下上传失败时返回原因。
+pub fn stage_bytes(name: &str, bytes: &[u8]) -> Result<StagedAttachment, String> {
+    if bytes.is_empty() {
+        return Err("附件内容为空".to_string());
+    }
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err(too_large("附件"));
+    }
+    if current_source() == FileSource::Gateway {
+        return stage_remote(name, bytes);
+    }
+    stage_bytes_locally(name, bytes)
+}
 
+/// 本机档案下的字节落地：写进客户端自有根。
+fn stage_bytes_locally(name: &str, bytes: &[u8]) -> Result<StagedAttachment, String> {
     let file_name = safe_name(name);
     // 过小的图片 Provider 一定会拒（真机回执：Image too small (area=64px)），
     // 在落地阶段就拦住，省掉一次注定失败的 Provider 往返。
     if let Some(mime) = image_mime(Path::new(&file_name)) {
-        ensure_usable_image(&file_name, &bytes, mime)?;
+        ensure_usable_image(&file_name, bytes, mime)?;
     }
     let directory = attachment_root();
     // 一次附件一个子目录：同名文件不会互相覆盖，文件自身的名字也不带任何前缀，
@@ -386,7 +399,7 @@ fn stage_locally(name: &str, data_base64: &str) -> Result<StagedAttachment, Stri
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| format!("创建附件目录失败：{error}"))?;
     }
-    std::fs::write(&path, &bytes).map_err(|error| format!("写入附件失败：{error}"))?;
+    std::fs::write(&path, bytes).map_err(|error| format!("写入附件失败：{error}"))?;
 
     Ok(StagedAttachment {
         image: image_mime(&path).is_some(),
@@ -550,7 +563,8 @@ pub fn attachment_stage(name: String, data_base64: String) -> Result<StagedAttac
         // 云档案：远端没有本机路径可提交，只能把字节传上去。
         return stage_remote_owned(&name, data_base64);
     }
-    stage_locally(&name, &data_base64)
+    let bytes = decode_payload(&data_base64)?;
+    stage_bytes_locally(&name, &bytes)
 }
 
 /// 把用户选中的文件登记为附件。

@@ -4,6 +4,11 @@ import type { AttachmentRef } from '../../conversation/transcript';
 import { FileTypeIcon } from './fileIcons';
 import { acquireImageUrl, type ImageHandle } from './imageSources';
 import { ComposerBadge, ComposerTile } from './ComposerTile';
+import {
+  DOWNLOAD_KIND_ATTR,
+  DOWNLOAD_NAME_ATTR,
+  DOWNLOAD_SOURCE_ATTR,
+} from './mediaDownload';
 
 /*
  * 附件的条目卡：类型徽标 + 文件名 + 类别与体量。
@@ -25,16 +30,25 @@ export const AttachmentTile: React.FC<{
 }> = ({ attachment, onOpen, onRemove }) => {
   const metaText = attachmentMetaText(attachmentMeta(attachment));
   return (
-    <ComposerTile
-      title={attachment.path}
-      badge={<AttachmentBadge attachment={attachment} />}
-      label={attachment.name}
-      meta={metaText}
-      onOpen={onOpen}
-      openLabel={`打开附件 ${attachment.name}`}
-      onRemove={onRemove}
-      removeLabel={`移除附件 ${attachment.name}`}
-    />
+    <span
+      className="contents"
+      {...{
+        [DOWNLOAD_SOURCE_ATTR]: attachment.path,
+        [DOWNLOAD_NAME_ATTR]: attachment.name,
+        [DOWNLOAD_KIND_ATTR]: attachment.image ? '图片' : '附件',
+      }}
+    >
+      <ComposerTile
+        title={attachment.path}
+        badge={<AttachmentBadge attachment={attachment} />}
+        label={attachment.name}
+        meta={metaText}
+        onOpen={onOpen}
+        openLabel={`打开附件 ${attachment.name}`}
+        onRemove={onRemove}
+        removeLabel={`移除附件 ${attachment.name}`}
+      />
+    </span>
   );
 };
 

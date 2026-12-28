@@ -124,13 +124,23 @@ export const SidebarPartnerRow: React.FC<SidebarPartnerRowProps> = ({ onOpenPers
           hint={islandEnabled ? '已开启' : '已关闭'}
           onSelect={() => void toggleIsland()}
         >
-          {islandEnabled ? '隐藏灵动岛' : '显示灵动岛'}
+          {islandEnabled ? '隐藏悬浮球' : '显示悬浮球'}
         </MenuItem>
       )}
       <MenuItem icon={<MicrophoneIcon size={13} />} onSelect={startVoiceCall}>
         语音通话
       </MenuItem>
       <MenuSeparator />
+      <MenuItem
+        icon={<SettingsIcon size={13} />}
+        onSelect={() => {
+          window.dispatchEvent(
+            new CustomEvent('axon:open-settings-section', { detail: 'companion' }),
+          );
+        }}
+      >
+        悬浮球设置
+      </MenuItem>
       <MenuItem icon={<SettingsIcon size={13} />} onSelect={onOpenPersonaSettings}>
         人格设置
       </MenuItem>

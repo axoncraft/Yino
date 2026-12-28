@@ -225,6 +225,7 @@ export type SettingsSection =
   | 'soul'
   | 'agents'
   | 'usage'
+  | 'companion'
   | 'system'
   | 'about';
 
@@ -284,17 +285,19 @@ export interface DocumentText {
 
 import type {
   IslandCapability,
-  IslandEdge,
   IslandNotificationPayload,
   IslandNotificationSound,
+  FreePosition,
   IslandNotificationTone,
   IslandPreferences,
+  QuickShortcutPreset,
 } from './islandTypes';
 export type {
+  FreePosition,
   IslandCapability,
-  IslandEdge,
   IslandNotificationPayload,
   IslandNotificationSound,
+  QuickShortcutPreset,
   IslandNotificationTone,
   IslandPreferences,
 };

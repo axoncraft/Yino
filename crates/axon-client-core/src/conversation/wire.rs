@@ -233,6 +233,18 @@ pub enum StreamEvent {
     },
 }
 
+impl StreamEvent {
+    /// 读取本帧所属的订阅标识。
+    #[must_use]
+    pub fn subscribe_id(&self) -> &str {
+        match self {
+            Self::Subscribed { subscribe_id, .. }
+            | Self::Frame { subscribe_id, .. }
+            | Self::Failure { subscribe_id, .. } => subscribe_id.as_str(),
+        }
+    }
+}
+
 const fn default_replay() -> bool {
     true
 }

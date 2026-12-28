@@ -178,3 +178,26 @@ export async function clipboardWriteText(text: string): Promise<void> {
     throw backendError(failure);
   }
 }
+
+/** 桌面剪贴板轻量摘要（按需触发，不轮询、不自动上传）。 */
+export interface ClipboardSummary {
+  kind: 'empty' | 'text' | 'image';
+  fingerprint: string;
+  preview: string;
+  /** 保留原始换行的采样文本（前 2048 字符），供准确分类多行代码/堆栈。 */
+  sample?: string;
+  lineCount: number;
+  charCount: number;
+  width: number | null;
+  height: number | null;
+}
+
+/** 按需检查剪贴板文本或图片摘要。 */
+export async function clipboardInspectSummary(): Promise<ClipboardSummary> {
+  return callRaw<ClipboardSummary>('clipboard_inspect_summary');
+}
+
+/** 将桌面剪贴板图片编码为 PNG 并暂存为附件。 */
+export async function clipboardStageImage(): Promise<{ name: string; path: string; size?: number }> {
+  return callRaw<{ name: string; path: string; size?: number }>('clipboard_stage_image');
+}

@@ -20,6 +20,7 @@ use crate::release_channel::UpdateCheckDto;
 /// 托盘菜单项标识。
 const MENU_SHOW: &str = "tray-show";
 const MENU_TOGGLE_ISLAND: &str = "tray-toggle-island";
+const MENU_TOGGLE_DND: &str = "tray-toggle-dnd";
 const MENU_CHECK_UPDATE: &str = "tray-check-update";
 const MENU_QUIT: &str = "tray-quit";
 /// 托盘标识：主题切换后要靠它取回托盘换菜单。
@@ -107,6 +108,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             MENU_QUIT => app.exit(0),
             MENU_SHOW => show_main_window(app),
             MENU_TOGGLE_ISLAND => crate::companion_island::toggle_from_tray(app),
+            MENU_TOGGLE_DND => crate::companion_island::toggle_dnd_from_tray(app),
             MENU_CHECK_UPDATE => check_updates_from_tray(app),
             _ => {}
         })
@@ -131,6 +133,9 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let handle = window.clone();
+        let last_fullscreen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            window.is_fullscreen().unwrap_or(false),
+        ));
         window.on_window_event(move |event| match event {
             // 关闭按钮收进托盘，只有托盘菜单的「退出」才真正结束进程；
             // 只停归属主窗口的语音会话，独立灵动岛免提通话不受影响。
@@ -138,6 +143,13 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 crate::voice::stop_session_for_owner(MAIN_WINDOW);
                 api.prevent_close();
                 let _ = handle.hide();
+            }
+            WindowEvent::Resized(_) => {
+                if let Ok(fs) = handle.is_fullscreen()
+                    && last_fullscreen.swap(fs, std::sync::atomic::Ordering::Relaxed) != fs
+                {
+                    crate::companion_island::sync_fullscreen_visibility(handle.app_handle());
+                }
             }
             // 系统主题切换后原生菜单会换底色，图标墨色必须跟着换。
             WindowEvent::ThemeChanged(theme) => {
@@ -187,10 +199,12 @@ fn build_tray_menu(app: &AppHandle, icons: &'static TrayIcons) -> tauri::Result<
     let gap_before_update = PredefinedMenuItem::separator(app)?;
     let gap_before_quit = PredefinedMenuItem::separator(app)?;
     if crate::companion_island::capability().supported {
-        let toggle_island = tray_item(app, MENU_TOGGLE_ISLAND, "显示 / 隐藏灵动岛", icons.show)?;
-        let items: [&dyn IsMenuItem<tauri::Wry>; 6] = [
+        let toggle_island = tray_item(app, MENU_TOGGLE_ISLAND, "显示 / 隐藏悬浮球", icons.show)?;
+        let toggle_dnd = tray_item(app, MENU_TOGGLE_DND, "勿扰 1 小时 / 恢复提醒", icons.show)?;
+        let items: [&dyn IsMenuItem<tauri::Wry>; 7] = [
             &show,
             &toggle_island,
+            &toggle_dnd,
             &gap_before_update,
             &check_update,
             &gap_before_quit,
@@ -422,11 +436,31 @@ pub fn notify_turn_finished(app: &AppHandle, event: &StreamEvent) {
         return;
     };
 
-    // 会话归属取这一刻的当前会话：桌面端同一时刻只订阅这一条事件流。
-    let session = crate::session_context::active_session();
-    let session_id = session
+    // 会话归属优先取订阅路由元数据（支持灵动岛临时快问与并行会话准确归属），缺失时回落当前主会话。
+    let active_session = crate::session_context::active_session();
+    let route_meta = crate::stream_window_router::StreamWindowRouter::shared()
+        .session_meta(event.subscribe_id());
+    let session_id = route_meta
         .as_ref()
-        .map_or("", |context| context.session_id.as_str());
+        .map(|m| m.session_id.as_str())
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            active_session
+                .as_ref()
+                .map(|context| context.session_id.as_str())
+        })
+        .unwrap_or("");
+    let session_title_owned = route_meta
+        .as_ref()
+        .map(|m| m.title.as_str())
+        .filter(|t| !t.is_empty())
+        .or_else(|| {
+            active_session
+                .as_ref()
+                .map(|context| context.title.as_str())
+                .filter(|t| !t.is_empty())
+        })
+        .map(str::to_owned);
     let window = app.get_webview_window(MAIN_WINDOW);
     let visible = window
         .as_ref()
@@ -460,7 +494,7 @@ pub fn notify_turn_finished(app: &AppHandle, event: &StreamEvent) {
     if foreground || !notifications_enabled() {
         return;
     }
-    let session_title = session.as_ref().map(|context| context.title.as_str());
+    let session_title = session_title_owned.as_deref();
     let Some((title, body)) = notification_copy(&notice, session_title) else {
         return;
     };

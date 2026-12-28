@@ -41,8 +41,14 @@ pub fn persona_assets() -> Result<Value, String> {
 ///
 /// 文件名不合法、网关不可达、未授权或资产不存在时返回中文诊断。
 pub fn persona_portrait_file(file: &str) -> Result<Value, String> {
+    let trimmed = validate_image_file_name(file)?;
+    gateway::get_json(&format!("/persona/portrait/{trimmed}"))
+}
+
+fn validate_image_file_name(file: &str) -> Result<&str, String> {
     let trimmed = file.trim();
     if trimmed.is_empty()
+        || trimmed.starts_with('.')
         || trimmed.contains("..")
         || trimmed.contains('/')
         || trimmed.contains('\\')
@@ -53,5 +59,19 @@ pub fn persona_portrait_file(file: &str) -> Result<Value, String> {
     if !lower.ends_with(".png") && !lower.ends_with(".webp") {
         return Err("仅支持读取 PNG 或 WebP 形象资产".to_owned());
     }
-    gateway::get_json(&format!("/persona/portrait/{trimmed}"))
+    Ok(trimmed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_disallowed_extensions_and_traversal() {
+        assert!(persona_portrait_file("../secret.png").is_err());
+        assert!(persona_portrait_file("sub/assistant.png").is_err());
+        assert!(persona_portrait_file("assistant.vrm").is_err());
+        assert!(persona_portrait_file("readme.md").is_err());
+        assert!(persona_portrait_file("").is_err());
+    }
 }

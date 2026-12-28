@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as ipc from '@axon/ui-core/ipc';
 import type { IslandRuntimeSyncState } from '@axon/ui-core/ipcPreferences';
 import type { IslandAnswerPayload, StagedIslandFile } from './IslandDrawer';
+import type { CompanionComposerSubmitOptions } from './CompanionComposer';
+import type { AnswerItem } from '@axon/ui-core/conversation/questions';
 import {
   MAX_ISLAND_ATTACHMENT_BYTES,
   formatIslandFileTooLarge,
@@ -23,7 +25,7 @@ interface ResolvedSubmitTarget {
 
 interface UseIslandDrawerActionsParams {
   pendingQuestion: IslandRuntimeSyncState['pendingQuestion'];
-  ensureTargetSession: () => Promise<ResolvedSubmitTarget>;
+  ensureTargetSession: (initialTitle?: string) => Promise<ResolvedSubmitTarget>;
   onRevealChatDrawer: () => void;
   onClearRecentNotice: () => void;
   onClearPendingQuestion: (callId: string) => void;
@@ -36,11 +38,17 @@ export interface IslandDrawerActions {
   feedback: string | null;
   error: string | null;
   pickingFilesRef: React.MutableRefObject<boolean>;
+  addStagedAttachment: (staged: StagedIslandFile) => void;
   removeFile: (path: string) => void;
+  clearStagedFiles: () => void;
   handleDropFiles: (files: FileList) => Promise<void>;
   handlePickFiles: () => Promise<void>;
-  handleSubmitPrompt: (text: string) => Promise<boolean>;
+  handleSubmitPrompt: (
+    text: string,
+    options?: CompanionComposerSubmitOptions,
+  ) => Promise<boolean>;
   handleAnswerQuestion: (answer: IslandAnswerPayload) => Promise<void>;
+  handleAnswerFullQuestion: (answers: AnswerItem[]) => Promise<void>;
 }
 
 export function useIslandDrawerActions({
@@ -64,8 +72,17 @@ export function useIslandDrawerActions({
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
+  const addStagedAttachment = useCallback((staged: StagedIslandFile) => {
+    setStagedFiles((prev) => mergeStagedFiles(prev, [staged]));
+  }, []);
+
   const removeFile = useCallback((path: string) => {
     setStagedFiles((prev) => prev.filter((item) => item.path !== path));
+  }, []);
+
+  const clearStagedFiles = useCallback(() => {
+    setStagedFiles([]);
+    setError(null);
   }, []);
 
   const handleDropFiles = useCallback(
@@ -110,18 +127,24 @@ export function useIslandDrawerActions({
   }, []);
 
   const handleSubmitPrompt = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, options?: CompanionComposerSubmitOptions): Promise<boolean> => {
       setSubmitting(true);
       setError(null);
       try {
-        const target = await ensureTargetSession();
-        const attachments = stagedFiles.map((item) => item.path);
+        const titleHint = text.trim().replace(/\s+/g, ' ').slice(0, 24);
+        const target = await ensureTargetSession(titleHint.length > 0 ? titleHint : undefined);
+        const extra = options?.extraAttachments ?? [];
+        const attachments = Array.from(
+          new Set([...stagedFiles.map((item) => item.path), ...extra]),
+        );
         await ipc.conversationSubmit(
           target.workspaceId,
           target.sessionId,
           target.replyDestination,
           text,
           attachments,
+          options?.model ?? null,
+          options?.reasoningEffort ?? null,
         );
         setStagedFiles([]);
         onClearRecentNotice();
@@ -160,6 +183,29 @@ export function useIslandDrawerActions({
     [onClearPendingQuestion, pendingQuestion],
   );
 
+  const handleAnswerFullQuestion = useCallback(
+    async (answers: AnswerItem[]) => {
+      if (pendingQuestion === null) return;
+      setAnswering(true);
+      setError(null);
+      try {
+        await ipc.conversationAnswerQuestion(
+          pendingQuestion.sessionId,
+          pendingQuestion.callId,
+          answers,
+        );
+        onClearPendingQuestion(pendingQuestion.callId);
+        setFeedback('已提交确认');
+        void ipc.islandNotifySessionChanged(pendingQuestion.sessionId).catch(() => undefined);
+      } catch (failure: unknown) {
+        setError(failure instanceof Error ? failure.message : '提交确认失败');
+      } finally {
+        setAnswering(false);
+      }
+    },
+    [onClearPendingQuestion, pendingQuestion],
+  );
+
   return {
     stagedFiles,
     submitting,
@@ -167,10 +213,13 @@ export function useIslandDrawerActions({
     feedback,
     error,
     pickingFilesRef,
+    addStagedAttachment,
     removeFile,
+    clearStagedFiles,
     handleDropFiles,
     handlePickFiles,
     handleSubmitPrompt,
     handleAnswerQuestion,
+    handleAnswerFullQuestion,
   };
 }

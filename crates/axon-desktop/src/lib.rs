@@ -9,12 +9,19 @@ pub mod automation;
 pub mod catalog;
 /// 剪贴板：原生通道读写，不经网页剪贴板权限。
 pub mod clipboard;
-/// 独立系统级桌面灵动岛浮窗宿主管控。
+/// 悬浮球自由摆放几何引擎。
+pub mod companion_floating_platform;
 pub mod companion_island;
-/// 独立系统级桌面灵动岛跨窗口 IPC 与状态槽。
+/// 悬浮球无锁跨屏拖拽与落点持久化。
+pub(crate) mod companion_island_drag;
+/// 悬浮球跨窗口 IPC 与状态槽。
 pub mod companion_island_ipc;
-/// 桌面灵动岛跨平台能力探测与逻辑像素几何计算。
+/// 悬浮球原生 OS 右键菜单。
+pub mod companion_island_menu;
+/// 悬浮球跨平台能力探测与基础几何类型。
 pub mod companion_island_platform;
+/// 伴侣浮窗专属全局唤出热键与冲突状态。
+pub mod companion_shortcut;
 /// 连接档案：端点解析、状态分层、凭据存储与探活。
 pub mod connection;
 /// 会话：提交、订阅与历史索引。
@@ -50,6 +57,8 @@ pub mod mcp_runtime;
 pub mod persona;
 /// 原生目录选择器。
 pub mod picker;
+/// 纯安全 Rust RGBA -> PNG 编码器。
+pub mod png_encode;
 /// 模型定价：经网关读写价格规则。
 pub mod pricing;
 /// 子进程启动：统一隐藏控制台窗体。
@@ -58,6 +67,8 @@ pub mod process;
 pub mod release_assets;
 /// GitHub 发布渠道：仓库坐标与更新检测。
 pub mod release_channel;
+/// 跨平台区域截屏问图。
+pub mod screen_capture;
 /// 密钥的可视化管理。
 pub mod secrets;
 /// 端到端往返自检逻辑。
@@ -72,6 +83,8 @@ pub mod session_menu;
 pub mod session_source;
 /// 桌面工作台自身的持久化状态。
 pub mod state;
+/// 桌面端多窗口会话流订阅租约路由。
+pub mod stream_window_router;
 /// 系统信息。
 pub mod system_info;
 /// 会话工作区内的交互式终端。
@@ -107,13 +120,17 @@ use automation::{
     memory_list, memory_remove, memory_scopes, memory_stats, memory_unarchive, memory_write,
 };
 use catalog::{provider_profile_remove, provider_profile_upsert};
-use clipboard::{clipboard_read_text, clipboard_write_text};
-use companion_island::{
-    island_begin_drag, island_get_state, island_get_wake_status, island_notify_ready,
-    island_notify_session_changed, island_open_main, island_play_audio_fallback,
-    island_set_surface, island_set_voice_active, island_sync_state, island_sync_wake_status,
-    island_test_notification, island_trigger_wake_call, persona_notify_updated,
+use clipboard::{
+    clipboard_inspect_summary, clipboard_read_text, clipboard_stage_image, clipboard_write_text,
 };
+use companion_island::{
+    island_begin_drag, island_end_drag, island_get_state, island_get_wake_status,
+    island_notify_ready, island_notify_session_changed, island_open_main,
+    island_play_audio_fallback, island_set_surface, island_set_voice_active,
+    island_show_context_menu, island_sync_state, island_sync_wake_status, island_test_notification,
+    island_trigger_wake_call, persona_notify_updated,
+};
+use companion_shortcut::island_shortcut_status;
 use connection::commands::{
     connection_complete_onboarding, connection_delete_profile, connection_rename_profile,
     connection_retry_probe, connection_save_profile, connection_set_session_secret,
@@ -144,7 +161,7 @@ use documents::{
     document_catalog, document_read, document_write, mcp_list, mcp_remove, mcp_upsert,
     mcp_upsert_raw, open_document, skills_list, skills_remove,
 };
-use export::export_markdown;
+use export::{attachment_save_as, export_markdown};
 use goals::{goal_get, goal_list};
 use input_history::{input_history_append, input_history_list};
 use ipc::{
@@ -164,6 +181,7 @@ use pricing::{
 };
 use process::open_external_url;
 use release_channel::check_update;
+use screen_capture::{screen_capture_capability, screen_capture_region};
 use secrets::{secret_clear, secret_set, secret_status_of};
 use service_recovery::{gateway_health, gateway_start_service};
 use session_source::GatewaySessionSource;
@@ -345,12 +363,16 @@ pub fn run() {
             let emit_handle = app.handle().clone();
             let batcher =
                 conversation::stream_batch::StreamBatcher::start(Arc::new(move |batch| {
-                    // 会话流帧只属于主工作台：定向投递避免向独立灵动岛 WebView 空转反序列化。
-                    let _ = emit_handle.emit_to(
-                        "main",
-                        conversation::stream::CONVERSATION_EVENT,
-                        batch,
-                    );
+                    // 按窗口租约表定向投递，既保证灵动岛可独立订阅流式对话，也避免未订阅窗口空转。
+                    for (label, window_batch) in stream_window_router::StreamWindowRouter::shared()
+                        .partition_batch(batch, "main")
+                    {
+                        let _ = emit_handle.emit_to(
+                            &label,
+                            conversation::stream::CONVERSATION_EVENT,
+                            window_batch,
+                        );
+                    }
                 }));
             let notify_handle = app.handle().clone();
             conversation::stream::shared().install_emitter(Arc::new(move |event| {
@@ -527,8 +549,13 @@ pub fn run() {
             attachment_preview,
             attachment_media_url,
             export_markdown,
+            attachment_save_as,
             clipboard_read_text,
             clipboard_write_text,
+            clipboard_inspect_summary,
+            clipboard_stage_image,
+            screen_capture_capability,
+            screen_capture_region,
             desktop_preferences,
             desktop_set_notifications,
             desktop_set_sidebar_collapsed,
@@ -541,6 +568,9 @@ pub fn run() {
             island_notify_ready,
             island_set_surface,
             island_begin_drag,
+            island_end_drag,
+            island_show_context_menu,
+            island_shortcut_status,
             island_trigger_wake_call,
             island_sync_state,
             island_get_state,

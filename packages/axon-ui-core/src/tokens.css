@@ -1544,96 +1544,13 @@ html[data-surface='island'] body {
 }
 
 .island-panel-in {
-  transform-origin: top center;
+  transform-origin: center center;
   animation: island-panel-enter 160ms var(--ease-spring-smooth) both;
 }
 
-.island-panel-in[data-edge='bottom'] {
-  transform-origin: bottom center;
-}
-
-.island-panel-in[data-edge='left'] {
-  transform-origin: left center;
-}
-
-.island-panel-in[data-edge='right'] {
-  transform-origin: right center;
-}
-
 /*
- * 极限吸边唤出微动画：鼠标移入屏边感应区时，胶囊沿停靠边平滑滑出至待命态。
- */
-@keyframes island-peek-top {
-  from {
-    opacity: 0.4;
-    transform: translateY(-6px) scale(0.96);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes island-peek-bottom {
-  from {
-    opacity: 0.4;
-    transform: translateY(6px) scale(0.96);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes island-peek-left {
-  from {
-    opacity: 0.4;
-    transform: translateX(-6px) scale(0.96);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-@keyframes island-peek-right {
-  from {
-    opacity: 0.4;
-    transform: translateX(6px) scale(0.96);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-.island-peek-in {
-  transform-origin: top center;
-  animation: island-peek-top 180ms var(--ease-spring-smooth) both;
-}
-
-.island-peek-in[data-edge='bottom'] {
-  transform-origin: bottom center;
-  animation-name: island-peek-bottom;
-}
-
-.island-peek-in[data-edge='left'] {
-  transform-origin: left center;
-  animation-name: island-peek-left;
-}
-
-.island-peek-in[data-edge='right'] {
-  transform-origin: right center;
-  animation-name: island-peek-right;
-}
-
-/*
- * 灵动岛接收系统消息的微动画族：严格限定 transform 与 opacity，零布局属性重排。
- * - 卡片本体沿停靠边方向轻柔弹出并带极克制的弹性落位；
+ * 悬浮球接收系统消息的微动画族：严格限定 transform 与 opacity，零布局属性重排。
+ * - 卡片本体轻柔弹出并带极克制的弹性落位；
  * - 外圈语义脉冲环在 18px 阴影安全边距内单次外扩消散，绝不裁切；
  * - 肖像轻点头、文案错峰淡入与底部 scaleX 计时细线悬停即暂停。
  */
@@ -1651,57 +1568,6 @@ html[data-surface='island'] body {
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes island-notice-enter-bottom {
-  0% {
-    opacity: 0;
-    transform: translateY(8px) scale(0.93);
-  }
-
-  62% {
-    opacity: 1;
-    transform: translateY(-1.5px) scale(1.015);
-  }
-
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes island-notice-enter-left {
-  0% {
-    opacity: 0;
-    transform: translateX(-10px) scale(0.93);
-  }
-
-  62% {
-    opacity: 1;
-    transform: translateX(2px) scale(1.015);
-  }
-
-  100% {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-@keyframes island-notice-enter-right {
-  0% {
-    opacity: 0;
-    transform: translateX(10px) scale(0.93);
-  }
-
-  62% {
-    opacity: 1;
-    transform: translateX(-2px) scale(1.015);
-  }
-
-  100% {
-    opacity: 1;
-    transform: translateX(0) scale(1);
   }
 }
 
@@ -1769,23 +1635,8 @@ html[data-surface='island'] body {
 }
 
 .island-notice-in {
-  transform-origin: top center;
+  transform-origin: center center;
   animation: island-notice-enter-top 340ms var(--ease-spring-tactile) both;
-}
-
-.island-notice-in[data-edge='bottom'] {
-  transform-origin: bottom center;
-  animation-name: island-notice-enter-bottom;
-}
-
-.island-notice-in[data-edge='left'] {
-  transform-origin: left center;
-  animation-name: island-notice-enter-left;
-}
-
-.island-notice-in[data-edge='right'] {
-  transform-origin: right center;
-  animation-name: island-notice-enter-right;
 }
 
 .island-notice-out {
@@ -1815,7 +1666,6 @@ html[data-surface='island'] body {
 
 @media (prefers-reduced-motion: reduce) {
   .island-panel-in,
-  .island-peek-in,
   .island-notice-in,
   .island-notice-out,
   .island-notice-pulse,

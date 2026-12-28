@@ -32,6 +32,7 @@ const SECTION_TARGET: Record<SettingsSection, string | null> = {
   agents: 'agents',
   usage: null,
   pricing: null,
+  companion: null,
   system: null,
   about: null,
 };

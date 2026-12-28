@@ -5,7 +5,7 @@ import type { PersonaPortrait, PersonaSummary } from './personaTypes';
 /*
  * 动态形象资产发现与共享缓存。
  *
- * 所有人格资料与立绘都经网关 `/api/v1/persona/summary`、`/api/v1/persona/assets`
+ * 所有人格资料与头像都经网关 `/api/v1/persona/summary`、`/api/v1/persona/assets`
  * 与 `/api/v1/persona/portrait/<file>` 读取，严禁写死本机路径。
  * 同一窗口生命周期内共享一份加载结果，避免首屏、输入坞与侧栏重复请求大图。
  */
@@ -259,7 +259,7 @@ export function ensurePersonaProfileLoaded(force = false): Promise<PersonaProfil
 /**
  * 清空人格资产缓存并在下次读取时刷新（例如修改人设或切换连接档案后）。
  *
- * 传入 `{ reset: true }` 时立刻把已订阅视图复位到空态，避免跨主机切档期间短暂展示旧主机的立绘与名称。
+ * 传入 `{ reset: true }` 时立刻把已订阅视图复位到空态，避免跨主机切档期间短暂展示旧主机的头像与名称。
  */
 export function invalidatePersonaProfileCache(options?: { reset?: boolean }): void {
   loadGeneration += 1;

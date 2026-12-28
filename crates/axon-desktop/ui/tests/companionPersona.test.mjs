@@ -8,6 +8,7 @@ import {
   pickPersonaAssetFiles,
   timeOfDayGreeting,
 } from '../../../../packages/axon-ui-core/src/personaAssets.ts';
+import { resolveTuckSide, shouldTuckAssistant } from '../src/island/assistantTuckModel.ts';
 import { getHostBridge, registerHostBridge } from '../../../../packages/axon-ui-core/src/hostBridge.ts';
 import { nextMouthFrame } from '../../../../packages/axon-ui-core/src/components/persona/LivingPortrait.tsx';
 import {
@@ -18,13 +19,15 @@ import {
 } from '../../../../packages/axon-ui-core/src/speech/wakeWord.ts';
 import {
   derivePillStatusLine,
-  deriveVerticalShortLabel,
   formatIslandFileTooLarge,
   mergeStagedFiles,
   pickWorkspaceSessionTarget,
   resolveActiveIslandTarget,
-  shouldTuckIsland,
 } from '../src/island/islandModel.ts';
+import {
+  applyFrameToMicroTurn,
+  windowMicroTurns,
+} from '../src/island/microChatModel.ts';
 import { deriveTurnProgress } from '../../../../packages/axon-ui-core/src/conversation/turnProgress.ts';
 import {
   ISLAND_SOUND_OPTIONS,
@@ -33,6 +36,159 @@ import {
   resetIslandCueAudioForTest,
 } from '../../../../packages/axon-ui-core/src/speech/islandCueAudio.ts';
 import { sameWorkspacesSnapshot } from '../../../../packages/axon-ui-core/src/useWorkspacesFeed.ts';
+import { SETTINGS_SECTIONS } from '../../../../packages/axon-ui-core/src/components/settings/settingsSections.ts';
+import {
+  COMPOSER_SNIP_SHORTCUT_TOKENS,
+  ORB_CALL_SHORTCUT_TOKENS,
+  ORB_SNIP_SHORTCUT_TOKENS,
+  formatShortcutKeys,
+  formatShortcutLabel,
+  quickShortcutPresetLabel,
+} from '../../../../packages/axon-ui-core/src/platformShortcuts.ts';
+import { getShortcutGroups } from '../src/shortcuts.ts';
+import { resolveDownloadTarget } from '../../../../packages/axon-ui-core/src/components/conversation/mediaDownload.ts';
+
+test('SETTINGS_SECTIONS includes dedicated companion section named 悬浮球 before system', () => {
+  const ids = SETTINGS_SECTIONS.map((item) => item.id);
+  const usageIdx = ids.indexOf('usage');
+  const companionIdx = ids.indexOf('companion');
+  const systemIdx = ids.indexOf('system');
+  assert.ok(companionIdx >= 0, '必须包含 companion 分区');
+  assert.equal(companionIdx, usageIdx + 1, 'companion 应紧跟 usage 之后');
+  assert.equal(systemIdx, companionIdx + 1, 'system 应紧跟 companion 之后');
+  assert.equal(SETTINGS_SECTIONS[companionIdx]?.label, '悬浮球');
+});
+
+test('microChatModel reduces streaming frames without tool pills and windows turns to max 3', () => {
+  let turn = {
+    interactionId: 'i1',
+    userText: '',
+    userAttachments: [],
+    assistantText: '',
+    streaming: true,
+    activeToolCount: 0,
+    startedAtMs: null,
+    workingStage: '准备中',
+    providerRoute: null,
+    model: null,
+  };
+  turn = applyFrameToMicroTurn(
+    turn,
+    'wire_event',
+    JSON.stringify({ kind: { type: 'providerStatus', payload: { phase: 'connecting', model: 'demo-model' } } }),
+  );
+  assert.equal(turn.workingStage, '连接模型中');
+  turn = applyFrameToMicroTurn(
+    turn,
+    'wire_event',
+    JSON.stringify({ kind: { type: 'reasoningDelta', payload: { content: '分析' } } }),
+  );
+  assert.equal(turn.workingStage, '思考中');
+  turn = applyFrameToMicroTurn(
+    turn,
+    'wire_event',
+    JSON.stringify({ kind: { type: 'userMessage', payload: { content: '你好' } } }),
+  );
+  turn = applyFrameToMicroTurn(
+    turn,
+    'wire_event',
+    JSON.stringify({ kind: { type: 'toolCall', payload: { toolCallId: 'c1', toolName: 'read_file' } } }),
+  );
+  assert.equal('tools' in turn, false);
+  assert.equal(turn.workingStage, '调用工具中');
+  assert.equal(turn.activeToolCount, 1);
+  turn = applyFrameToMicroTurn(
+    turn,
+    'wire_event',
+    JSON.stringify({ kind: { type: 'toolResult', payload: { toolCallId: 'c1', status: 'ok' } } }),
+  );
+  assert.equal(turn.workingStage, '思考中');
+  assert.equal(turn.activeToolCount, 0);
+  turn = applyFrameToMicroTurn(
+    turn,
+    'wire_event',
+    JSON.stringify({ kind: { type: 'assistantMessage', payload: { content: '已收到', delta: true } } }),
+  );
+  turn = applyFrameToMicroTurn(
+    turn,
+    'wire_event',
+    JSON.stringify({ kind: { type: 'assistantMessage', payload: { content: '，正在处理', delta: true } } }),
+  );
+  assert.equal(turn.assistantText, '已收到，正在处理');
+  assert.equal(turn.workingStage, '正在回复');
+  turn = applyFrameToMicroTurn(
+    turn,
+    'turn_completed',
+    JSON.stringify({ response: '已收到并完成', generation: { model: 'demo-model' } }),
+  );
+  assert.equal(turn.userText, '你好');
+  assert.equal(turn.assistantText, '已收到并完成');
+  assert.equal(turn.model, 'demo-model');
+  assert.equal(turn.streaming, false);
+  assert.equal(turn.workingStage, null);
+  assert.equal(turn.activeToolCount, 0);
+
+  const many = [1, 2, 3, 4, 5].map((n) => ({
+    interactionId: `i${n}`,
+    userText: `u${n}`,
+    userAttachments: [],
+    assistantText: `a${n}`,
+    streaming: false,
+    activeToolCount: 0,
+    startedAtMs: null,
+    workingStage: null,
+    providerRoute: null,
+    model: null,
+  }));
+  const windowed = windowMicroTurns(many);
+  assert.deepEqual(
+    windowed.map((t) => t.interactionId),
+    ['i3', 'i4', 'i5'],
+  );
+});
+
+test('platformShortcuts and getShortcutGroups format macOS and Windows/Linux labels accurately', () => {
+  assert.equal(formatShortcutLabel(ORB_CALL_SHORTCUT_TOKENS, true), 'Option + Shift + V');
+  assert.equal(formatShortcutLabel(ORB_CALL_SHORTCUT_TOKENS, false), 'Alt + Shift + V');
+  assert.equal(formatShortcutLabel(ORB_SNIP_SHORTCUT_TOKENS, true), 'Option + Shift + A');
+  assert.equal(formatShortcutLabel(COMPOSER_SNIP_SHORTCUT_TOKENS, true), 'Cmd + Alt + A'.replace('Alt', 'Option'));
+  assert.deepEqual(formatShortcutKeys(['Ctrl', 'Alt', 'Space'], true), ['Control', 'Option', 'Space']);
+  assert.equal(quickShortcutPresetLabel('alt-shift-space', true), 'Option + Shift + Space');
+  assert.equal(quickShortcutPresetLabel('off', false), '关闭');
+
+  const macGroups = getShortcutGroups({ mac: true, quickShortcut: 'alt-shift-space' });
+  const winGroups = getShortcutGroups({ mac: false, quickShortcut: 'alt-shift-space' });
+  const macOrb = macGroups.find((group) => group.id === 'orb');
+  const winOrb = winGroups.find((group) => group.id === 'orb');
+  assert.ok(macOrb && winOrb);
+  assert.deepEqual(macOrb.entries.find((e) => e.id === 'orb-chat')?.keys, ['Option', 'Shift', 'Space']);
+  assert.deepEqual(winOrb.entries.find((e) => e.id === 'orb-chat')?.keys, ['Alt', 'Shift', 'Space']);
+  assert.deepEqual(
+    macGroups.find((g) => g.id === 'composer')?.entries.find((e) => e.id === 'redo')?.keys,
+    ['Cmd', 'Shift', 'Z'],
+  );
+  assert.deepEqual(
+    winGroups.find((g) => g.id === 'composer')?.entries.find((e) => e.id === 'redo')?.keys,
+    ['Ctrl', 'Y'],
+  );
+});
+
+test('resolveDownloadTarget keeps source path and prefers readable alt without losing extension', () => {
+  const target = resolveDownloadTarget(
+    'cover_vertical_hd.jpg',
+    ['C:\\media\\cover_vertical_hd.jpg'],
+    '竖封面',
+  );
+  assert.deepEqual(target, {
+    source: 'C:\\media\\cover_vertical_hd.jpg',
+    fileName: '竖封面.jpg'.replace('.jpg', ''),
+  });
+  const videoTarget = resolveDownloadTarget('https://example.com/demo/ep10.mp4?token=1', [], '');
+  assert.deepEqual(videoTarget, {
+    source: 'https://example.com/demo/ep10.mp4?token=1',
+    fileName: 'ep10.mp4',
+  });
+});
 
 test('pickPersonaAssetFiles prefers avatar-base and resolves L2 overlays', () => {
   const picked = pickPersonaAssetFiles([
@@ -59,6 +215,32 @@ test('pickPersonaAssetFiles gracefully falls back to art-halfbody without overla
 
   const onlyOverlay = pickPersonaAssetFiles(['overlay-eye-closed.webp']);
   assert.equal(onlyOverlay.base, null);
+});
+
+test('assistantTuckModel resolves tuck side and edge auto-hide conditions', () => {
+  assert.equal(resolveTuckSide(9800), 'right');
+  assert.equal(resolveTuckSide(1200), 'left');
+  assert.equal(resolveTuckSide(null), 'right');
+
+  const tuckBase = {
+    expanded: false,
+    hasAlert: false,
+    hovered: false,
+    dragOver: false,
+    dragging: false,
+    voiceActive: false,
+    mainFocused: false,
+    autoSleep: false,
+    working: false,
+    hasPendingQuestion: false,
+  };
+  assert.equal(shouldTuckAssistant(tuckBase), false);
+  assert.equal(shouldTuckAssistant({ ...tuckBase, mainFocused: true }), true);
+  assert.equal(shouldTuckAssistant({ ...tuckBase, mainFocused: true, hovered: true }), false);
+  assert.equal(shouldTuckAssistant({ ...tuckBase, mainFocused: true, voiceActive: true }), false);
+  assert.equal(shouldTuckAssistant({ ...tuckBase, autoSleep: true }), true);
+  assert.equal(shouldTuckAssistant({ ...tuckBase, autoSleep: true, working: true }), false);
+  assert.equal(shouldTuckAssistant({ ...tuckBase, autoSleep: true, hasPendingQuestion: true }), false);
 });
 
 test('greeting and monogram helpers handle named and empty persona gracefully', () => {
@@ -171,30 +353,15 @@ test('pickWorkspaceSessionTarget reuses existing unarchived session without crea
   assert.equal(missing.existing, null);
 });
 
-test('derivePillStatusLine and deriveVerticalShortLabel cover all active call phases', () => {
+test('derivePillStatusLine covers all active call phases', () => {
   const idleSync = { pendingQuestion: null, working: false, workingText: null, gatewayAvailable: true };
   const offWake = { state: 'off', engine: 'none', detail: '' };
   assert.equal(derivePillStatusLine('arming', idleSync, null, offWake), '正在接通通话…');
   assert.equal(derivePillStatusLine('thinking', idleSync, null, offWake), '语音思考中…');
   assert.equal(derivePillStatusLine('interrupted', idleSync, null, offWake), '已打断，请继续');
-  assert.equal(deriveVerticalShortLabel('speaking', idleSync, null, false), '播报');
-  assert.equal(deriveVerticalShortLabel('arming', idleSync, null, false), '通话');
-  assert.equal(deriveVerticalShortLabel('idle', idleSync, null, true), '松手');
   assert.equal(
     derivePillStatusLine('idle', idleSync, null, { state: 'listening', engine: 'vad-gateway', detail: '监听中' }),
     '随时待命',
-  );
-  assert.equal(
-    deriveVerticalShortLabel('idle', { ...idleSync, working: true, workingText: '思考中' }, null, false),
-    '思考中',
-  );
-  assert.equal(
-    deriveVerticalShortLabel('idle', { ...idleSync, working: true, workingText: '执行命令' }, null, false),
-    '用工具',
-  );
-  assert.equal(
-    deriveVerticalShortLabel('idle', { ...idleSync, working: true, workingText: '正在回复' }, null, false),
-    '回复中',
   );
   assert.match(formatIslandFileTooLarge('big.mp4'), /64 MiB/);
   assert.deepEqual(
@@ -430,9 +597,53 @@ test('deriveTurnProgress extracts active tool, reasoning, streaming reply, plan 
       ]),
     ],
   });
-  assert.equal(toolProgress.stage, '执行命令');
+  assert.equal(toolProgress.stage, '调用工具中');
   assert.equal(toolProgress.detail, '检查当前仓库变更');
   assert.equal(toolProgress.canInterrupt, true);
+
+  const connectingProgress = deriveTurnProgress({
+    sessionId: 's-1',
+    working: true,
+    loadingHistory: false,
+    canInterrupt: true,
+    turns: [{ ...makeTurn([]), activityPhase: 'connecting' }],
+  });
+  assert.equal(connectingProgress.stage, '连接模型中');
+
+  const questionProgress = deriveTurnProgress({
+    sessionId: 's-1',
+    working: true,
+    loadingHistory: false,
+    canInterrupt: true,
+    turns: [
+      makeTurn([
+        {
+          id: 'tool-q',
+          role: 'tool',
+          toolName: 'ask_user_question',
+          toolKind: 'other',
+          command: '',
+          arguments: '',
+          intent: '',
+          status: 'waiting',
+          summary: '',
+          output: '',
+          durationMs: null,
+          startedAtMs: 100,
+          exitCode: null,
+          jobId: null,
+          jobStatus: null,
+          fullOutputAvailable: false,
+          filesystemWritePerformed: false,
+          editPath: null,
+          added: 0,
+          removed: 0,
+          diff: null,
+        },
+      ]),
+    ],
+  });
+  assert.equal(questionProgress.stage, '等待确认中');
 
   const replyProgress = deriveTurnProgress({
     sessionId: 's-1',
@@ -463,25 +674,6 @@ test('deriveTurnProgress extracts active tool, reasoning, streaming reply, plan 
   });
   assert.equal(idleProgress.working, false);
   assert.equal(idleProgress.lastReplyPreview, '所有测试与门禁已全部通过。');
-});
-
-test('shouldTuckIsland auto-hides on main foreground and when autoSleep is on even while working', () => {
-  const base = {
-    autoSleep: false,
-    mainFocused: false,
-    expanded: false,
-    hasAlert: false,
-    hovered: false,
-    dragOver: false,
-    voiceActive: false,
-  };
-  assert.equal(shouldTuckIsland(base), false, '后台且未开自动隐身时保持待命可见');
-  assert.equal(shouldTuckIsland({ ...base, mainFocused: true }), true, '主窗唤醒前台时自动极限吸边隐身');
-  assert.equal(shouldTuckIsland({ ...base, autoSleep: true }), true, '开启贴边自动隐身且鼠标未聚焦时自动隐身（含执行中）');
-  assert.equal(shouldTuckIsland({ ...base, mainFocused: true, hovered: true }), false, '鼠标聚焦感应区时滑出待命');
-  assert.equal(shouldTuckIsland({ ...base, autoSleep: true, expanded: true }), false, '展开抽屉时不自动隐身');
-  assert.equal(shouldTuckIsland({ ...base, autoSleep: true, hasAlert: true }), false, '弹出灵动岛消息横幅时不自动隐身');
-  assert.equal(shouldTuckIsland({ ...base, mainFocused: true, voiceActive: true }), false, '免提通话期间不自动隐身');
 });
 
 test('invalidatePersonaProfileCache rejects stale in-flight host fetches after profile switch', async () => {

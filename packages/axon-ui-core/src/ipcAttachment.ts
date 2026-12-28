@@ -16,3 +16,10 @@ export const attachmentMediaUrl = (path: string): Promise<string | null> =>
 /** 移动端原生下载主机附件到系统下载目录（Download/Axon），返回保存位置说明。 */
 export const downloadAttachment = (path: string, fileName?: string): Promise<string> =>
   call('mobile_download_attachment', { path, fileName });
+
+/** 桌面端原生另存为：把正文图片、音视频或附件保存到用户选择的路径，取消返回 null。 */
+export const saveAttachmentAs = (
+  source: string,
+  suggestedName?: string,
+): Promise<string | null> =>
+  call('attachment_save_as', { source, suggestedName: suggestedName ?? null });

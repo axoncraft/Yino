@@ -82,7 +82,7 @@ pub struct ClientLayer {
     pub previous_profile_id: Option<String>,
     /// 已完成的引导版本；0 表示尚未完成。
     pub onboarding_version: u32,
-    /// 桌面灵动岛浮窗与语音唤醒词偏好。
+    /// 悬浮球浮窗与语音唤醒词偏好。
     pub island: IslandPreferences,
 }
 

@@ -1,59 +1,46 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as ipc from '@axon/ui-core/ipc';
 import type { IslandRuntimeSyncState, IslandWakeCallPayload } from '@axon/ui-core/ipcPreferences';
-import { listenSessionActivity } from '@axon/ui-core/sessionEvents';
-import { applyTheme, cachedTheme, currentTheme, normalizeThemeId } from '@axon/ui-core/theme';
-import {
-  ensurePersonaProfileLoaded,
-  invalidatePersonaProfileCache,
-  usePersonaProfile,
-} from '@axon/ui-core/personaAssets';
+import { usePersonaProfile } from '@axon/ui-core/personaAssets';
+import { quickShortcutPresetLabel } from '@axon/ui-core/platformShortcuts';
 import { useComposerVoice } from '@axon/ui-core/components/conversation/useComposerVoice';
-import { startWakeWordListener, type WakeListenerStatus } from '@axon/ui-core/speech/wakeWord';
+import type { WakeListenerStatus } from '@axon/ui-core/speech/wakeWord';
 import type { IslandNotificationPayload, IslandPreferences } from '@axon/ui-core/types';
-import { installDesktopGuards } from '../desktopGuards';
+import { OPEN_COMMAND_PALETTE_EVENT, installDesktopGuards } from '../desktopGuards';
+import { TextSelectionMenuHost } from '../components/ui/TextSelectionMenuHost';
+import { dismissClipboardFingerprint } from './ClipboardSenseChip';
+import { DesktopAssistant } from './DesktopAssistant';
 import { IslandAlertCard } from './IslandAlertCard';
-import { IslandPill } from './IslandPill';
-import {
-  useIslandNotificationAlert,
-  useMeasuredIslandHeight,
-} from './useIslandNotificationAlert';
+import { useCompanionBootstrap } from './useCompanionBootstrap';
+import { useIslandNotificationAlert } from './useIslandNotificationAlert';
+import { useCompanionSurfaceLayout } from './useCompanionSurfaceLayout';
 import {
   IslandDrawer,
   type IslandDrawerTab,
   type IslandRecentNotice,
 } from './IslandDrawer';
+import type { SelectedOrbSession } from './CompanionSessionBar';
 import { useIslandDrawerActions } from './useIslandDrawerActions';
 import {
   DEFAULT_ISLAND_PREFS,
   EMPTY_ISLAND_SYNC_STATE,
   deriveIslandMood,
   derivePillStatusLine,
-  deriveVerticalShortLabel,
   pickWorkspaceSessionTarget,
   resolveActiveIslandTarget,
-  shouldTuckIsland,
+  resolveTuckSide,
   type ResolvedSessionTarget,
 } from './islandModel';
 
 /*
- * 独立系统级桌面灵动岛应用根（加载自 `index.html?surface=island`）。
- *
- * 独立于主窗口运行，主窗口收进托盘后依然常驻桌面：
- * - 首帧完成主题校正后调用 `islandNotifyReady` 静默显现并消费冷启唤醒载荷；
- * - 展开态经 `useLayoutEffect` + `ResizeObserver` 先量高再向宿主上报外框，消除展开二次跳动；
- * - 折叠态胶囊与展开态面板均支持外部文件拖放，拖到胶囊上即自动展开并暂存附件；
- * - 实时感知主窗口语音通话归属（`voiceOwner`），主窗通话期自动暂停唤醒监听杜绝抢麦与误杀；
- * - 灵动岛被关闭隐藏时立即收口自身通话与动效，确保待机/隐藏零资源泄漏。
+ * 独立系统级悬浮球浮窗应用根（加载自 `index.html?surface=island`）。
+ * 仅保留头像悬浮球单形态，支持跨会话切换、模型/推理强度同步、右击下载与全局热键。
  */
 
-const AUTO_SLEEP_INITIAL_MS = 1_200;
-const AUTO_SLEEP_LEAVE_MS = 650;
-const MAIN_FOCUS_TUCK_MS = 120;
-const MIN_MEASURED_HEIGHT = 220;
-const MAX_MEASURED_HEIGHT = 540;
-const MIN_ALERT_HEIGHT = 68;
-const MAX_ALERT_HEIGHT = 132;
+type OrbSessionMode =
+  | { kind: 'follow-main' }
+  | { kind: 'session'; target: SelectedOrbSession }
+  | { kind: 'new' };
 
 export const CompanionIslandApp: React.FC = () => {
   const persona = usePersonaProfile();
@@ -61,12 +48,24 @@ export const CompanionIslandApp: React.FC = () => {
   const [syncState, setSyncState] = useState<IslandRuntimeSyncState>(EMPTY_ISLAND_SYNC_STATE);
   const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<IslandDrawerTab>('chat');
+  const [sessionMode, setSessionMode] = useState<OrbSessionMode>({ kind: 'follow-main' });
+  const [microChatRefreshTick, setMicroChatRefreshTick] = useState(0);
+  const [followToken, setFollowToken] = useState(0);
+  const [activeWorkspacePath, setActiveWorkspacePath] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
-  const [tucked, setTucked] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
+  const [composerDraft, setComposerDraft] = useState('');
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [selectedEffort, setSelectedEffort] = useState<string | null>(null);
+  const [persistedModel, setPersistedModel] = useState<string | null>(null);
+  const [persistedEffort, setPersistedEffort] = useState<string | null>(null);
+  const [drawerWorking, setDrawerWorking] = useState(false);
+  const [drawerCanInterrupt, setDrawerCanInterrupt] = useState(false);
   const [interrupting, setInterrupting] = useState(false);
   const [recentNotice, setRecentNotice] = useState<IslandRecentNotice | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [lastWakeWord, setLastWakeWord] = useState<string | null>(null);
   const [voiceOwner, setVoiceOwner] = useState<string | null>(null);
   const [wakeStatus, setWakeStatus] = useState<WakeListenerStatus>({
@@ -79,496 +78,489 @@ export const CompanionIslandApp: React.FC = () => {
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const alertRef = useRef<HTMLDivElement | null>(null);
   const dragDepthRef = useRef(0);
-  const hadHoverRef = useRef(false);
-  const lastHandledWakeSeqRef = useRef(0);
-  const lastReportedSurfaceRef = useRef('');
-  const hydrationRef = useRef<Promise<void>>(Promise.resolve());
+  const lastReportedSurfaceRef = useRef<string>('');
+  const capturingRef = useRef(false);
+  const prevMainWorkingRef = useRef(false);
+  const draftsBySessionRef = useRef<Map<string, string>>(new Map());
+  const sessionKey =
+    sessionMode.kind === 'session' ? sessionMode.target.sessionId : sessionMode.kind;
+  const sessionKeyRef = useRef(sessionKey);
+  sessionKeyRef.current = sessionKey;
+  const composerDraftRef = useRef(composerDraft);
+  composerDraftRef.current = composerDraft;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const syncStateRef = useRef(syncState);
+  syncStateRef.current = syncState;
+  const fallbackTargetRef = useRef(fallbackTarget);
+  fallbackTargetRef.current = fallbackTarget;
+  const lastWakeSeqRef = useRef(0);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
 
-  /* 主窗口切换工作区或进入真实会话后立即失效旧兜底目标，防止错发到旧工作区。 */
+  useEffect(() => installDesktopGuards(), []);
+
   useEffect(() => {
-    setFallbackTarget((prev) => {
-      if (prev === null) return null;
-      if (syncState.sessionId !== null) return null;
-      if (syncState.workspaceId !== null && prev.workspaceId !== syncState.workspaceId) return null;
-      return prev;
-    });
-  }, [syncState.sessionId, syncState.workspaceId]);
-
-  const activeTarget = resolveActiveIslandTarget(syncState, fallbackTarget);
-  const activeWorkspaceId = activeTarget?.workspaceId ?? syncState.workspaceId ?? null;
-  const activeSessionId = activeTarget?.sessionId ?? '';
-  const activeDestination = activeTarget?.destination ?? '';
-
-  /* 确保任何工作区目标在首屏或主窗隐藏时都可解析；优先复用当前工作区既有会话，按需创建。 */
-  const resolveSessionTarget = useCallback(
-    async (createIfMissing: boolean) => {
-      const resolvedNow = resolveActiveIslandTarget(syncState, fallbackTarget);
-      if (resolvedNow !== null) {
-        return {
-          workspaceId: resolvedNow.workspaceId,
-          sessionId: resolvedNow.sessionId,
-          replyDestination: resolvedNow.destination,
-        };
-      }
-      const workspaces = await ipc.fetchWorkspaces();
-      const { workspace, existing } = pickWorkspaceSessionTarget(workspaces, syncState.workspaceId);
-      if (existing !== null) {
-        setFallbackTarget(existing);
-        return {
-          workspaceId: existing.workspaceId,
-          sessionId: existing.sessionId,
-          replyDestination: existing.destination,
-        };
-      }
-      if (!createIfMissing) return null;
-      if (workspace === null) {
-        throw new Error('请先在主窗口添加至少一个工作区');
-      }
-      const createdResult = await ipc.createSession(workspace.id);
-      const createdWs = createdResult.sessions.find((item) => item.id === workspace.id);
-      const created =
-        createdWs?.sessions.find((item) => item.id === createdResult.sessionId) ??
-        createdWs?.sessions[0];
-      if (created === undefined) {
-        throw new Error('无法为灵动岛创建会话');
-      }
-      const resolved: ResolvedSessionTarget = {
-        workspaceId: workspace.id,
-        sessionId: created.id,
-        destination: created.destination,
-      };
-      setFallbackTarget(resolved);
-      void ipc.islandNotifySessionChanged(created.id).catch(() => undefined);
-      return {
-        workspaceId: resolved.workspaceId,
-        sessionId: resolved.sessionId,
-        replyDestination: resolved.destination,
-      };
-    },
-    [fallbackTarget, syncState],
-  );
-
-  const ensureTargetSession = useCallback(async () => {
-    const target = await resolveSessionTarget(true);
-    if (target === null) throw new Error('无法解析灵动岛目标会话');
-    return target;
-  }, [resolveSessionTarget]);
+    let cancelled = false;
+    void ipc
+      .desktopPreferences()
+      .then((pref) => {
+        if (cancelled) return;
+        setPersistedModel(pref.composerModel ?? null);
+        setPersistedEffort(pref.composerReasoningEffort ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const revealChatDrawer = useCallback(() => {
-    setTucked(false);
     setTab('chat');
     setExpanded(true);
   }, []);
 
-  const clearRecentNotice = useCallback(() => setRecentNotice(null), []);
-  const clearPendingQuestion = useCallback((callId: string) => {
-    setSyncState((prev) =>
-      prev.pendingQuestion?.callId === callId ? { ...prev, pendingQuestion: null } : prev,
+  const activeTarget: ResolvedSessionTarget | null =
+    sessionMode.kind === 'session'
+      ? {
+          workspaceId: sessionMode.target.workspaceId,
+          sessionId: sessionMode.target.sessionId,
+          destination: sessionMode.target.destination,
+        }
+      : sessionMode.kind === 'new'
+        ? null
+        : resolveActiveIslandTarget(syncState, fallbackTarget);
+
+  const sessionLabel =
+    sessionMode.kind === 'new'
+      ? '新建对话'
+      : sessionMode.kind === 'session'
+        ? sessionMode.target.title || sessionMode.target.workspaceName || '已选会话'
+        : syncState.sessionTitle || '跟随主窗会话';
+
+  // 切换查看的会话时清除本地模型/强度覆盖，避免串台。
+  useEffect(() => {
+    setSelectedModel(null);
+    setSelectedEffort(null);
+  }, [activeTarget?.sessionId]);
+
+  // 主窗模型/推理强度变化时，仅在跟随主窗模式下同步清除本地覆盖。
+  useEffect(() => {
+    if (sessionMode.kind !== 'follow-main') return;
+    setSelectedModel(null);
+    setSelectedEffort(null);
+  }, [sessionMode.kind, syncState.activeModel, syncState.activeReasoningEffort]);
+
+  // 主窗开始新一轮时，若悬浮球正跟随主窗且停留在对话页，及时触发微对话刷新订阅。
+  useEffect(() => {
+    const wasWorking = prevMainWorkingRef.current;
+    prevMainWorkingRef.current = syncState.working;
+    if (!wasWorking && syncState.working && expanded && tab === 'chat' && sessionMode.kind === 'follow-main') {
+      setMicroChatRefreshTick((v) => v + 1);
+    }
+  }, [expanded, sessionMode.kind, syncState.working, tab]);
+
+  const handleOpenMain = useCallback(() => {
+    const target = activeTarget ?? resolveActiveIslandTarget(syncStateRef.current, fallbackTargetRef.current);
+    setExpanded(false);
+    void ipc.islandOpenMain({
+      action: target !== null ? 'open_session' : 'show',
+      sessionId: target?.sessionId ?? null,
+    });
+  }, [activeTarget]);
+
+  const ensureTargetSession = useCallback(async (initialTitle?: string): Promise<{
+    workspaceId: string;
+    sessionId: string;
+    replyDestination: string;
+  }> => {
+    if (sessionMode.kind === 'session') {
+      return {
+        workspaceId: sessionMode.target.workspaceId,
+        sessionId: sessionMode.target.sessionId,
+        replyDestination: sessionMode.target.destination,
+      };
+    }
+    if (sessionMode.kind === 'new') {
+      const workspaces = await ipc.fetchWorkspaces();
+      const { workspace } = pickWorkspaceSessionTarget(workspaces, syncStateRef.current.workspaceId);
+      if (workspace === null) throw new Error('尚未添加工作区，请先在主窗口添加');
+      const created = await ipc.createSession(workspace.id);
+      const selected: SelectedOrbSession = {
+        workspaceId: workspace.id,
+        workspaceName: workspace.name,
+        workspacePath: workspace.path ?? null,
+        sessionId: created.sessionId,
+        title: initialTitle && initialTitle.length > 0 ? initialTitle : '新对话',
+        destination: 'desktop',
+      };
+      setSessionMode({ kind: 'session', target: selected });
+      void ipc.islandNotifySessionChanged(created.sessionId).catch(() => undefined);
+      return {
+        workspaceId: selected.workspaceId,
+        sessionId: selected.sessionId,
+        replyDestination: selected.destination,
+      };
+    }
+
+    const active = resolveActiveIslandTarget(syncStateRef.current, fallbackTargetRef.current);
+    if (active !== null) {
+      return {
+        workspaceId: active.workspaceId,
+        sessionId: active.sessionId,
+        replyDestination: active.destination,
+      };
+    }
+    const workspaces = await ipc.fetchWorkspaces();
+    const { workspace, existing } = pickWorkspaceSessionTarget(
+      workspaces,
+      syncStateRef.current.workspaceId,
     );
-  }, []);
+    if (workspace === null) throw new Error('尚未添加工作区，请先在主窗口添加');
+    if (existing !== null) {
+      setFallbackTarget(existing);
+      return {
+        workspaceId: existing.workspaceId,
+        sessionId: existing.sessionId,
+        replyDestination: existing.destination,
+      };
+    }
+    const created = await ipc.createSession(workspace.id);
+    const next: ResolvedSessionTarget = {
+      workspaceId: workspace.id,
+      sessionId: created.sessionId,
+      destination: 'desktop',
+    };
+    setFallbackTarget(next);
+    return {
+      workspaceId: next.workspaceId,
+      sessionId: next.sessionId,
+      replyDestination: next.destination,
+    };
+  }, [sessionMode]);
+
+  const actions = useIslandDrawerActions({
+    pendingQuestion: syncState.pendingQuestion,
+    ensureTargetSession,
+    onRevealChatDrawer: revealChatDrawer,
+    onClearRecentNotice: () => setRecentNotice(null),
+    onClearPendingQuestion: (callId) => {
+      setSyncState((prev) =>
+        prev.pendingQuestion?.callId === callId ? { ...prev, pendingQuestion: null } : prev,
+      );
+    },
+  });
 
   const {
     stagedFiles,
     submitting,
     answering,
     feedback,
-    error,
+    error: drawerError,
     pickingFilesRef,
+    addStagedAttachment,
     removeFile,
+    clearStagedFiles,
     handleDropFiles,
     handlePickFiles,
     handleSubmitPrompt,
     handleAnswerQuestion,
-  } = useIslandDrawerActions({
-    pendingQuestion: syncState.pendingQuestion,
-    ensureTargetSession,
-    onRevealChatDrawer: revealChatDrawer,
-    onClearRecentNotice: clearRecentNotice,
-    onClearPendingQuestion: clearPendingQuestion,
-  });
+    handleAnswerFullQuestion,
+  } = actions;
 
-  /* 唤醒词 VAD 校验专用：仅复用已有未归档会话，绝不因环境杂音凭空创建空会话。 */
-  const resolveWakeTargetRef = useRef(() => resolveSessionTarget(false));
-  resolveWakeTargetRef.current = () => resolveSessionTarget(false);
-
-  const voice = useComposerVoice({
-    enabled: syncState.gatewayAvailable && prefs.enabled,
-    workspaceId: activeWorkspaceId,
-    replyDestination: activeDestination,
-    sessionId: activeSessionId,
-    text: '',
-    commit: () => undefined,
-    mode: 'conversation',
-    readAloud: true,
-    keepAliveOnBlur: true,
-    ensureSession: ensureTargetSession,
-    onTurn: (_interactionId, _utterance, targetSessionId) => {
-      void ipc.islandNotifySessionChanged(targetSessionId ?? null).catch(() => undefined);
+  const switchOrbSessionMode = useCallback(
+    (nextMode: OrbSessionMode) => {
+      const prevKey = sessionKeyRef.current;
+      const nextKey = nextMode.kind === 'session' ? nextMode.target.sessionId : nextMode.kind;
+      if (prevKey !== nextKey) {
+        draftsBySessionRef.current.set(prevKey, composerDraftRef.current);
+        setComposerDraft(draftsBySessionRef.current.get(nextKey) ?? '');
+        clearStagedFiles();
+        setActionError(null);
+      }
+      setSessionMode(nextMode);
+      setMicroChatRefreshTick((v) => v + 1);
     },
-  });
-
-  const voiceRef = useRef(voice);
-  voiceRef.current = voice;
-
-  /* 独立灵动岛窗口同样压制浏览器右键菜单、刷新、打印与生产 DevTools，保持原生桌面质感。 */
-  useEffect(() => installDesktopGuards(), []);
-
-  /* 灵动岛被关闭隐藏时立即结束本窗免提通话并收起面板，防止隐藏窗口持续占麦。 */
-  useEffect(() => {
-    if (prefs.enabled) return;
-    setExpanded(false);
-    setTucked(false);
-    if (voiceRef.current.phase !== 'idle') {
-      voiceRef.current.cancel();
-    }
-  }, [prefs.enabled]);
-
-  const activateWakeCall = useCallback((payload: IslandWakeCallPayload | null) => {
-    if (payload === null) return;
-    const seq = typeof payload.seq === 'number' ? payload.seq : 0;
-    if (seq > 0 && seq <= lastHandledWakeSeqRef.current) return;
-    if (seq > 0) lastHandledWakeSeqRef.current = seq;
-    const word = (payload.wakeWord ?? '').trim();
-    setLastWakeWord(word.length > 0 ? word : null);
-    setTucked(false);
-    setExpanded(true);
-    setTab('call');
-    // 等待冷启状态水合与语音事件监听注册完成，再启动通话，杜绝冷启试唤丢帧。
-    void hydrationRef.current.finally(() => {
-      window.setTimeout(() => {
-        if (voiceRef.current.phase === 'idle') {
-          voiceRef.current.toggle();
-        }
-      }, 30);
-    });
-  }, []);
-
-  /* 向宿主同步灵动岛语音活跃态，避免主窗收进托盘时误挂断免提通话。 */
-  useEffect(() => {
-    const active = voice.phase !== 'idle';
-    void ipc.islandSetVoiceActive(active).catch(() => undefined);
-    return () => {
-      if (active) void ipc.islandSetVoiceActive(false).catch(() => undefined);
-    };
-  }, [voice.phase]);
-
-  /* 向「设置 › 系统设置」广播语音唤醒监听器的实时状态。 */
-  useEffect(() => {
-    void ipc.islandSyncWakeStatus(wakeStatus).catch(() => undefined);
-  }, [wakeStatus]);
-
-  /* 主题、偏好、运行态摘要、唤醒、语音归属、人格刷新与轮次完成通知订阅 + 单次合并首帧水合。 */
-  useEffect(() => {
-    let cancelled = false;
-    const hydrate = async (): Promise<void> => {
-      const [prefResult, stateResult, ownerResult] = await Promise.all([
-        ipc.desktopPreferences().catch(() => null),
-        ipc.islandGetState().catch(() => null),
-        ipc.voiceActiveOwner().catch(() => null),
-      ]);
-      if (cancelled) return;
-      if (prefResult !== null) {
-        const theme = normalizeThemeId(prefResult.theme);
-        if (cachedTheme() !== theme || currentTheme() !== theme) applyTheme(theme);
-        if (prefResult.island !== undefined) setPrefs(prefResult.island);
-      }
-      if (stateResult !== null && typeof stateResult === 'object') {
-        setSyncState((prev) => ({ ...prev, ...stateResult }));
-      }
-      setVoiceOwner(typeof ownerResult === 'string' ? ownerResult : null);
-      const pendingWake = await ipc.islandNotifyReady().catch(() => null);
-      if (!cancelled && pendingWake !== null) {
-        activateWakeCall(pendingWake);
-      }
-    };
-    hydrationRef.current = hydrate();
-
-    const disposers: (() => void)[] = [];
-    const register = (promise: Promise<() => void>): void => {
-      void promise
-        .then((dispose) => {
-          if (cancelled) dispose();
-          else disposers.push(dispose);
-        })
-        .catch(() => undefined);
-    };
-
-    register(ipc.listenThemeChanged((theme) => applyTheme(theme)));
-    register(
-      ipc.listenIslandPreferencesChanged((next) => {
-        if (!cancelled) setPrefs(next);
-      }),
-    );
-    register(
-      ipc.listenIslandState((next) => {
-        if (!cancelled) setSyncState(next);
-      }),
-    );
-    register(
-      ipc.listenIslandWakeCall((payload) => {
-        if (!cancelled) activateWakeCall(payload);
-      }),
-    );
-    register(
-      ipc.listenVoiceOwnerChanged((owner) => {
-        if (!cancelled) setVoiceOwner(owner);
-      }),
-    );
-    register(
-      ipc.listenPersonaUpdated(() => {
-        if (cancelled) return;
-        invalidatePersonaProfileCache();
-        void ensurePersonaProfileLoaded(true);
-      }),
-    );
-    register(
-      listenSessionActivity((activity) => {
-        if (cancelled) return;
-        if (
-          activity.status === 'completed' ||
-          activity.status === 'failed' ||
-          activity.status === 'interrupted'
-        ) {
-          setRecentNotice({
-            status: activity.status,
-            title: activity.title || '会话已更新',
-            sessionId: activity.sessionId,
-          });
-        }
-      }),
-    );
-
-    return () => {
-      cancelled = true;
-      for (const dispose of disposers) dispose();
-    };
-  }, [activateWakeCall]);
-
-  /* 按内容稳定化唤醒词数组引用：拖拽/换边等无关偏好更新绝不重启麦克风监听。 */
-  const wakeWordsKey = prefs.wakeWords.join('\n');
-  const stableWakeWords = useMemo(
-    () => (wakeWordsKey.length > 0 ? wakeWordsKey.split('\n') : []),
-    [wakeWordsKey],
+    [clearStagedFiles],
   );
 
-  /* 仅当主窗口持有语音会话时才暂停唤醒监听：绝不把本窗自身 VAD 校验的 voiceOwner 当成冲突！ */
-  const mainVoiceBusy = voiceOwner === 'main';
+  const combinedError = actionError ?? drawerError;
 
-  /* 语音唤醒词监听：灵动岛开启且主窗/本窗均未通话时守护；任一窗口通话中立即让出麦克风。 */
   useEffect(() => {
-    if (!prefs.enabled || !prefs.wakeWordEnabled || stableWakeWords.length === 0) {
-      setWakeStatus({ state: 'off', engine: 'none', detail: '未开启语音唤醒' });
-      return;
+    if (!expanded || tab !== 'chat') return undefined;
+    if (sessionMode.kind === 'session' && sessionMode.target.workspacePath) {
+      setActiveWorkspacePath(sessionMode.target.workspacePath);
+      return undefined;
     }
-    if (voice.phase !== 'idle' || mainVoiceBusy) {
-      setWakeStatus({ state: 'paused', engine: 'none', detail: '通话中已暂停唤醒监听' });
-      return;
-    }
-    const stop = startWakeWordListener({
-      wakeWords: stableWakeWords,
-      resolveTarget: async () => {
-        try {
-          return await resolveWakeTargetRef.current();
-        } catch {
-          return null;
-        }
-      },
-      onWake: (word) => {
-        void ipc.islandTriggerWakeCall({ wakeWord: word, source: 'voice-wake' });
-      },
-      onStatus: setWakeStatus,
-    });
-    return () => stop();
-  }, [mainVoiceBusy, prefs.enabled, prefs.wakeWordEnabled, stableWakeWords, voice.phase]);
-
-  /* 原生键盘与失焦收起手感：Esc 收起抽屉；对话页完全空闲且未在选文件/看回执时失焦自动收起。 */
-  useEffect(() => {
-    if (!expanded) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !event.isComposing && voiceRef.current.phase === 'idle') {
-        event.preventDefault();
-        setExpanded(false);
-      }
-    };
-    const onBlur = (): void => {
-      const canAutoCollapse =
-        tab === 'chat' &&
-        !hasDraft &&
-        !submitting &&
-        !answering &&
-        !pickingFilesRef.current &&
-        stagedFiles.length === 0 &&
-        recentNotice === null &&
-        error === null &&
-        syncState.pendingQuestion === null &&
-        voiceRef.current.phase === 'idle';
-      if (canAutoCollapse) {
-        setExpanded(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('blur', onBlur);
+    let cancelled = false;
+    void ipc
+      .fetchWorkspaces()
+      .then((workspaces) => {
+        if (cancelled) return;
+        const matched = workspaces.find((item) => item.id === activeTarget?.workspaceId) ?? workspaces[0];
+        setActiveWorkspacePath(matched?.path ?? null);
+      })
+      .catch(() => undefined);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('blur', onBlur);
+      cancelled = true;
     };
-  }, [
-    answering,
-    error,
-    expanded,
-    hasDraft,
-    recentNotice,
-    stagedFiles.length,
-    submitting,
-    syncState.pendingQuestion,
-    tab,
-  ]);
+  }, [activeTarget?.workspaceId, expanded, sessionMode, tab]);
+
+  const voice = useComposerVoice({
+    enabled: prefs.enabled,
+    capabilityPending: false,
+    workspaceId: activeTarget?.workspaceId ?? null,
+    replyDestination: activeTarget?.destination ?? '',
+    sessionId: activeTarget?.sessionId ?? '',
+    text: composerDraft,
+    hasAttachments: stagedFiles.length > 0,
+    commit: setComposerDraft,
+    mode: 'conversation',
+    readAloud: true,
+    ensureSession: async () => {
+      try {
+        return await ensureTargetSession();
+      } catch {
+        return null;
+      }
+    },
+    onTurn: (nextSessionId) => {
+      if (nextSessionId) {
+        void ipc.islandNotifySessionChanged(nextSessionId).catch(() => undefined);
+      }
+      setMicroChatRefreshTick((v) => v + 1);
+      setFollowToken((v) => v + 1);
+    },
+    model: selectedModel ?? '',
+    reasoningEffort: selectedEffort ?? undefined,
+    disableSpaceHold: true,
+  });
+
+  // 同步活跃语音通话归属，确保主窗口收进托盘时不会误挂断悬浮球通话。
+  useEffect(() => {
+    void ipc.islandSetVoiceActive(voice.phase !== 'idle').catch(() => undefined);
+  }, [voice.phase]);
 
   const { activeAlert, alertExiting, dismissAlert } = useIslandNotificationAlert({
     enabled: prefs.enabled,
     expanded,
     hovered,
     sound: prefs.notificationSound,
-    voiceActive: voice.phase !== 'idle' || voiceOwner === 'main',
-    onNoticeReceived: setRecentNotice,
+    voiceActive: voice.phase !== 'idle',
+    onNoticeReceived: (notice) => {
+      setRecentNotice(notice);
+      setMicroChatRefreshTick((v) => v + 1);
+    },
   });
 
-  const measuredHeight = useMeasuredIslandHeight(
-    expanded,
-    drawerRef,
-    MIN_MEASURED_HEIGHT,
-    MAX_MEASURED_HEIGHT,
-    tab,
-  );
-  const alertHeight = useMeasuredIslandHeight(
-    !expanded && activeAlert !== null,
-    alertRef,
-    MIN_ALERT_HEIGHT,
-    MAX_ALERT_HEIGHT,
-    activeAlert?.seq ?? 0,
-  );
-
-  /* 窗口级鼠标离场与失焦兜底：鼠标快速划出透明窗口时确保 hovered 归位并自动吸边隐身。 */
-  useEffect(() => {
-    const clearHover = (): void => setHovered(false);
-    document.addEventListener('mouseleave', clearHover);
-    window.addEventListener('blur', clearHover);
-    return () => {
-      document.removeEventListener('mouseleave', clearHover);
-      window.removeEventListener('blur', clearHover);
-    };
-  }, []);
-
-  /* 极限吸边自动隐身调度：主窗唤醒前台即刻吸边；开启自动隐身时即使任务执行中，只要鼠标未聚焦亦自动隐身。 */
-  useEffect(() => {
-    if (hovered) hadHoverRef.current = true;
-    const mainFocused = syncState.mainFocused === true;
-    const wantTuck = shouldTuckIsland({
-      autoSleep: prefs.autoSleep,
-      mainFocused,
-      expanded,
-      hasAlert: activeAlert !== null,
-      hovered,
-      dragOver,
-      voiceActive: voice.phase !== 'idle',
-    });
-    if (!wantTuck) {
-      setTucked(false);
-      return;
-    }
-    const delay = mainFocused
-      ? MAIN_FOCUS_TUCK_MS
-      : hadHoverRef.current
-        ? AUTO_SLEEP_LEAVE_MS
-        : AUTO_SLEEP_INITIAL_MS;
-    const timer = window.setTimeout(() => setTucked(true), delay);
-    return () => window.clearTimeout(timer);
-  }, [
-    activeAlert,
-    dragOver,
-    expanded,
-    hovered,
-    prefs.autoSleep,
-    syncState.mainFocused,
-    voice.phase,
-  ]);
-
-  /* 动态同步 Tauri 透明窗口逻辑像素外框（展开态与消息横幅等实测高度就绪后再发，防二次跳变）。 */
-  useEffect(() => {
-    const showingAlert = !expanded && activeAlert !== null;
-    if (expanded && measuredHeight === null) return;
-    if (showingAlert && alertHeight === null) return;
-    const isTucked = !expanded && !showingAlert && tucked && !dragOver;
-    const height = expanded ? (measuredHeight ?? 268) : showingAlert ? (alertHeight ?? 80) : 0;
-    const signature = `${prefs.edge}:${expanded ? '1' : '0'}:${showingAlert ? '1' : '0'}:${isTucked ? '1' : '0'}:${height}`;
-    if (signature === lastReportedSurfaceRef.current) return;
-    lastReportedSurfaceRef.current = signature;
-    void ipc
-      .islandSetSurface({
-        expanded,
-        alert: showingAlert,
-        tucked: isTucked,
-        height: expanded || showingAlert ? height : undefined,
-        focus: expanded ? true : false,
-      })
-      .catch(() => undefined);
-  }, [activeAlert, alertHeight, dragOver, expanded, measuredHeight, prefs.edge, tucked]);
-
-  const handleInterruptTurn = useCallback(() => {
-    const sid = syncState.sessionId ?? activeSessionId;
-    if (!sid || interrupting) return;
-    setInterrupting(true);
-    void ipc
-      .conversationInterrupt(sid)
-      .catch(() => undefined)
-      .finally(() => setInterrupting(false));
-  }, [activeSessionId, interrupting, syncState.sessionId]);
-
   const handleOpenAlert = useCallback(
-    (notice: IslandNotificationPayload) => {
+    (payload: IslandNotificationPayload) => {
       dismissAlert();
       setRecentNotice(null);
-      if (notice.kind === 'test') return;
-      if (notice.sessionId && notice.sessionId.length > 0) {
-        void ipc.islandOpenMain({ action: 'open_session', sessionId: notice.sessionId });
-        return;
-      }
-      if (notice.action === 'open_settings') {
+      if (payload.action === 'open_settings') {
         void ipc.islandOpenMain({
           action: 'open_settings',
-          settingsSection: notice.settingsSection ?? 'about',
+          settingsSection: payload.settingsSection ?? 'about',
         });
         return;
       }
-      void ipc.islandOpenMain({ action: 'show' });
+      if (payload.sessionId) {
+        void ipc.islandOpenMain({ action: 'open_session', sessionId: payload.sessionId });
+        return;
+      }
+      revealChatDrawer();
     },
-    [dismissAlert],
+    [dismissAlert, revealChatDrawer],
   );
+
+  const handleCaptureScreen = useCallback(() => {
+    if (capturingRef.current) return;
+    capturingRef.current = true;
+    setActionError(null);
+    void ipc
+      .screenCaptureRegion()
+      .then((res) => {
+        if (res.status === 'captured' && res.attachment !== null) {
+          if (res.fingerprint) dismissClipboardFingerprint(res.fingerprint);
+          addStagedAttachment({ name: res.attachment.name, path: res.attachment.path });
+          revealChatDrawer();
+          return;
+        }
+        if (res.status === 'unsupported') {
+          setActionError(res.reason ?? '当前环境不支持区域截屏');
+          revealChatDrawer();
+        }
+      })
+      .catch((failure: unknown) => {
+        setActionError(failure instanceof Error ? failure.message : '区域截屏失败');
+        revealChatDrawer();
+      })
+      .finally(() => {
+        capturingRef.current = false;
+      });
+  }, [addStagedAttachment, revealChatDrawer]);
+
+  const handleStartCall = useCallback(() => {
+    setTab('call');
+    setExpanded(true);
+    if (voice.phase === 'idle') {
+      void voice.toggle();
+    }
+  }, [voice]);
+
+  const triggerWakePayload = useCallback(
+    (payload: IslandWakeCallPayload) => {
+      const seq = payload.seq ?? 0;
+      if (seq > 0 && seq <= lastWakeSeqRef.current) return;
+      if (seq > 0) lastWakeSeqRef.current = seq;
+      setLastWakeWord(payload.wakeWord || null);
+      setTab('call');
+      setExpanded(true);
+      if (voice.phase === 'idle') {
+        void voice.toggle();
+      }
+    },
+    [voice],
+  );
+
+  useCompanionBootstrap({
+    prefs,
+    voicePhase: voice.phase,
+    voiceOwner,
+    wakeStatus,
+    setPrefs,
+    setSyncState,
+    setVoiceOwner,
+    setWakeStatus,
+    setRecentNotice,
+    activateWakeCall: (payload) => {
+      if (payload !== null) triggerWakePayload(payload);
+    },
+    onToggleQuickAsk: () => {
+      if (expandedRef.current) setExpanded(false);
+      else revealChatDrawer();
+    },
+    resolveWakeTarget: async () => {
+      try {
+        return await ensureTargetSession();
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  useEffect(() => {
+    const onPalette = (): void => {
+      revealChatDrawer();
+    };
+    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, onPalette);
+    return () => window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onPalette);
+  }, [revealChatDrawer]);
+
+  // 悬浮球窗口聚焦态快捷键：Alt+Shift+V 通话，Alt+Shift+A / Mod+Alt+A 截屏。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const code = event.code;
+      const lower = event.key.toLowerCase();
+      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (code === 'KeyV' || lower === 'v')) {
+        event.preventDefault();
+        handleStartCall();
+        return;
+      }
+      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (code === 'KeyA' || lower === 'a')) {
+        event.preventDefault();
+        handleCaptureScreen();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && (code === 'KeyA' || lower === 'a')) {
+        event.preventDefault();
+        handleCaptureScreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleCaptureScreen, handleStartCall]);
+
+  useEffect(() => {
+    let dispose: (() => void) | null = null;
+    let cancelled = false;
+    void ipc
+      .listenIslandMenuAction((action) => {
+        if (action === 'chat') revealChatDrawer();
+        else if (action === 'call') handleStartCall();
+        else if (action === 'snip') handleCaptureScreen();
+      })
+      .then((fn) => {
+        if (cancelled) fn();
+        else dispose = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, [handleCaptureScreen, handleStartCall, revealChatDrawer]);
+
+  const handleInterruptTurn = useCallback(() => {
+    const sessionId = activeTarget?.sessionId;
+    if (!sessionId || interrupting) return;
+    setInterrupting(true);
+    void ipc
+      .conversationInterrupt(sessionId)
+      .catch(() => undefined)
+      .finally(() => setInterrupting(false));
+  }, [activeTarget?.sessionId, interrupting]);
+
+  const handleWorkingStateChange = useCallback((working: boolean, canInterrupt: boolean) => {
+    setDrawerWorking((prev) => (prev === working ? prev : working));
+    setDrawerCanInterrupt((prev) => (prev === canInterrupt ? prev : canInterrupt));
+  }, []);
+
+  const { tucked } = useCompanionSurfaceLayout({
+    drawerPinned: prefs.drawerPinned,
+    autoSleep: prefs.autoSleep === true,
+    hovered,
+    dragOver,
+    dragging,
+    expanded,
+    tab,
+    activeAlertSeq: activeAlert?.seq ?? null,
+    hasAlert: activeAlert !== null,
+    recentNotice,
+    hasDraft,
+    submitting,
+    answering,
+    pickingFilesRef,
+    stagedCount: stagedFiles.length,
+    error: combinedError,
+    voicePhase: voice.phase,
+    drawerRef,
+    alertRef,
+    working: drawerWorking,
+    canInterrupt: drawerCanInterrupt,
+    onInterruptTurn: handleInterruptTurn,
+    setHovered,
+    setExpanded,
+    lastReportedSurfaceRef,
+    syncState,
+  });
+
+  const handleOpenNativeMenu = useCallback(() => {
+    void ipc.islandShowContextMenu().catch(() => undefined);
+  }, []);
 
   const displayName = persona.name || 'Axon';
   const mood = deriveIslandMood(voice.phase, syncState);
   const pillStatusLine = derivePillStatusLine(voice.phase, syncState, recentNotice, wakeStatus);
-  const verticalShortLabel = deriveVerticalShortLabel(voice.phase, syncState, recentNotice, dragOver);
-
-  const alignClass =
-    prefs.edge === 'bottom'
-      ? 'items-end justify-center'
-      : prefs.edge === 'left'
-        ? 'items-center justify-start'
-        : prefs.edge === 'right'
-          ? 'items-center justify-end'
-          : 'items-start justify-center';
-
-  const isTuckedSurface = !expanded && activeAlert === null && tucked && !dragOver;
+  const tuckSide = resolveTuckSide(prefs.assistantPosition?.xPermille);
+  const quickShortcutLabel =
+    prefs.quickShortcut === 'off'
+      ? null
+      : quickShortcutPresetLabel(prefs.quickShortcut ?? 'alt-shift-space');
+  void voiceOwner;
 
   return (
     <div
-      onMouseEnter={() => setHovered(true)}
-      onPointerEnter={() => setHovered(true)}
-      onMouseMove={() => {
-        if (!hovered) setHovered(true);
-      }}
-      onMouseLeave={() => setHovered(false)}
       onDragEnter={(event) => {
         event.preventDefault();
         dragDepthRef.current += 1;
@@ -587,24 +579,36 @@ export const CompanionIslandApp: React.FC = () => {
         event.preventDefault();
         dragDepthRef.current = 0;
         setDragOver(false);
-        if (event.dataTransfer.files.length > 0) {
-          void handleDropFiles(event.dataTransfer.files);
-        }
+        if (event.dataTransfer.files.length > 0) void handleDropFiles(event.dataTransfer.files);
       }}
-      className={`h-full w-full ${isTuckedSurface ? 'p-0' : 'p-[18px]'} flex overflow-clip ${alignClass}`}
+      onMouseEnter={() => {
+        if (!expanded && activeAlert === null) setHovered(true);
+      }}
+      onMouseLeave={() => setHovered(false)}
+      className={`h-full w-full ${tucked ? 'p-0' : 'p-[18px]'} flex items-center justify-center overflow-clip`}
     >
+      {expanded && <TextSelectionMenuHost />}
       {expanded ? (
         <IslandDrawer
           visuals={persona.visuals}
           name={displayName}
-          edge={prefs.edge}
           mood={mood}
           tab={tab}
+          sessionMode={sessionMode.kind}
+          sessionLabel={sessionLabel}
+          onFollowMainSession={() => switchOrbSessionMode({ kind: 'follow-main' })}
+          onSelectOrbSession={(target) => switchOrbSessionMode({ kind: 'session', target })}
+          onNewChat={() => switchOrbSessionMode({ kind: 'new' })}
           active={prefs.enabled}
           draggable={prefs.draggable}
           dragActive={dragOver}
           onTabChange={setTab}
           syncState={syncState}
+          activeWorkspaceId={activeTarget?.workspaceId ?? null}
+          activeWorkspacePath={activeWorkspacePath}
+          activeSessionId={activeTarget?.sessionId ?? ''}
+          microChatRefreshTick={microChatRefreshTick}
+          followToken={followToken}
           recentNotice={recentNotice}
           voice={voice}
           wakeStatus={wakeStatus}
@@ -613,14 +617,50 @@ export const CompanionIslandApp: React.FC = () => {
           submitting={submitting}
           answering={answering}
           feedback={feedback}
-          error={error}
+          error={combinedError}
           drawerRef={drawerRef}
+          composerDraft={composerDraft}
+          onComposerDraftChange={setComposerDraft}
+          selectedModel={selectedModel}
+          onSelectedModelChange={(value) => {
+            setSelectedModel(value);
+            if (value !== null) setPersistedModel(value);
+          }}
+          selectedEffort={selectedEffort}
+          onSelectedEffortChange={(value) => {
+            setSelectedEffort(value);
+            if (value !== null) setPersistedEffort(value);
+          }}
+          persistedModel={persistedModel}
+          persistedEffort={persistedEffort}
           onDraftPresenceChange={setHasDraft}
           onPickFiles={() => void handlePickFiles()}
+          onCaptureScreen={handleCaptureScreen}
+          onStageClipboardImage={(staged, prompt) => {
+            if (prompt) {
+              void handleSubmitPrompt(prompt, { extraAttachments: [staged.path] }).then((ok) => {
+                if (ok) {
+                  setMicroChatRefreshTick((v) => v + 1);
+                  setFollowToken((v) => v + 1);
+                }
+              });
+            } else {
+              addStagedAttachment(staged);
+            }
+          }}
           onPasteFiles={(files) => void handleDropFiles(files)}
           onRemoveFile={removeFile}
-          onSubmitPrompt={handleSubmitPrompt}
+          onSubmitPrompt={async (text, options) => {
+            setActionError(null);
+            const ok = await handleSubmitPrompt(text, options);
+            if (ok) {
+              setMicroChatRefreshTick((v) => v + 1);
+              setFollowToken((v) => v + 1);
+            }
+            return ok;
+          }}
           onAnswerQuestion={handleAnswerQuestion}
+          onAnswerFullQuestion={handleAnswerFullQuestion}
           onOpenNoticeSession={(sessionId) => {
             setRecentNotice(null);
             setExpanded(false);
@@ -634,22 +674,24 @@ export const CompanionIslandApp: React.FC = () => {
           onDismissNotice={() => setRecentNotice(null)}
           onInterruptTurn={handleInterruptTurn}
           interrupting={interrupting}
-          onBeginDrag={() => void ipc.islandBeginDrag()}
-          onResetPosition={() => void ipc.desktopResetIslandPosition()}
-          onOpenMain={() => {
-            setExpanded(false);
-            void ipc.islandOpenMain({
-              action: activeSessionId.length > 0 ? 'open_session' : 'show',
-              sessionId: activeSessionId.length > 0 ? activeSessionId : null,
-            });
+          pinned={prefs.drawerPinned}
+          onTogglePinned={() => {
+            const next = { ...prefs, drawerPinned: !prefs.drawerPinned };
+            setPrefs(next);
+            void ipc.desktopSetIslandPreferences(next).catch(() => undefined);
           }}
+          onBeginDrag={() => void ipc.islandBeginDrag()}
+          onEndDrag={() => void ipc.islandEndDrag()}
+          onResetPosition={() => void ipc.desktopResetIslandPosition()}
+          onOpenMain={handleOpenMain}
           onCollapse={() => setExpanded(false)}
+          onHeaderContextMenu={handleOpenNativeMenu}
+          onWorkingStateChange={handleWorkingStateChange}
         />
       ) : activeAlert !== null ? (
         <IslandAlertCard
           visuals={persona.visuals}
           name={displayName}
-          edge={prefs.edge}
           active={prefs.enabled}
           notice={activeAlert}
           exiting={alertExiting}
@@ -658,35 +700,26 @@ export const CompanionIslandApp: React.FC = () => {
           onDismiss={dismissAlert}
         />
       ) : (
-        <IslandPill
+        <DesktopAssistant
           visuals={persona.visuals}
           name={displayName}
-          edge={prefs.edge}
-          offsetPermille={prefs.offsetPermille}
           mood={mood}
           statusLine={pillStatusLine}
-          shortLabel={verticalShortLabel}
-          audioReactive={voice.phase === 'listening' || voice.phase === 'speaking'}
-          active={prefs.enabled && !tucked}
-          draggable={prefs.draggable}
-          tucked={tucked}
-          dragOver={dragOver}
-          hasAttention={syncState.pendingQuestion !== null || recentNotice !== null}
-          working={syncState.working}
+          active={prefs.enabled}
           wakeListening={wakeStatus.state === 'listening'}
-          onExpandChat={() => {
-            setTucked(false);
-            setTab(voice.phase !== 'idle' ? 'call' : 'chat');
-            setExpanded(true);
-          }}
-          onStartCall={() => {
-            setTucked(false);
-            setTab('call');
-            setExpanded(true);
-            if (voice.phase === 'idle') voice.toggle();
-          }}
+          quickShortcutLabel={quickShortcutLabel}
+          draggable={prefs.draggable}
+          bubbleText={syncState.pendingQuestion ? '等待你的确认' : recentNotice?.title ?? null}
+          hovered={hovered}
+          tucked={tucked}
+          tuckSide={tuckSide}
+          onDraggingChange={setDragging}
+          onExpandChat={revealChatDrawer}
+          onStartCall={handleStartCall}
+          onCaptureScreen={handleCaptureScreen}
           onBeginDrag={() => void ipc.islandBeginDrag()}
-          onResetPosition={() => void ipc.desktopResetIslandPosition()}
+          onEndDrag={() => void ipc.islandEndDrag()}
+          onOpenNativeMenu={handleOpenNativeMenu}
         />
       )}
     </div>

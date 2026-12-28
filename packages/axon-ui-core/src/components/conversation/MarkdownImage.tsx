@@ -2,6 +2,12 @@ import React from 'react';
 import { ImageLightbox, type LightboxGalleryItem } from './ImageLightbox';
 import { acquireFirstImage, type ImageHandle } from './imageSources';
 import { imagePathCandidates } from './localImage';
+import {
+  DOWNLOAD_KIND_ATTR,
+  DOWNLOAD_NAME_ATTR,
+  DOWNLOAD_SOURCE_ATTR,
+  resolveDownloadTarget,
+} from './mediaDownload';
 
 /*
  * 正文里的一张本地图片。
@@ -108,6 +114,10 @@ export const MarkdownImage: React.FC<{
   const candidateKey = candidates.join('\u0000');
   const candidatesRef = React.useRef(candidates);
   candidatesRef.current = candidates;
+  const downloadTarget = React.useMemo(
+    () => resolveDownloadTarget(destination, candidatesRef.current, alt),
+    [destination, candidateKey, alt],
+  );
 
   React.useEffect(() => {
     if (!visible) return undefined;
@@ -214,6 +224,13 @@ export const MarkdownImage: React.FC<{
             title={alt.length > 0 ? `${alt}（点击放大）` : '放大查看'}
             aria-label={alt.length > 0 ? `放大查看 ${alt}` : '放大查看图片'}
             onClick={() => setOpen(true)}
+            {...(downloadTarget !== null
+              ? {
+                  [DOWNLOAD_SOURCE_ATTR]: downloadTarget.source,
+                  [DOWNLOAD_NAME_ATTR]: downloadTarget.fileName,
+                  [DOWNLOAD_KIND_ATTR]: '图片',
+                }
+              : {})}
             className="group flex h-full w-full cursor-zoom-in flex-col overflow-hidden rounded-xl bg-surface text-left hairline border-border-hairline transition-[transform,opacity] duration-150 ease-out active:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
           >
             <span className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden bg-surface-sunken">
@@ -221,6 +238,13 @@ export const MarkdownImage: React.FC<{
                 src={source}
                 alt={alt}
                 data-axon-save-image={destination}
+                {...(downloadTarget !== null
+                  ? {
+                      [DOWNLOAD_SOURCE_ATTR]: downloadTarget.source,
+                      [DOWNLOAD_NAME_ATTR]: downloadTarget.fileName,
+                      [DOWNLOAD_KIND_ATTR]: '图片',
+                    }
+                  : {})}
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
@@ -236,6 +260,7 @@ export const MarkdownImage: React.FC<{
           {open && (
             <ImageLightbox
               source={source}
+              path={downloadTarget?.source ?? destination}
               alt={alt}
               gallery={gallery}
               initialIndex={galleryIndex}
@@ -252,12 +277,26 @@ export const MarkdownImage: React.FC<{
         title="放大查看"
         aria-label={alt.length > 0 ? `放大查看 ${alt}` : '放大查看图片'}
         onClick={() => setOpen(true)}
+        {...(downloadTarget !== null
+          ? {
+              [DOWNLOAD_SOURCE_ATTR]: downloadTarget.source,
+              [DOWNLOAD_NAME_ATTR]: downloadTarget.fileName,
+              [DOWNLOAD_KIND_ATTR]: '图片',
+            }
+          : {})}
         className="my-3 block max-w-full cursor-zoom-in rounded-md hairline border-border-hairline p-0"
       >
         <img
           src={source}
           alt={alt}
           data-axon-save-image={destination}
+          {...(downloadTarget !== null
+            ? {
+                [DOWNLOAD_SOURCE_ATTR]: downloadTarget.source,
+                [DOWNLOAD_NAME_ATTR]: downloadTarget.fileName,
+                [DOWNLOAD_KIND_ATTR]: '图片',
+              }
+            : {})}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
@@ -268,6 +307,7 @@ export const MarkdownImage: React.FC<{
       {open && (
         <ImageLightbox
           source={source}
+          path={downloadTarget?.source ?? destination}
           alt={alt}
           onClose={() => {
             setOpen(false);

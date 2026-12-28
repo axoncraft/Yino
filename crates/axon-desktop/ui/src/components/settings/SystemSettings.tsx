@@ -5,8 +5,12 @@ import { ThemeCardPicker } from '@axon/ui-core/components/settings/ThemeCardPick
 import * as ipc from '@axon/ui-core/ipc';
 import { applyTheme } from '@axon/ui-core/theme';
 import { AlertCircleIcon } from '@axon/ui-core/icons';
-import type { IslandCapability, IslandPreferences, ThemeId } from '@axon/ui-core/types';
-import { IslandSettingsSection } from './IslandSettingsSection';
+import type {
+  IslandCapability,
+  IslandPreferences,
+  QuickShortcutPreset,
+  ThemeId,
+} from '@axon/ui-core/types';
 import { ShortcutsDialog } from './ShortcutsDialog';
 
 /*
@@ -104,6 +108,28 @@ export const SystemSettings: React.FC = () => {
     }
   }, []);
 
+  const changeQuickShortcut = useCallback(
+    async (preset: QuickShortcutPreset) => {
+      if (island === null) return;
+      const optimistic: IslandPreferences = { ...island, quickShortcut: preset };
+      setIsland(optimistic);
+      setError(null);
+      try {
+        const saved = await ipc.desktopSetIslandPreferences(optimistic);
+        if (saved.island !== undefined) setIsland(saved.island);
+      } catch (failure: unknown) {
+        setError(failure instanceof Error ? failure.message : '保存悬浮球快捷键失败');
+        try {
+          const current = await ipc.desktopPreferences();
+          if (current.island !== undefined) setIsland(current.island);
+        } catch {
+          // 忽略二次读取失败。
+        }
+      }
+    },
+    [island],
+  );
+
   return (
     <div className="space-y-3">
       {error !== null && (
@@ -131,7 +157,7 @@ export const SystemSettings: React.FC = () => {
           <div className="min-w-0 space-y-0.5">
             <Text size="sm">快捷键</Text>
             <Text tone="secondary" size="xs" className="block">
-              查看当前支持的快捷键与输入操作
+              查看全部快捷键并调整悬浮球对话热键
             </Text>
           </div>
           <Button variant="outline" size="sm" onClick={() => setShortcutsOpen(true)}>
@@ -143,7 +169,7 @@ export const SystemSettings: React.FC = () => {
             label="消息通知"
             description={
               islandCapability?.supported !== false && island?.enabled === true
-                ? '已开启桌面灵动岛：后台消息改为灵动岛轻提示与提示音送达；关闭后不再提醒'
+                ? '已开启悬浮球：后台消息改为悬浮球轻提示与提示音送达；关闭后不再提醒'
                 : '轮次结束时发送系统通知，标题区分完成、失败与已中断；关闭后不再发送'
             }
             control={
@@ -162,15 +188,14 @@ export const SystemSettings: React.FC = () => {
           />
         </div>
 
-        <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <ShortcutsDialog
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+          island={island}
+          islandSupported={islandCapability?.supported !== false}
+          onChangeQuickShortcut={changeQuickShortcut}
+        />
       </Panel>
-
-      <IslandSettingsSection
-        island={island}
-        capability={islandCapability}
-        onChange={setIsland}
-        onError={setError}
-      />
     </div>
   );
 };

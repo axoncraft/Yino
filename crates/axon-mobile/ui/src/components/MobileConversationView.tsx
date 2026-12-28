@@ -350,17 +350,12 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
   );
 
   const handleHeroQuickPrompt = useCallback(
-    (prompt: string) => {
+    (prompt: string, attachments: AttachmentRef[] = []) => {
       if (creating || conversation.submitting) return;
-      handleSubmit(prompt, [], '');
+      handleSubmit(prompt, attachments, '');
     },
     [creating, conversation.submitting, handleSubmit],
   );
-
-  const handleHeroStartCall = useCallback(() => {
-    onStartCall?.();
-    startVoice();
-  }, [onStartCall, startVoice]);
 
   const handleReopenCurrentQuestion = useCallback(() => {
     setQuestionReopenToken((value) => value + 1);
@@ -468,7 +463,6 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
                   pendingQuestionCount:
                     conversation.activeQuestion !== null ? 1 : heroPendingCount,
                   onQuickPrompt: workspace !== null ? handleHeroQuickPrompt : undefined,
-                  onStartVoiceCall: workspace !== null ? handleHeroStartCall : undefined,
                   onOpenPendingQuestion:
                     conversation.activeQuestion !== null
                       ? handleReopenCurrentQuestion
