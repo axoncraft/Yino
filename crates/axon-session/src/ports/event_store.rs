@@ -91,15 +91,12 @@ fn apply_activation_event(
             active_turn_ids.clear();
         }
         ThreadEvent::ThreadCheckpoint { detail } => {
-            if let Some(turn) = detail.turns.last() {
-                *last_turn_id = Some(turn.turn_id.clone());
+            if let Some(turn_id) =
+                crate::domain::turn_normalize::normalized_last_turn_id(&detail.turns)
+            {
+                *last_turn_id = Some(turn_id.to_owned());
             }
-            *active_turn_ids = detail
-                .turns
-                .iter()
-                .filter(|turn| turn.status == TurnStatus::Active)
-                .map(|turn| turn.turn_id.clone())
-                .collect();
+            *active_turn_ids = crate::domain::turn_normalize::active_turn_ids(&detail.turns);
         }
         ThreadEvent::TurnStarted { turn } => {
             *last_turn_id = Some(turn.turn_id.clone());

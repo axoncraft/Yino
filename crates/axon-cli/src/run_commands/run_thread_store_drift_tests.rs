@@ -133,16 +133,12 @@ fn mirror_keeps_terminal_on_its_own_turn_and_repair_clears_every_residual() {
     );
 
     // 批量修复：两条残留必须一次清空，激活随之解除。
-    let activation = service
-        .read_thread_activation(&root, &stale.session_id)
-        .unwrap();
     let outcome = service
         .repair_open_turns(
             &root,
             RepairOpenTurnsCommand {
                 thread_id: stale.session_id.clone(),
                 recorded_at_ms: 600,
-                known_next_sequence: Some(activation.next_sequence),
             },
         )
         .unwrap();

@@ -176,3 +176,64 @@ fn degraded_load_reuses_the_last_stable_segment_for_the_same_soul() {
         "SOUL 内容变了就不得复用旧稳定段"
     );
 }
+
+#[test]
+fn cached_read_connection_sees_state_written_after_first_load() {
+    let root = axon_test_support::test_temp_dir();
+    let identity = root.path().join("identity");
+    fs::create_dir_all(&identity).unwrap();
+    fs::write(
+        identity.join("owner.json"),
+        r#"{"schemaVersion":1,"ownerId":"owner_123e4567-e89b-12d3-a456-426614174000"}"#,
+    )
+    .unwrap();
+    let store_path = persona_store_path(root.path());
+    let mut store = PersonaStore::open(&store_path).expect("建库");
+    let owner = "owner_123e4567-e89b-12d3-a456-426614174000";
+
+    let (before, styles_before, _) = load_state_and_style(root.path(), Channel::Cli).unwrap();
+    assert_eq!(before.revision, 0);
+    assert!(styles_before.is_empty());
+
+    store
+        .settle(
+            owner,
+            &axon_persona::PersonaEvent::TurnSettled(axon_persona::TurnSettledInput {
+                final_status: axon_persona::TurnFinalStatus::Completed,
+                user_affect: axon_persona::UserAffect::Positive,
+                fatigue_level: None,
+                persona_drift_bp: 0,
+                drift_reason: None,
+                now_ms: 1_000,
+                observed_failure_streak: None,
+                rule_cause: None,
+            }),
+            Audience::Private,
+            "cached-read-connection-test",
+        )
+        .expect("结算写入");
+
+    let (after, _, _) = load_state_and_style(root.path(), Channel::Cli).unwrap();
+    assert_eq!(after.revision, 1, "写入后下一轮装配必须看到新状态");
+}
+
+#[test]
+fn soul_cache_invalidates_when_file_changes() {
+    let root = axon_test_support::test_temp_dir();
+    let soul = root.path().join(USER_SOUL_FILE_NAME);
+    fs::write(&soul, VALID_SOUL).unwrap();
+    let first =
+        load_persona_context_from_root(root.path(), scene(), Instant::now(), UNBOUNDED_BUDGET_MS)
+            .unwrap();
+    assert!(first.stable.unwrap().content.contains("依据事实作答"));
+
+    let changed = VALID_SOUL.replace("  - 依据事实作答", "  - 依据事实作答（缓存失效验证）");
+    fs::write(&soul, changed).unwrap();
+    let second =
+        load_persona_context_from_root(root.path(), scene(), Instant::now(), UNBOUNDED_BUDGET_MS)
+            .unwrap();
+    assert!(
+        second.stable.unwrap().content.contains("缓存失效验证"),
+        "SOUL 文件改写后下一次装配必须读到新内容"
+    );
+}

@@ -78,15 +78,17 @@ pub struct EventLogWriter {
 
 /// 一批追加内部的分段耗时，单位微秒。
 ///
-/// 六段口径与写路径一一对应：对齐（撕裂尾修复与索引重建）、编码（JSON 行与 zstd 压缩）、
-/// 打开（日志与索引句柄）、写帧（`write_all` 与 `flush`）、fsync、索引写。等锁与持锁总量
-/// 由 [`EventLogWriter::append_batch_reusing`] 单独记录，两者合起来才能把一次慢追加归因。
+/// 八段口径与写路径一一对应：对齐（撕裂尾修复与索引重建）、编码（zstd 帧）、
+/// 序列化（事件行 JSON）、打开（日志与索引句柄）、写帧（`write_all` 与 `flush`）、
+/// fsync、索引写、元数据核对。等锁与持锁总量由
+/// [`EventLogWriter::append_batch_reusing`] 单独记录，两者合起来才能把一次慢追加归因。
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct AppendSegments {
     /// 与磁盘重新对齐：撕裂尾修复、索引重建、尾号重算。
     align_us: u128,
-    /// JSON 行与 zstd 帧编码。
+    /// zstd 帧编码（header 帧与事件批帧）。
     encode_us: u128,
+    serialize_us: u128, // 事件行 JSON 序列化（不含 zstd 压缩）
     /// 首次写入时打开日志与索引句柄。
     open_us: u128,
     /// 写帧并 flush。
@@ -95,18 +97,21 @@ pub(crate) struct AppendSegments {
     pub(crate) fsync_us: u128,
     /// 旁挂帧索引的条目写入。
     index_us: u128,
+    stat_us: u128, // 文件元数据核对（长度/修改时刻）
 }
 
 impl AppendSegments {
     fn summary(&self) -> String {
         format!(
-            "对齐={:.1}ms 编码={:.1}ms 打开={:.1}ms 写帧={:.1}ms fsync={:.1}ms 索引={:.1}ms",
+            "对齐={:.1}ms 编码={:.1}ms 序列化={:.1}ms 打开={:.1}ms 写帧={:.1}ms fsync={:.1}ms 索引={:.1}ms 元数据={:.1}ms",
             self.align_us as f64 / 1000.0,
             self.encode_us as f64 / 1000.0,
+            self.serialize_us as f64 / 1000.0,
             self.open_us as f64 / 1000.0,
             self.write_us as f64 / 1000.0,
             self.fsync_us as f64 / 1000.0,
-            self.index_us as f64 / 1000.0
+            self.index_us as f64 / 1000.0,
+            self.stat_us as f64 / 1000.0
         )
     }
 }
@@ -193,10 +198,12 @@ impl EventLogWriter {
         }
 
         let mut plain = Vec::new();
+        let serialize_started = std::time::Instant::now();
         for event in events {
             plain.extend_from_slice(&event.encode_line()?);
             plain.push(b'\n');
         }
+        self.segments.serialize_us += serialize_started.elapsed().as_micros();
         let encode_started = std::time::Instant::now();
         let frame = encode_frame(&plain)?;
         self.segments.encode_us += encode_started.elapsed().as_micros();
@@ -356,10 +363,7 @@ impl EventLogWriter {
         }
         self.bytes_len = before;
         self.index_bytes = index_before;
-        /*
-         * header 帧也被截掉了：下次写入必须重新补写。回滚到 0 之外的偏移说明 header
-         * 仍在，保持原状态即可。
-         */
+        // header 帧也被截掉了：回滚到 0 时下次写入必须重新补写；其他偏移说明 header 仍在。
         if before == 0 {
             self.header_written = false;
         }
@@ -522,10 +526,7 @@ impl EventLogWriter {
         self.release_lock();
         let elapsed_ms = started.elapsed().as_millis();
         if elapsed_ms >= SLOW_APPEND_MS {
-            /*
-             * 分段口径只说清楚「慢在多长时间、写了几帧」：等锁已在上一条里单独留痕，
-             * 这里再给出持锁内的总耗时，两者相减即写帧与对齐的净成本。
-             */
+            // 等锁已单独留痕；这里给出持锁总耗时与帧数，两者相减即写帧与对齐的净成本。
             axon_logger::warning(&format!(
                 "事件日志追加偏慢：log={} 持锁耗时={}ms 帧数={} 分段：{}",
                 self.path.display(),
@@ -543,14 +544,12 @@ impl EventLogWriter {
         expected_next: u64,
         events: &[RuntimeEventRecord],
     ) -> Result<u64, EventLogError> {
+        let stat_started = std::time::Instant::now();
         let metadata = std::fs::metadata(&self.path).ok();
         let actual_len = metadata.as_ref().map(|meta| meta.len()).unwrap_or(0);
         let actual_modified = metadata.as_ref().and_then(|meta| meta.modified().ok());
-        /*
-         * 三项判据缺一不可：长度发现追加，修改时刻发现「等长替换」（重写日志会改变
-         * 修改时刻），尾号发现控制面与文件的不同步。只看长度会让等长重写后的常驻
-         * 句柄继续写旧文件，且调用方拿到成功。
-         */
+        self.segments.stat_us += stat_started.elapsed().as_micros();
+        // 三项判据缺一不可：长度发现追加、修改时刻发现等长替换、尾号发现控制面与文件不同步。
         let length_changed = actual_len != self.bytes_len;
         let modification_changed = match (self.modified, actual_modified) {
             (Some(known), Some(actual)) => known != actual,
@@ -564,11 +563,10 @@ impl EventLogWriter {
         self.next_sequence = expected_next;
         let outcome = self.append_batch(events);
         if outcome.is_ok() {
-            self.modified = self
-                .file
-                .as_ref()
-                .and_then(|file| file.metadata().ok())
-                .and_then(|meta| meta.modified().ok());
+            let modified_started = std::time::Instant::now();
+            let meta = self.file.as_ref().and_then(|file| file.metadata().ok());
+            self.modified = meta.and_then(|meta| meta.modified().ok());
+            self.segments.stat_us += modified_started.elapsed().as_micros();
         }
         outcome
     }
@@ -620,11 +618,7 @@ impl EventLogWriter {
         self.header = header;
         self.header_written = true;
         self.bytes_len = repaired;
-        /*
-         * 无论接受还是拒绝，句柄都要反映磁盘上的真实尾号：拒绝路径上如果把它留在旧值，
-         * 下一次追加会因为「尾号不等」再走一遍对齐，并发冲突时就会反复付全量重建的代价，
-         * 表现为活锁。这里先落真实尾号，再由调用方按返回的错误重算并重试。
-         */
+        // 拒绝路径也先落真实尾号：否则下次追加会因尾号不等反复对齐，并发冲突下形成活锁。
         self.next_sequence = durable_next;
         self.modified = std::fs::metadata(&self.path)
             .ok()

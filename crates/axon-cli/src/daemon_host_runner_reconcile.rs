@@ -84,7 +84,6 @@ pub(crate) fn reconcile_stale_open_turns(runtime_root: &Path, now_ms: u64) -> us
             RepairOpenTurnsCommand {
                 thread_id: thread_id.clone(),
                 recorded_at_ms: now_ms,
-                known_next_sequence: Some(activation.next_sequence),
             },
         ) {
             Ok(TurnRepairOutcome::Repaired {

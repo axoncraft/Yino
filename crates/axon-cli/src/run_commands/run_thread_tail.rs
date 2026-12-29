@@ -73,7 +73,8 @@ pub(super) fn tail_view(
             if tail.records.is_empty() {
                 return Ok(None);
             }
-            Ok(Some(project_tail(&tail.records, tail.complete)))
+            let complete = tail.complete;
+            Ok(Some(project_tail(tail.records, complete)))
         }
         Err(error) => {
             axon_logger::warning(&format!(
@@ -85,85 +86,73 @@ pub(super) fn tail_view(
             if records.is_empty() {
                 return Ok(None);
             }
-            Ok(Some(project_tail(&records, true)))
+            Ok(Some(project_tail(records, true)))
         }
     }
 }
 
-fn project_tail(records: &[ThreadEventRecord], complete: bool) -> ThreadTailView {
+fn tail_turn(turn: axon_session::Turn, complete: bool) -> TailTurn {
+    let metadata = turn_metadata(&turn.token_usage_json);
+    TailTurn {
+        turn_id: turn.turn_id,
+        sequence: turn.sequence,
+        status: turn.status,
+        started_at_ms: turn.started_at_ms,
+        completed_at_ms: turn.completed_at_ms,
+        metadata,
+        history_items: turn.history_items,
+        complete,
+    }
+}
+
+fn project_tail(records: Vec<ThreadEventRecord>, complete: bool) -> ThreadTailView {
     let mut turns = Vec::<TailTurn>::new();
     for record in records {
-        match &record.event {
+        match record.event {
             ThreadEvent::TurnStarted { turn } => {
                 turns.retain(|existing| existing.turn_id != turn.turn_id);
-                turns.push(TailTurn {
-                    turn_id: turn.turn_id.clone(),
-                    sequence: turn.sequence,
-                    status: turn.status,
-                    started_at_ms: turn.started_at_ms,
-                    completed_at_ms: turn.completed_at_ms,
-                    metadata: turn_metadata(&turn.token_usage_json),
-                    history_items: turn.history_items.clone(),
-                    complete: true,
-                });
+                turns.push(tail_turn(turn, true));
             }
             ThreadEvent::TurnCompleted { turn } => {
                 if let Some(existing) = turns.iter_mut().find(|item| item.turn_id == turn.turn_id) {
                     existing.status = turn.status;
                     existing.completed_at_ms = turn.completed_at_ms;
                     existing.metadata = turn_metadata(&turn.token_usage_json);
-                    existing.history_items = turn.history_items.clone();
+                    existing.history_items = turn.history_items;
                 } else {
-                    turns.push(TailTurn {
-                        turn_id: turn.turn_id.clone(),
-                        sequence: turn.sequence,
-                        status: turn.status,
-                        started_at_ms: turn.started_at_ms,
-                        completed_at_ms: turn.completed_at_ms,
-                        metadata: turn_metadata(&turn.token_usage_json),
-                        history_items: turn.history_items.clone(),
-                        // 只有终态、没有起跑事件的轮次在尾部里是完整的：终态自带全量历史。
-                        complete: true,
-                    });
+                    // 只有终态、没有起跑事件的轮次在尾部里是完整的：终态自带全量历史。
+                    turns.push(tail_turn(turn, true));
                 }
             }
             ThreadEvent::TurnInterrupted { turn_id, .. } => {
-                if let Some(existing) = turns.iter_mut().find(|item| item.turn_id == *turn_id) {
+                if let Some(existing) = turns.iter_mut().find(|item| item.turn_id == turn_id) {
                     existing.status = axon_session::TurnStatus::Interrupted;
                 }
             }
             ThreadEvent::TurnFailed { turn_id, .. } => {
-                if let Some(existing) = turns.iter_mut().find(|item| item.turn_id == *turn_id) {
+                if let Some(existing) = turns.iter_mut().find(|item| item.turn_id == turn_id) {
                     existing.status = axon_session::TurnStatus::Failed;
                 }
             }
-            ThreadEvent::ThreadCheckpoint { detail } => {
+            ThreadEvent::ThreadCheckpoint { mut detail } => {
                 // checkpoint 是整条 thread 的权威快照：尾部一旦包含它，轮次就以它为准。
+                axon_session::domain::turn_normalize::normalize_thread_turns(&mut detail.turns);
                 turns = detail
                     .turns
-                    .iter()
-                    .map(|turn| TailTurn {
-                        turn_id: turn.turn_id.clone(),
-                        sequence: turn.sequence,
-                        status: turn.status,
-                        started_at_ms: turn.started_at_ms,
-                        completed_at_ms: turn.completed_at_ms,
-                        metadata: turn_metadata(&turn.token_usage_json),
-                        history_items: turn.history_items.clone(),
-                        complete: true,
-                    })
+                    .into_iter()
+                    .map(|turn| tail_turn(turn, true))
                     .collect();
             }
             ThreadEvent::TurnItemsAppended { turn_id, items } => {
-                if let Some(existing) = turns.iter_mut().find(|item| item.turn_id == *turn_id) {
+                if let Some(existing) = turns.iter_mut().find(|item| item.turn_id == turn_id) {
                     for item in items {
                         match existing
                             .history_items
                             .iter_mut()
-                            .find(|current| current.identity() == item.identity())
+                            .position(|current| current.identity() == item.identity())
                         {
-                            Some(current) => *current = item.clone(),
-                            None => existing.history_items.push(item.clone()),
+                            Some(position) => existing.history_items[position] = item,
+                            None => existing.history_items.push(item),
                         }
                     }
                 }
@@ -183,17 +172,17 @@ fn project_tail(records: &[ThreadEventRecord], complete: bool) -> ThreadTailView
                     .find(|item| {
                         item.metadata
                             .as_ref()
-                            .is_some_and(|meta| meta.assistant_part_id == *assistant_part_id)
+                            .is_some_and(|meta| meta.assistant_part_id == assistant_part_id)
                     })
                     .and_then(|item| item.metadata.as_mut())
                 else {
                     continue;
                 };
                 if let Some(notice) = notice {
-                    metadata.reflection_notice = Some(notice.clone());
+                    metadata.reflection_notice = Some(notice);
                 }
                 if !affect_sequence.is_empty() {
-                    metadata.affect_sequence = affect_sequence.clone();
+                    metadata.affect_sequence = affect_sequence;
                 }
             }
             _ => {}
@@ -333,7 +322,8 @@ pub(super) fn active_turn_items(
     if tail.records.is_empty() {
         return Ok(None);
     }
-    let view = project_tail(&tail.records, tail.complete);
+    let complete = tail.complete;
+    let view = project_tail(tail.records, complete);
     let Some(turn) = view.turns.iter().find(|turn| turn.turn_id == turn_id) else {
         return Ok(None);
     };
@@ -341,4 +331,70 @@ pub(super) fn active_turn_items(
         return Ok(None);
     }
     Ok(Some(turn.history_items.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axon_session::{
+        Thread, ThreadDetail, ThreadSettings, ThreadSource, ThreadStatus, Turn, TurnStatus,
+    };
+    use std::collections::BTreeSet;
+
+    fn checkpoint_record(turns: Vec<Turn>) -> ThreadEventRecord {
+        ThreadEventRecord {
+            schema_version: axon_session::THREAD_EVENT_SCHEMA_VERSION,
+            thread_id: "thread-tail".to_owned(),
+            sequence: 2,
+            recorded_at_ms: 2,
+            event: ThreadEvent::ThreadCheckpoint {
+                detail: ThreadDetail {
+                    thread: Thread {
+                        thread_id: "thread-tail".to_owned(),
+                        session_root_id: "thread-tail".to_owned(),
+                        parent_thread_id: None,
+                        forked_from_thread_id: None,
+                        name: None,
+                        status: ThreadStatus::Idle,
+                        source: ThreadSource::CliRun,
+                        ephemeral: false,
+                        settings: ThreadSettings {
+                            cwd: ".".to_owned(),
+                            provider: "local".to_owned(),
+                            model: "small".to_owned(),
+                            selected_skill_name: None,
+                        },
+                        child_origin: None,
+                        created_at_ms: 1,
+                        updated_at_ms: 2,
+                        archived_at_ms: None,
+                    },
+                    turns,
+                    compacted_history: None,
+                    folded_tool_call_ids: BTreeSet::new(),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn checkpoint_duplicate_turns_are_normalized_in_tail_projection() {
+        let terminal = Turn {
+            turn_id: "turn-1".to_owned(),
+            sequence: 0,
+            status: TurnStatus::Interrupted,
+            history_items: Vec::new(),
+            token_usage_json: None,
+            started_at_ms: 10,
+            completed_at_ms: None,
+            interrupted_at_ms: Some(20),
+            failure: None,
+        };
+        let mut stale = terminal.clone();
+        stale.status = TurnStatus::Active;
+        stale.interrupted_at_ms = None;
+        let view = project_tail(vec![checkpoint_record(vec![terminal, stale])], true);
+        assert_eq!(view.turns.len(), 1);
+        assert_eq!(view.turns[0].status, TurnStatus::Interrupted);
+    }
 }

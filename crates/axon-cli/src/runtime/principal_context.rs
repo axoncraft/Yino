@@ -4,6 +4,7 @@ use std::{
     fs,
     io::Write as _,
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 
 use axon_domain::{AXON_OWNER_ID_PREFIX, AxonOwnerId, RunPrincipalContext};
@@ -70,16 +71,67 @@ fn owner_identity_path(axon_root: &Path) -> PathBuf {
         .join(OWNER_IDENTITY_FILE)
 }
 
+/// 本机 owner 身份文件缓存：按路径、长度与修改时刻失效，避免每轮重复读盘与解析。
+struct CachedOwnerIdentity {
+    path: PathBuf,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    owner_id: String,
+}
+
+static OWNER_IDENTITY_CACHE: OnceLock<Mutex<Option<CachedOwnerIdentity>>> = OnceLock::new();
+
+fn owner_identity_cache() -> &'static Mutex<Option<CachedOwnerIdentity>> {
+    OWNER_IDENTITY_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn clear_owner_identity_cache(path: &Path) {
+    if let Ok(mut cache) = owner_identity_cache().lock()
+        && cache.as_ref().is_some_and(|cached| cached.path == path)
+    {
+        *cache = None;
+    }
+}
+
 fn read_owner_identity(path: &Path) -> Result<Option<String>, String> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            clear_owner_identity_cache(path);
+            return Ok(None);
+        }
+        Err(error) => return Err(format!("读取 Axon owner identity 失败：{error}")),
+    };
+    let len = metadata.len();
+    let modified = metadata.modified().ok();
+    if let Ok(cache) = owner_identity_cache().lock()
+        && let Some(cached) = cache.as_ref()
+        && cached.path == path
+        && cached.len == len
+        && cached.modified == modified
+    {
+        return Ok(Some(cached.owner_id.clone()));
+    }
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            clear_owner_identity_cache(path);
+            return Ok(None);
+        }
         Err(error) => return Err(format!("读取 Axon owner identity 失败：{error}")),
     };
     let identity: OwnerIdentityFile = serde_json::from_slice(&bytes)
         .map_err(|error| format!("解析 Axon owner identity 失败：{error}"))?;
     if identity.schema_version != OWNER_IDENTITY_SCHEMA_VERSION {
         return Err("Axon owner identity schema 版本无效".to_owned());
+    }
+    if let Ok(mut cache) = owner_identity_cache().lock() {
+        *cache = Some(CachedOwnerIdentity {
+            path: path.to_path_buf(),
+            len,
+            modified,
+            owner_id: identity.owner_id.clone(),
+        });
     }
     Ok(Some(identity.owner_id))
 }
@@ -166,6 +218,40 @@ mod tests {
         assert_eq!(
             principal.owner_id.as_str(),
             "owner_550e8400-e29b-41d4-a716-446655440000"
+        );
+    }
+
+    #[test]
+    fn owner_identity_cache_invalidates_when_file_changes() {
+        let root = axon_test_support::test_temp_dir();
+        let identity_dir = root.path().join(OWNER_IDENTITY_DIRECTORY);
+        fs::create_dir_all(&identity_dir).unwrap();
+        let path = identity_dir.join(OWNER_IDENTITY_FILE);
+        fs::write(
+            &path,
+            r#"{"schemaVersion":1,"ownerId":"owner_550e8400-e29b-41d4-a716-446655440000"}"#,
+        )
+        .unwrap();
+        let first = load_run_principal(root.path(), "cli")
+            .expect("首次加载")
+            .expect("身份应存在");
+        assert_eq!(
+            first.owner_id.as_str(),
+            "owner_550e8400-e29b-41d4-a716-446655440000"
+        );
+
+        fs::write(
+            &path,
+            r#"{ "schemaVersion": 1, "ownerId": "owner_11111111-2222-3333-4444-555555555555" }"#,
+        )
+        .unwrap();
+        let second = load_run_principal(root.path(), "cli")
+            .expect("再次加载")
+            .expect("身份应存在");
+        assert_eq!(
+            second.owner_id.as_str(),
+            "owner_11111111-2222-3333-4444-555555555555",
+            "身份文件改写后下一次读取必须生效"
         );
     }
 

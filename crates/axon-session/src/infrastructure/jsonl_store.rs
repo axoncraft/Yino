@@ -365,6 +365,42 @@ impl JsonlThreadEventStore {
         }
         bytes
     }
+
+    /// 取最后一条非空事件行的 `sequence`，不解压外置正文。
+    ///
+    /// 写路径只需要核对尾部序号；整份 `parse_lines` 会把 125MB 级检查点正文重新解压解析，
+    /// 低频的序号校验因此从 O(全文) 降为 O(尾行)。
+    fn last_line_sequence(lines: &[Vec<u8>]) -> Result<u64, String> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct LineHeader {
+            #[serde(default)]
+            schema_version: Option<u32>,
+            #[serde(default)]
+            sequence: Option<u64>,
+        }
+
+        let Some(last) = lines.iter().rev().find_map(|line| {
+            let trimmed = line.strip_suffix(b"\r").unwrap_or(line);
+            (!trimmed.is_empty()).then_some(trimmed)
+        }) else {
+            return Ok(0);
+        };
+        let header = serde_json::from_slice::<LineHeader>(last)
+            .map_err(|error| format!("thread 事件行无效：{error}"))?;
+        let schema_version = header
+            .schema_version
+            .ok_or_else(|| "thread 事件行缺少 schema 版本".to_owned())?;
+        if schema_version != THREAD_EVENT_SCHEMA_VERSION {
+            return Err(format!(
+                "thread 事件行 schema 不兼容：expected={} actual={schema_version}",
+                THREAD_EVENT_SCHEMA_VERSION
+            ));
+        }
+        header
+            .sequence
+            .ok_or_else(|| "thread 事件行缺少序号".to_owned())
+    }
 }
 
 impl ThreadEventStore for JsonlThreadEventStore {
@@ -397,9 +433,7 @@ impl ThreadEventStore for JsonlThreadEventStore {
         let mut conflict = None;
         let written = SHARD_STORE
             .append_with(logical, |lines| {
-                let current =
-                    Self::parse_lines(root, &Self::join_lines(lines)).map_err(std::io::Error::other)?;
-                let actual = current.last().map_or(0, |event| event.sequence);
+                let actual = Self::last_line_sequence(lines).map_err(std::io::Error::other)?;
                 if actual != expected_sequence {
                     conflict = Some((expected_sequence, actual));
                     return Err(std::io::Error::new(
@@ -457,10 +491,8 @@ impl ThreadEventStore for JsonlThreadEventStore {
         let logical = Self::thread_logical_path(root, &checkpoint.thread_id);
         SHARD_STORE
             .rewrite_with(logical, |lines| {
-                let bytes = Self::join_lines(lines);
-                let current = Self::parse_lines(root, &bytes)
-                    .map_err(std::io::Error::other)?;
-                let current_sequence = current.last().map_or(0, |record| record.sequence);
+                let current_sequence =
+                    Self::last_line_sequence(lines).map_err(std::io::Error::other)?;
                 if current_sequence != expected_sequence {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,

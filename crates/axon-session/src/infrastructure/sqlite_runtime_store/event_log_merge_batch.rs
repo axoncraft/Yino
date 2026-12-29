@@ -31,6 +31,8 @@ use crate::ports::RuntimeStoreError;
 
 /// 序号分配偏慢的观测阈值。
 const SLOW_ALLOCATE_MS: u128 = 100;
+/// 整批提交偏慢的观测阈值：与单点阈值同口径，便于把锁等待、事务、追加、投影放在一起归因。
+const SLOW_COMMIT_MS: u128 = 100;
 /// 写门排队导致租约在续租线程两次唤醒之间刚好过期时，在提交事务内自愈续租的短窗口。
 /// 正常续租线程随后仍会按完整 `lease_duration_ms` 续期；token 与 running 状态依旧强制校验。
 const LEASE_SELF_HEAL_EXTEND_MS: u64 = 2_000;
@@ -102,15 +104,35 @@ fn write_bucket(jobs: Vec<Job>) {
         }
         return;
     }
+    let batch_started = Instant::now();
+    /*
+     * 来源渠道查询只读控制面、不依赖序号，放在会话锁外：锁内越短，同会话的其它写入口
+     * 越不会被一次慢磁盘拖住。
+     */
+    let columns: Vec<Option<String>> = jobs
+        .iter()
+        .map(|job| job.interaction_column().map(str::to_owned))
+        .collect();
+    let channels_started = Instant::now();
+    let channels = match origin_channels(&store, &columns) {
+        Ok(channels) => channels,
+        Err(error) => {
+            publish_error(&jobs, &error);
+            return;
+        }
+    };
+    let channels_ms = channels_started.elapsed().as_millis();
     /*
      * 分配序号与落盘仍在同一把会话锁内完成：领导线程持锁做完两步，其它写入口
      * （`write_events_at_locked` / `write_records_locked`）持同一把锁，因此不会出现
      * 「两个写者按相反顺序落盘、后落盘的一方撞上序号与文件尾不一致」的旧故障。
      */
     let write_lock = store.event_log_write_lock(&session_id);
+    let lock_wait_started = Instant::now();
     let write_guard = write_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lock_wait_ms = lock_wait_started.elapsed().as_millis();
     projection_watermark::detect_log_rewrite(&store, &session_id);
 
     // 阶段 1：一个控制面事务给整批帧分配连续序号。fence 与租约都按本批最晚的时刻校验。
@@ -125,12 +147,17 @@ fn write_bucket(jobs: Vec<Job>) {
      * 混进来会把「等锁重试」误报成「事务慢」，让这条指标无法归因。
      */
     let mut last_attempt_ms: Option<u128> = None;
+    let mut allocate_attempts_ms: u128 = 0;
+    let allocate_started = Instant::now();
     let allocated = with_busy_retry(|| {
         let started = Instant::now();
         let outcome = allocate(&store, &session_id, &host, frames, checked_at_ms, &leases);
-        last_attempt_ms = Some(started.elapsed().as_millis());
+        let elapsed_ms = started.elapsed().as_millis();
+        last_attempt_ms = Some(elapsed_ms);
+        allocate_attempts_ms = allocate_attempts_ms.saturating_add(elapsed_ms);
         outcome
     });
+    let allocate_wall_ms = allocate_started.elapsed().as_millis();
     let (start, end) = match allocated {
         Ok(range) => range,
         Err(error) => {
@@ -150,18 +177,6 @@ fn write_bucket(jobs: Vec<Job>) {
     }
 
     // 阶段 2：按请求切号段，构造事件面记录（重排前的分配号段要留一份，供投影水位判定）。
-    let columns: Vec<Option<String>> = jobs
-        .iter()
-        .map(|job| job.interaction_column().map(str::to_owned))
-        .collect();
-    let channels = match origin_channels(&store, &columns) {
-        Ok(channels) => channels,
-        Err(error) => {
-            drop(write_guard);
-            publish_error(&jobs, &error);
-            return;
-        }
-    };
     let mut records: Vec<Vec<SessionEventRecord>> = Vec::with_capacity(jobs.len());
     let mut allocated_starts: Vec<u64> = Vec::with_capacity(jobs.len());
     let mut cursor = start;
@@ -193,6 +208,7 @@ fn write_bucket(jobs: Vec<Job>) {
     }
 
     // 阶段 3：整批一次追加。失败按既有补偿逻辑回退水位，再由调用方决定重试。
+    let append_started = Instant::now();
     if let Err(error) = write_failure::append_preallocated(
         &store,
         &session_id,
@@ -204,8 +220,10 @@ fn write_bucket(jobs: Vec<Job>) {
         publish_error(&jobs, &error);
         return;
     }
+    let append_ms = append_started.elapsed().as_millis();
 
     // 阶段 4：回填落盘序号，逐请求投递投影并交回结果。
+    let project_started = Instant::now();
     record_write_batch();
     let mut offset = 0usize;
     for (index, job) in jobs.iter().enumerate() {
@@ -237,6 +255,18 @@ fn write_bucket(jobs: Vec<Job>) {
         let landed = std::mem::take(batch);
         job.ticket.publish(Ok(landed));
     }
+    let project_ms = project_started.elapsed().as_millis();
+    drop(write_guard);
+    let total_ms = batch_started.elapsed().as_millis();
+    if total_ms >= SLOW_COMMIT_MS {
+        axon_logger::warning(&format!(
+            "事件日志批提交偏慢：session={} 帧数={frames} 请求数={} 等会话锁={lock_wait_ms}ms 分配事务={allocate_attempts_ms}ms 重试等待={}ms 渠道查询={channels_ms}ms 追加={append_ms}ms 投影投递={project_ms}ms 总计={total_ms}ms 排队帧数={}",
+            session_id.as_str(),
+            jobs.len(),
+            allocate_wall_ms.saturating_sub(allocate_attempts_ms),
+            PENDING_FRAMES.load(Ordering::Relaxed)
+        ));
+    }
     FLUSHES.fetch_add(1, Ordering::Relaxed);
     FRAMES_WRITTEN.fetch_add(u64::try_from(frames).unwrap_or(u64::MAX), Ordering::Relaxed);
     if frames > 1 {
@@ -250,7 +280,6 @@ fn write_bucket(jobs: Vec<Job>) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push((session_id.as_str().to_owned(), frames));
-    drop(write_guard);
 }
 
 /// 记一次事件面提交：WAL 回写线程按这个计数判断攒够了没有。

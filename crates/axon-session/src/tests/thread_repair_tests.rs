@@ -5,8 +5,8 @@
 
 use super::{TargetThreadOnlyStore, root, settings, turn};
 use crate::{
-    JsonlThreadEventStore, StartThreadCommand, ThreadEvent, ThreadEventRecord,
-    ThreadEventStore as _, ThreadService, ThreadSource, TurnStatus,
+    CompactThreadCommand, JsonlThreadEventStore, StartThreadCommand, ThreadCompaction, ThreadEvent,
+    ThreadEventRecord, ThreadEventStore as _, ThreadService, ThreadSource, TurnStatus,
 };
 
 /// 端到端：真实 JSONL 存储上把崩溃遗留的 Active 尾轮收口成中断，并解除激活。
@@ -41,7 +41,6 @@ fn repair_open_turns_closes_a_crashed_tail_turn_on_real_storage() {
             crate::RepairOpenTurnsCommand {
                 thread_id: "thread".to_owned(),
                 recorded_at_ms: 200,
-                known_next_sequence: None,
             },
         )
         .unwrap();
@@ -134,7 +133,6 @@ fn repair_open_turns_closes_residual_under_a_settled_tail() {
             crate::RepairOpenTurnsCommand {
                 thread_id: "thread".to_owned(),
                 recorded_at_ms: 300,
-                known_next_sequence: None,
             },
         )
         .unwrap();
@@ -165,7 +163,6 @@ fn repair_open_turns_is_zero_write_when_history_is_balanced() {
             crate::RepairOpenTurnsCommand {
                 thread_id: "thread-1".to_owned(),
                 recorded_at_ms: 1,
-                known_next_sequence: None,
             },
         )
         .expect("已平衡的历史不该报错");
@@ -222,5 +219,161 @@ fn append_at_expected_sequence_reports_structured_sequence_conflict() {
     assert_eq!(
         error.to_string(),
         "thread event sequence conflict: expected=0 actual=1"
+    );
+}
+
+/// 历史遗留的重复轮次检查点（同一 turn_id 同时有 interrupted 与旧 active）：
+/// 投影唯一化且终态优先，激活不再误判，修复保持幂等零写入。
+#[test]
+fn duplicate_checkpoint_turns_are_normalized_and_repair_is_idempotent() {
+    let root = root("jsonl-turn-repair-duplicate-checkpoint");
+    let service = ThreadService::new(JsonlThreadEventStore);
+    service
+        .start_thread(
+            &root,
+            StartThreadCommand {
+                thread_id: "thread".to_owned(),
+                session_root_id: "thread".to_owned(),
+                parent_thread_id: None,
+                forked_from_thread_id: None,
+                source: ThreadSource::CliRun,
+                ephemeral: false,
+                settings: settings(),
+                created_at_ms: 100,
+                turn: turn("crashed", 0, TurnStatus::Interrupted),
+            },
+        )
+        .unwrap();
+    let mut detail = service.read_thread(&root, "thread").unwrap();
+    // 模拟旧检查点：同一轮次先是一条 interrupted，又被旧快照追加了一条 active。
+    detail.turns[0].status = TurnStatus::Interrupted;
+    detail.turns[0].interrupted_at_ms = Some(150);
+    let mut stale = detail.turns[0].clone();
+    stale.status = TurnStatus::Active;
+    stale.interrupted_at_ms = None;
+    detail.turns.push(stale);
+    JsonlThreadEventStore
+        .append(
+            &root,
+            &ThreadEventRecord {
+                schema_version: crate::application::THREAD_EVENT_SCHEMA_VERSION,
+                thread_id: "thread".to_owned(),
+                sequence: 2,
+                recorded_at_ms: 200,
+                event: ThreadEvent::ThreadCheckpoint { detail },
+            },
+        )
+        .unwrap();
+
+    let projected = service.read_thread(&root, "thread").unwrap();
+    assert_eq!(projected.turns.len(), 1, "重复 turn_id 必须唯一化");
+    assert_eq!(
+        projected.turns[0].status,
+        TurnStatus::Interrupted,
+        "终态必须压过旧 active 副本"
+    );
+    assert!(
+        service
+            .read_thread_activation(&root, "thread")
+            .unwrap()
+            .active_turn_id
+            .is_none(),
+        "残留的旧 active 副本不得被算作未收口"
+    );
+
+    let before = JsonlThreadEventStore
+        .read_thread(&root, "thread")
+        .unwrap()
+        .len();
+    for round in 0..2 {
+        let outcome = service
+            .repair_open_turns(
+                &root,
+                crate::RepairOpenTurnsCommand {
+                    thread_id: "thread".to_owned(),
+                    recorded_at_ms: 300 + round,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            outcome,
+            crate::TurnRepairOutcome::Balanced,
+            "第 {round} 轮应判定已平衡"
+        );
+    }
+    let after = JsonlThreadEventStore
+        .read_thread(&root, "thread")
+        .unwrap()
+        .len();
+    assert_eq!(after, before, "已平衡的重复检查点不得再追加收口事件");
+
+    // 下次压缩写出的检查点也必须只带唯一轮次。
+    service
+        .compact_thread(
+            &root,
+            CompactThreadCommand {
+                thread_id: "thread".to_owned(),
+                recorded_at_ms: 400,
+                expected_sequence: 2,
+                compaction: ThreadCompaction {
+                    history_json: "[]".to_owned(),
+                    through_sequence: 0,
+                    checkpoint_text: "摘要".to_owned(),
+                    recorded_at_ms: 400,
+                    boundary: None,
+                },
+            },
+        )
+        .unwrap();
+    let records = JsonlThreadEventStore.read_thread(&root, "thread").unwrap();
+    let ThreadEvent::ThreadCheckpoint { detail } = &records.last().expect("应有检查点").event
+    else {
+        panic!("压缩后最后一条必须是检查点");
+    };
+    assert_eq!(detail.turns.len(), 1, "写入的检查点不得再带重复轮次");
+}
+
+/// 修复返回值直接携带更新后的投影，调用方不必再全量重读一次线程。
+#[test]
+fn repair_with_detail_returns_updated_projection() {
+    let root = root("jsonl-turn-repair-detail");
+    let service = ThreadService::new(JsonlThreadEventStore);
+    service
+        .start_thread(
+            &root,
+            StartThreadCommand {
+                thread_id: "thread".to_owned(),
+                session_root_id: "thread".to_owned(),
+                parent_thread_id: None,
+                forked_from_thread_id: None,
+                source: ThreadSource::CliRun,
+                ephemeral: false,
+                settings: settings(),
+                created_at_ms: 100,
+                turn: turn("crashed", 0, TurnStatus::Active),
+            },
+        )
+        .unwrap();
+
+    let (outcome, detail) = service
+        .repair_open_turns_with_detail(
+            &root,
+            crate::RepairOpenTurnsCommand {
+                thread_id: "thread".to_owned(),
+                recorded_at_ms: 200,
+            },
+        )
+        .unwrap();
+    let crate::TurnRepairOutcome::Repaired { turn_ids, .. } = outcome else {
+        panic!("应真的收口：{outcome:?}");
+    };
+    assert_eq!(turn_ids, vec!["crashed".to_owned()]);
+    let detail = detail.expect("修复后应返回更新后的投影");
+    assert_eq!(detail.turns[0].status, TurnStatus::Interrupted);
+    assert_eq!(detail.turns[0].interrupted_at_ms, Some(200));
+    assert_eq!(
+        detail,
+        service.read_thread(&root, "thread").unwrap(),
+        "内存投影必须与磁盘重读结果一致"
     );
 }

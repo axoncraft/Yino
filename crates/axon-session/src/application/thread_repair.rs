@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::THREAD_EVENT_SCHEMA_VERSION;
 use super::thread_service::{InterruptTurnCommand, ThreadService};
-use crate::domain::{ThreadEvent, ThreadEventRecord};
+use crate::domain::{ThreadDetail, ThreadEvent, ThreadEventRecord, ThreadHistoryItem};
 use crate::ports::ThreadEventStore;
 
 /// 修复未收口轮次的命令。
@@ -20,11 +20,6 @@ pub struct RepairOpenTurnsCommand {
     pub thread_id: String,
     /// 记录时间。
     pub recorded_at_ms: u64,
-    /// 调用方已经读到的下一个可用序号。
-    ///
-    /// 给出时省掉一次反向扫日志（真实数据上均值数 MB）：`mirror_session_started` 这类
-    /// 调用方本来就持有激活快照，再读一遍纯属浪费。留空则自行读取。
-    pub known_next_sequence: Option<u64>,
 }
 
 /// 修复结果。
@@ -119,44 +114,90 @@ where
         root: &Path,
         command: RepairOpenTurnsCommand,
     ) -> Result<TurnRepairOutcome, String> {
-        // 先看激活快照：没有 active 就是平衡，不必付一次全量读的代价。
-        let activation = self
-            .store
-            .read_thread_activation(root, &command.thread_id)?;
-        if activation.active_turn_id.is_none() {
-            return Ok(TurnRepairOutcome::Balanced);
+        self.repair_open_turns_with_detail(root, command)
+            .map(|(outcome, _)| outcome)
+    }
+
+    /// 同 [`Self::repair_open_turns`]，并把本次读取到的投影一并返回。
+    ///
+    /// 第二项无论是否发生写入都带回本次读取的投影（修复写入已按同一投影规则套用），
+    /// 调用方无需为了拿到最新状态再付一次全量重读；线程不存在且没有未完成写入时为
+    /// `None`。追加的期望序号直接取本次读取末尾序号 + 1，避免读后再取快照被并发写插队。
+    pub fn repair_open_turns_with_detail(
+        &self,
+        root: &Path,
+        command: RepairOpenTurnsCommand,
+    ) -> Result<(TurnRepairOutcome, Option<ThreadDetail>), String> {
+        let events = self.store.read_thread(root, &command.thread_id)?;
+        if events.is_empty() {
+            if self.store.has_unfinished_write(root, &command.thread_id) {
+                return Err(format!(
+                    "thread {} 存在无法清理的未完成重写",
+                    command.thread_id
+                ));
+            }
+            return Ok((TurnRepairOutcome::Balanced, None));
         }
-        let detail = self.read_thread(root, &command.thread_id)?;
+        let tail_sequence = events
+            .iter()
+            .map(|record| record.sequence)
+            .max()
+            .unwrap_or(0);
+        let mut detail = super::project_threads(&events)
+            .into_iter()
+            .find(|detail| detail.thread.thread_id.as_str() == command.thread_id.as_str())
+            .ok_or_else(|| format!("未找到 thread：{}", command.thread_id))?;
         let open = crate::domain::turn_repair::open_turns(&detail.turns);
         if open.is_empty() {
-            return Ok(TurnRepairOutcome::Balanced);
+            return Ok((TurnRepairOutcome::Balanced, Some(detail)));
         }
-        let mut next_sequence = command
-            .known_next_sequence
-            .unwrap_or(activation.next_sequence);
+        let mut next_sequence = tail_sequence.saturating_add(1);
         let mut turn_ids = Vec::with_capacity(open.len());
         let mut synthetic_results = 0_usize;
+        let mut closed: Vec<(String, Vec<ThreadHistoryItem>)> = Vec::with_capacity(open.len());
         for turn in open {
             let synthetic = crate::domain::turn_repair::synthetic_tool_results(turn);
             synthetic_results += synthetic.len();
             // 走带序号校验的追加：收口与「用户重新开始一轮」可能并发，普通追加会让两条
             // 记录落成同一序号，投影时同时生效，反而制造出两个 active 轮。
+            let turn_id = turn.turn_id.clone();
             self.append_with_expected_sequence(
                 root,
                 &command.thread_id,
                 next_sequence,
                 command.recorded_at_ms,
                 ThreadEvent::TurnInterrupted {
-                    turn_id: turn.turn_id.clone(),
-                    appended_items: synthetic,
+                    turn_id: turn_id.clone(),
+                    appended_items: synthetic.clone(),
                 },
             )?;
             next_sequence = next_sequence.saturating_add(1);
-            turn_ids.push(turn.turn_id.clone());
+            turn_ids.push(turn_id.clone());
+            closed.push((turn_id, synthetic));
         }
-        Ok(TurnRepairOutcome::Repaired {
-            turn_ids,
-            synthetic_results,
-        })
+        // 磁盘上的新状态由投影规则推出；这里用同一套规则把收口结果套到内存投影上，
+        // 保证返回的 detail 与重新全量读盘得到的完全一致。
+        for (turn_id, synthetic) in &closed {
+            for turn in detail
+                .turns
+                .iter_mut()
+                .filter(|turn| &turn.turn_id == turn_id)
+            {
+                crate::domain::turn_normalize::apply_turn_interrupted(
+                    turn,
+                    command.recorded_at_ms,
+                    synthetic,
+                );
+            }
+        }
+        detail.thread.status = crate::domain::ThreadStatus::Idle;
+        detail.thread.updated_at_ms = command.recorded_at_ms;
+        Ok((
+            TurnRepairOutcome::Repaired {
+                turn_ids,
+                synthetic_results,
+            },
+            Some(detail),
+        ))
     }
 }

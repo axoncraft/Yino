@@ -187,23 +187,164 @@ impl JsonlThreadEventStore {
 pub(crate) fn activation_settled(reverse_records: &[ThreadEventRecord]) -> bool {
     use crate::domain::{ThreadEvent, TurnStatus};
     let mut pending = 0_i64;
+    let mut saw_boundary = false;
     for record in reverse_records {
+        let mut boundary = false;
         match &record.event {
             ThreadEvent::ThreadStarted { .. } | ThreadEvent::ThreadCheckpoint { .. } => {
-                return pending <= 0;
+                // 线程起点与检查点自带完整状态边界，其后的记录按顺序叠加即可收敛，
+                // 不必再往前回扫（否则检查点后带收口事件时会被迫退化成全量读）。
+                return true;
             }
-            ThreadEvent::TurnStarted { .. } => pending -= 1,
+            ThreadEvent::TurnStarted { .. } => {
+                pending -= 1;
+                boundary = true;
+            }
             ThreadEvent::TurnCompleted { turn } => {
-                if turn.status != TurnStatus::Active {
+                if turn.status == TurnStatus::Active {
+                    pending -= 1;
+                } else {
                     pending += 1;
                 }
+                boundary = true;
             }
-            ThreadEvent::TurnFailed { .. } | ThreadEvent::TurnInterrupted { .. } => pending += 1,
+            ThreadEvent::TurnFailed { .. } | ThreadEvent::TurnInterrupted { .. } => {
+                pending += 1;
+                boundary = true;
+            }
             _ => {}
         }
-        if pending <= 0 {
+        // 只在轮次边界上才允许提前收口：尾部的 items 追加、命名等记录本身不能证明
+        // 「前面没有未收口轮次」，在它们上面停下会漏掉跨分片的活动轮次。
+        if boundary {
+            saw_boundary = true;
+        }
+        if boundary && pending <= 0 {
             return true;
         }
     }
-    pending <= 0
+    saw_boundary && pending <= 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::activation_settled;
+    use crate::domain::{
+        ThreadEvent, ThreadEventRecord, ThreadSettings, ThreadSource, Turn, TurnStatus,
+    };
+
+    fn record(sequence: u64, event: ThreadEvent) -> ThreadEventRecord {
+        ThreadEventRecord {
+            schema_version: crate::application::THREAD_EVENT_SCHEMA_VERSION,
+            thread_id: "thread-tail-test".to_owned(),
+            sequence,
+            recorded_at_ms: sequence,
+            event,
+        }
+    }
+
+    fn active_turn(sequence: u64) -> ThreadEventRecord {
+        record(
+            sequence,
+            ThreadEvent::TurnStarted {
+                turn: Turn {
+                    turn_id: "turn-1".to_owned(),
+                    sequence: 0,
+                    status: TurnStatus::Active,
+                    history_items: Vec::new(),
+                    token_usage_json: None,
+                    started_at_ms: sequence,
+                    completed_at_ms: None,
+                    interrupted_at_ms: None,
+                    failure: None,
+                },
+            },
+        )
+    }
+
+    fn interrupted(sequence: u64) -> ThreadEventRecord {
+        record(
+            sequence,
+            ThreadEvent::TurnInterrupted {
+                turn_id: "turn-1".to_owned(),
+                appended_items: Vec::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn tail_without_turn_boundary_never_settles_early() {
+        // 尾部只有命名等非轮次记录时，不能证明前面没有跨分片的活动轮次。
+        let reverse = vec![record(3, ThreadEvent::ThreadNamed { name: None })];
+        assert!(!activation_settled(&reverse));
+    }
+
+    #[test]
+    fn started_anchor_settles_even_with_trailing_terminal() {
+        let anchor = record(
+            0,
+            ThreadEvent::ThreadStarted {
+                session_root_id: "thread-tail-test".to_owned(),
+                parent_thread_id: None,
+                forked_from_thread_id: None,
+                source: ThreadSource::CliRun,
+                ephemeral: false,
+                settings: ThreadSettings {
+                    cwd: ".".to_owned(),
+                    provider: "local".to_owned(),
+                    model: "small".to_owned(),
+                    selected_skill_name: None,
+                },
+            },
+        );
+        let reverse = vec![interrupted(2), active_turn(1), anchor];
+        assert!(activation_settled(&reverse), "遇到线程起点即可收敛");
+    }
+
+    #[test]
+    fn start_and_terminal_pair_settles_without_full_scan() {
+        let reverse = vec![interrupted(2), active_turn(1)];
+        assert!(activation_settled(&reverse));
+        let newest_active = vec![active_turn(3)];
+        assert!(activation_settled(&newest_active));
+    }
+
+    #[test]
+    fn checkpoint_settles_even_after_unmatched_terminal() {
+        let checkpoint = record(
+            1,
+            ThreadEvent::ThreadCheckpoint {
+                detail: crate::domain::ThreadDetail {
+                    thread: crate::domain::Thread {
+                        thread_id: "thread-tail-test".to_owned(),
+                        session_root_id: "thread-tail-test".to_owned(),
+                        parent_thread_id: None,
+                        forked_from_thread_id: None,
+                        name: None,
+                        status: crate::domain::ThreadStatus::Idle,
+                        source: ThreadSource::CliRun,
+                        ephemeral: false,
+                        settings: ThreadSettings {
+                            cwd: ".".to_owned(),
+                            provider: "local".to_owned(),
+                            model: "small".to_owned(),
+                            selected_skill_name: None,
+                        },
+                        child_origin: None,
+                        created_at_ms: 0,
+                        updated_at_ms: 0,
+                        archived_at_ms: None,
+                    },
+                    turns: Vec::new(),
+                    compacted_history: None,
+                    folded_tool_call_ids: std::collections::BTreeSet::new(),
+                },
+            },
+        );
+        let reverse = vec![interrupted(2), checkpoint];
+        assert!(
+            activation_settled(&reverse),
+            "检查点自带完整状态，后面的收口事件无需再回扫更早分片"
+        );
+    }
 }

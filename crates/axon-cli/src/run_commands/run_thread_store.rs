@@ -239,6 +239,7 @@ pub(super) fn mirror_session_started(
     let turn_id = turn_from_record(record, 0)?.turn_id;
 
     let activation = service.read_thread_activation(&root, &record.thread_id)?;
+    let mut repaired_detail: Option<ThreadDetail> = None;
     if activation.exists {
         // 崩溃重启续跑：同一 turn 已存在就复用，并先把它改回 Active（否则完成写不进终态）。
         let reused = activation.active_turn_id.as_deref() == Some(turn_id.as_str())
@@ -268,28 +269,32 @@ pub(super) fn mirror_session_started(
         // 收口的是**全部**残留而不是尾部一条：只修尾部时，历史上更早留下的 Active 会
         // 一直占着激活槽，而 `start_turn` 只看「有没有 active」，会话就此永久卡死。
         //
-        // 走 repair_open_turns 而不是 interrupt_turn：前者会把崩溃时半截的工具调用
+        // 走修复入口而不是 interrupt_turn：前者会把崩溃时半截的工具调用
         // 一并补成「结果未知」的回执，历史因此平衡；后者只写终态，工具调用仍然悬空。
         // 收口失败只告警：修不好历史不该顺带炸掉这一轮。
         if activation.active_turn_id.is_some() {
-            match service.repair_open_turns(
+            match service.repair_open_turns_with_detail(
                 &root,
                 RepairOpenTurnsCommand {
                     thread_id: record.thread_id.clone(),
                     recorded_at_ms: record.created_at_ms,
-                    // 激活快照刚刚读过，直接复用它的序号，省掉一次反向扫日志。
-                    known_next_sequence: Some(activation.next_sequence),
                 },
             ) {
-                Ok(TurnRepairOutcome::Repaired {
-                    turn_ids,
-                    synthetic_results,
-                }) => axon_logger::warning(&format!(
-                    "Thread {} 遗留轮次 {} 已收口，补合成工具结果 {synthetic_results} 条",
-                    record.thread_id,
-                    turn_ids.join(", ")
-                )),
-                Ok(TurnRepairOutcome::Balanced) => {}
+                Ok((
+                    TurnRepairOutcome::Repaired {
+                        turn_ids,
+                        synthetic_results,
+                    },
+                    detail,
+                )) => {
+                    axon_logger::warning(&format!(
+                        "Thread {} 遗留轮次 {} 已收口，补合成工具结果 {synthetic_results} 条",
+                        record.thread_id,
+                        turn_ids.join(", ")
+                    ));
+                    repaired_detail = detail;
+                }
+                Ok((TurnRepairOutcome::Balanced, detail)) => repaired_detail = detail,
                 Err(error) => axon_logger::warning(&format!(
                     "Thread {} 遗留轮次收口失败，仍尝试开始新轮：{error}",
                     record.thread_id
@@ -319,9 +324,12 @@ pub(super) fn mirror_session_started(
      * max+1」，一旦该轮被中断，边界就悬空；恢复时按它过滤会清空历史或重放巨型旧轮，
      * 窗口交接随之错乱。序号从写入那一刻就该是事实。
      */
-    let detail = service
-        .read_thread(&root, &record.thread_id)
-        .map_err(|error| format!("起跑前读取 Thread 失败：{error}"))?;
+    let detail = match repaired_detail {
+        Some(detail) => detail,
+        None => service
+            .read_thread(&root, &record.thread_id)
+            .map_err(|error| format!("起跑前读取 Thread 失败：{error}"))?,
+    };
     let sequence = mirror_turn::next_sequence(&detail, None);
     let mut turn = turn_from_record(record, sequence)?;
     turn.status = TurnStatus::Active;
@@ -446,10 +454,12 @@ fn prepare_run_session_inner(
     }
     // 崩溃遗留的 active turn 必须在装配模型历史之前收口：否则第一次 provider 请求会带着
     // 「有 tool_calls 却没有 tool 结果」的悬空历史，必然被拒一次。
-    repair_open_turn_before_restore(&service, &root, run_session_id)?;
-    let mut detail = service
-        .read_thread(&root, run_session_id)
-        .map_err(|error| format!("会话历史读取失败：{run_session_id}，{error}"))?;
+    let mut detail = match repair_open_turn_before_restore(&service, &root, run_session_id)? {
+        Some(detail) => detail,
+        None => service
+            .read_thread(&root, run_session_id)
+            .map_err(|error| format!("会话历史读取失败：{run_session_id}，{error}"))?,
+    };
     match number_unnumbered_turns(&service, &root, run_session_id, &detail) {
         Ok(0) => {}
         Ok(numbered) => {
@@ -515,32 +525,35 @@ fn repair_open_turn_before_restore(
     service: &ThreadService<JsonlThreadEventStore>,
     root: &Path,
     thread_id: &str,
-) -> Result<(), String> {
-    let activation = service.read_thread_activation(root, thread_id)?;
-    if activation.active_turn_id.is_none() {
-        return Ok(());
-    }
-    match service.repair_open_turns(
+) -> Result<Option<ThreadDetail>, String> {
+    match service.repair_open_turns_with_detail(
         root,
         RepairOpenTurnsCommand {
             thread_id: thread_id.to_owned(),
             recorded_at_ms: super::run_execution::now_ms(),
-            known_next_sequence: Some(activation.next_sequence),
         },
     ) {
-        Ok(TurnRepairOutcome::Repaired {
-            turn_ids,
-            synthetic_results,
-        }) => axon_logger::warning(&format!(
-            "Thread {thread_id} 崩溃遗留轮次 {} 已在恢复前收口，补合成工具结果 {synthetic_results} 条",
-            turn_ids.join(", ")
-        )),
-        Ok(TurnRepairOutcome::Balanced) => {}
-        Err(error) => axon_logger::warning(&format!(
-            "Thread {thread_id} 崩溃遗留轮次收口失败，按现有历史继续恢复：{error}"
-        )),
+        Ok((
+            TurnRepairOutcome::Repaired {
+                turn_ids,
+                synthetic_results,
+            },
+            detail,
+        )) => {
+            axon_logger::warning(&format!(
+                "Thread {thread_id} 崩溃遗留轮次 {} 已在恢复前收口，补合成工具结果 {synthetic_results} 条",
+                turn_ids.join(", ")
+            ));
+            Ok(detail)
+        }
+        Ok((TurnRepairOutcome::Balanced, detail)) => Ok(detail),
+        Err(error) => {
+            axon_logger::warning(&format!(
+                "Thread {thread_id} 崩溃遗留轮次收口失败，按现有历史继续恢复：{error}"
+            ));
+            Ok(None)
+        }
     }
-    Ok(())
 }
 
 /// 换窗后的 thread 必须带活动窗口投影，否则恢复出来的历史会跨窗。

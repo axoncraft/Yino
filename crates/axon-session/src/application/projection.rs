@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::domain::turn_normalize::normalize_thread_turns;
 use crate::domain::{
     Thread, ThreadDetail, ThreadEvent, ThreadEventRecord, ThreadStatus, ThreadSummary,
 };
@@ -106,7 +107,9 @@ fn apply_record(details: &mut BTreeMap<String, ThreadDetail>, record: &ThreadEve
             apply_thread_compacted(details, record, compaction.clone());
         }
         ThreadEvent::ThreadCheckpoint { detail } => {
-            details.insert(detail.thread.thread_id.clone(), detail.clone());
+            let mut detail = detail.clone();
+            normalize_thread_turns(&mut detail.turns);
+            details.insert(detail.thread.thread_id.clone(), detail);
         }
         ThreadEvent::ThreadForked { .. } => update_timestamp(details, record),
         ThreadEvent::ThreadNamed { name } => apply_thread_named(details, record, name.as_ref()),
@@ -122,6 +125,29 @@ fn apply_thread_started(details: &mut BTreeMap<String, ThreadDetail>, detail: Th
     details.insert(detail.thread.thread_id.clone(), detail);
 }
 
+/// 按 `turn_id` 写入轮次：存在则原位替换并清掉重复副本，不存在则追加。
+fn upsert_turn(turns: &mut Vec<crate::domain::Turn>, turn: crate::domain::Turn) {
+    let turn_id = turn.turn_id.clone();
+    let mut pending = Some(turn);
+    let mut replaced = false;
+    turns.retain_mut(|existing| {
+        if existing.turn_id != turn_id {
+            return true;
+        }
+        if replaced {
+            return false;
+        }
+        if let Some(next) = pending.take() {
+            *existing = next;
+        }
+        replaced = true;
+        true
+    });
+    if let Some(turn) = pending {
+        turns.push(turn);
+    }
+}
+
 fn apply_turn_started(
     details: &mut BTreeMap<String, ThreadDetail>,
     record: &ThreadEventRecord,
@@ -129,16 +155,8 @@ fn apply_turn_started(
 ) {
     if let Some(detail) = details.get_mut(&record.thread_id) {
         // 续跑会为同一个 turn 再次写 TurnStarted：这里是 upsert 而不是 push，
-        // 否则同一轮次在投影里会出现两条。
-        if let Some(existing) = detail
-            .turns
-            .iter_mut()
-            .find(|existing| existing.turn_id == turn.turn_id)
-        {
-            *existing = turn;
-        } else {
-            detail.turns.push(turn);
-        }
+        // 否则同一轮次在投影里会出现两条。重复副本一并收掉，只保留最新一条。
+        upsert_turn(&mut detail.turns, turn);
         detail.thread.status = ThreadStatus::Active;
         detail.thread.updated_at_ms = record.recorded_at_ms;
     }
@@ -151,15 +169,7 @@ fn apply_turn_completed(
 ) {
     if let Some(detail) = details.get_mut(&record.thread_id) {
         let active = turn.status == crate::domain::TurnStatus::Active;
-        if let Some(existing) = detail
-            .turns
-            .iter_mut()
-            .find(|existing| existing.turn_id == turn.turn_id)
-        {
-            *existing = turn;
-        } else {
-            detail.turns.push(turn);
-        }
+        upsert_turn(&mut detail.turns, turn);
         detail.thread.status = if active {
             ThreadStatus::Active
         } else {
@@ -175,24 +185,32 @@ fn apply_turn_items_appended(
     turn_id: &str,
     items: &[crate::domain::ThreadHistoryItem],
 ) {
-    if let Some(detail) = details.get_mut(&record.thread_id)
-        && let Some(turn) = detail.turns.iter_mut().find(|turn| turn.turn_id == turn_id)
-    {
-        // 中途落盘按稳定身份增量合并：历史 item 的生成顺序不是「只追加尾部」
-        // （工具回执插在调用之间、reasoning 排在最后），按位置切片会写坏历史。
-        // 同一身份后到的 item 整体替换原位，新身份追加到末尾。
-        for item in items {
-            match turn
-                .history_items
-                .iter_mut()
-                .find(|existing| existing.identity() == item.identity())
-            {
-                Some(existing) => *existing = item.clone(),
-                None => turn.history_items.push(item.clone()),
+    if let Some(detail) = details.get_mut(&record.thread_id) {
+        let mut matched = false;
+        for turn in detail
+            .turns
+            .iter_mut()
+            .filter(|turn| turn.turn_id == turn_id)
+        {
+            matched = true;
+            // 中途落盘按稳定身份增量合并：历史 item 的生成顺序不是「只追加尾部」
+            // （工具回执插在调用之间、reasoning 排在最后），按位置切片会写坏历史。
+            // 同一身份后到的 item 整体替换原位，新身份追加到末尾。
+            for item in items {
+                match turn
+                    .history_items
+                    .iter_mut()
+                    .find(|existing| existing.identity() == item.identity())
+                {
+                    Some(existing) => *existing = item.clone(),
+                    None => turn.history_items.push(item.clone()),
+                }
             }
         }
-        detail.thread.status = ThreadStatus::Active;
-        detail.thread.updated_at_ms = record.recorded_at_ms;
+        if matched {
+            detail.thread.status = ThreadStatus::Active;
+            detail.thread.updated_at_ms = record.recorded_at_ms;
+        }
     }
 }
 
@@ -202,33 +220,28 @@ fn apply_turn_interrupted(
     turn_id: &str,
     appended_items: &[crate::ThreadHistoryItem],
 ) {
-    if let Some(detail) = details.get_mut(&record.thread_id)
-        && let Some(turn) = detail.turns.iter_mut().find(|turn| turn.turn_id == turn_id)
-    {
-        turn.status = crate::domain::TurnStatus::Interrupted;
-        turn.interrupted_at_ms = Some(record.recorded_at_ms);
-        // 合成结果与终态同批落库，投影侧必须一起收进本轮历史，否则 JSONL 与
-        // ThreadDetail 会对「本轮有哪些工具结果」给出两个答案。
-        //
-        // 按 part_id 去重：同一轮被重复收口时，重复追加会让同一批工具结果出现两次。
-        for item in appended_items {
-            if let crate::ThreadHistoryItem::ToolResult { part_id, .. } = item
-                && turn.history_items.iter().any(|existing| {
-                    matches!(
-                        existing,
-                        crate::ThreadHistoryItem::ToolResult { part_id: known, .. }
-                            if known == part_id
-                    )
-                })
-            {
-                continue;
-            }
-            turn.history_items.push(item.clone());
+    if let Some(detail) = details.get_mut(&record.thread_id) {
+        let mut matched = false;
+        for turn in detail
+            .turns
+            .iter_mut()
+            .filter(|turn| turn.turn_id == turn_id)
+        {
+            matched = true;
+            // 合成结果与终态同批落库，投影侧必须一起收进本轮历史，否则 JSONL 与
+            // ThreadDetail 会对「本轮有哪些工具结果」给出两个答案。
+            crate::domain::turn_normalize::apply_turn_interrupted(
+                turn,
+                record.recorded_at_ms,
+                appended_items,
+            );
         }
         // 只有真的找到该轮次，才说明这一线程的状态该回落到空闲；找不到时保持原状，
         // 避免把另一条仍在推进的轮次误标成空闲。
-        detail.thread.status = ThreadStatus::Idle;
-        detail.thread.updated_at_ms = record.recorded_at_ms;
+        if matched {
+            detail.thread.status = ThreadStatus::Idle;
+            detail.thread.updated_at_ms = record.recorded_at_ms;
+        }
     }
 }
 
@@ -239,13 +252,21 @@ fn apply_turn_failed(
     failure: &axon_domain::RuntimeFailure,
 ) {
     if let Some(detail) = details.get_mut(&record.thread_id) {
-        if let Some(turn) = detail.turns.iter_mut().find(|turn| turn.turn_id == turn_id) {
+        let mut matched = false;
+        for turn in detail
+            .turns
+            .iter_mut()
+            .filter(|turn| turn.turn_id == turn_id)
+        {
+            matched = true;
             turn.status = crate::domain::TurnStatus::Failed;
             turn.completed_at_ms = Some(record.recorded_at_ms);
             turn.failure = Some(failure.clone());
         }
-        detail.thread.status = ThreadStatus::Idle;
-        detail.thread.updated_at_ms = record.recorded_at_ms;
+        if matched {
+            detail.thread.status = ThreadStatus::Idle;
+            detail.thread.updated_at_ms = record.recorded_at_ms;
+        }
     }
 }
 
@@ -338,47 +359,41 @@ fn apply_turn_metadata_patched(
     let Some(detail) = details.get_mut(&record.thread_id) else {
         return;
     };
-    let Some(turn) = detail
-        .turns
-        .iter_mut()
-        .find(|turn| turn_metadata_has_part(turn.token_usage_json.as_deref(), assistant_part_id))
-    else {
-        return;
-    };
-    let Some(raw) = turn.token_usage_json.as_deref() else {
-        return;
-    };
-    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return;
-    };
-    let Some(object) = value.as_object_mut() else {
-        return;
-    };
-    if let Some(notice) = notice {
-        object.insert(
-            "reflectionNotice".to_owned(),
-            serde_json::Value::String(notice.to_owned()),
-        );
+    let mut patched = false;
+    for turn in &mut detail.turns {
+        let Some(raw) = turn.token_usage_json.as_deref() else {
+            continue;
+        };
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(raw) else {
+            continue;
+        };
+        let Some(object) = value.as_object_mut() else {
+            continue;
+        };
+        if object
+            .get("assistantPartId")
+            .and_then(serde_json::Value::as_str)
+            != Some(assistant_part_id)
+        {
+            continue;
+        }
+        if let Some(notice) = notice {
+            object.insert(
+                "reflectionNotice".to_owned(),
+                serde_json::Value::String(notice.to_owned()),
+            );
+        }
+        if !affect_sequence.is_empty()
+            && let Ok(sequence) = serde_json::to_value(affect_sequence)
+        {
+            object.insert("affectSequence".to_owned(), sequence);
+        }
+        turn.token_usage_json = serde_json::to_string(&value).ok();
+        patched = true;
     }
-    if !affect_sequence.is_empty()
-        && let Ok(sequence) = serde_json::to_value(affect_sequence)
-    {
-        object.insert("affectSequence".to_owned(), sequence);
+    if patched {
+        detail.thread.updated_at_ms = record.recorded_at_ms;
     }
-    turn.token_usage_json = serde_json::to_string(&value).ok();
-    detail.thread.updated_at_ms = record.recorded_at_ms;
-}
-
-/// 轮次 metadata 是否属于指定 assistant part。
-fn turn_metadata_has_part(raw: Option<&str>, assistant_part_id: &str) -> bool {
-    raw.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-        .and_then(|value| {
-            value
-                .get("assistantPartId")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .is_some_and(|part| part == assistant_part_id)
 }
 
 #[cfg(test)]
@@ -480,5 +495,61 @@ mod tests {
             TurnStatus::Completed,
             "增量不得改写轮次状态"
         );
+    }
+
+    fn active_turn(turn_id: &str) -> Turn {
+        Turn {
+            turn_id: turn_id.to_owned(),
+            sequence: 0,
+            status: TurnStatus::Active,
+            history_items: Vec::new(),
+            token_usage_json: None,
+            started_at_ms: 1_000,
+            completed_at_ms: None,
+            interrupted_at_ms: None,
+            failure: None,
+        }
+    }
+
+    #[test]
+    fn checkpoint_duplicate_turns_are_normalized_with_terminal_priority() {
+        let mut detail = project_threads(&[started()]).remove(0);
+        let mut stale = active_turn("turn-1");
+        stale.status = TurnStatus::Interrupted;
+        stale.interrupted_at_ms = Some(1_500);
+        detail.turns = vec![stale, active_turn("turn-1")];
+        let checkpoint = record(2, ThreadEvent::ThreadCheckpoint { detail });
+        let activation =
+            crate::ports::ThreadActivationSnapshot::from_records(&[started(), checkpoint.clone()]);
+        let projected = project_threads(&[started(), checkpoint]);
+
+        assert_eq!(projected[0].turns.len(), 1, "重复 turn_id 必须唯一化");
+        assert_eq!(
+            projected[0].turns[0].status,
+            TurnStatus::Interrupted,
+            "终态必须压过旧 active 副本"
+        );
+        assert!(
+            activation.active_turn_id.is_none(),
+            "旧 active 副本不得被激活快照算作未收口"
+        );
+    }
+
+    #[test]
+    fn interrupted_event_closes_deduplicated_checkpoint_turn() {
+        let mut detail = project_threads(&[started()]).remove(0);
+        detail.turns = vec![active_turn("turn-1"), active_turn("turn-1")];
+        let checkpoint = record(2, ThreadEvent::ThreadCheckpoint { detail });
+        let interrupted = record(
+            3,
+            ThreadEvent::TurnInterrupted {
+                turn_id: "turn-1".to_owned(),
+                appended_items: Vec::new(),
+            },
+        );
+        let projected = project_threads(&[started(), checkpoint, interrupted]);
+        assert_eq!(projected[0].turns.len(), 1);
+        assert_eq!(projected[0].turns[0].status, TurnStatus::Interrupted);
+        assert_eq!(projected[0].thread.status, ThreadStatus::Idle);
     }
 }
