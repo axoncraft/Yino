@@ -150,6 +150,7 @@ pub(crate) fn stored_window_theme_override() -> Option<Theme> {
 }
 
 /// 持久化主题对应的窗口深浅色。
+#[cfg(target_os = "windows")]
 pub(crate) fn stored_window_theme() -> Theme {
     stored_window_theme_override().unwrap_or(Theme::Light)
 }
