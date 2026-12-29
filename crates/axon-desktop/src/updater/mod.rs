@@ -123,6 +123,11 @@ impl DesktopUpdater {
             .app_handle
             .clone();
         if let Some(handle) = app {
+            crate::native_shell_feedback::sync_updater_progress(
+                &handle,
+                snapshot.phase,
+                snapshot.percent,
+            );
             let _ = handle.emit_to("main", DESKTOP_UPDATE_EVENT, snapshot);
         }
     }

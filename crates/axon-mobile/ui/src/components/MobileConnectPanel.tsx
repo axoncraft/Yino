@@ -9,6 +9,7 @@ import {
   SearchIcon,
 } from '@axon/ui-core/icons';
 import { MobileQrScannerSheet } from './MobileQrScannerSheet';
+import { isMobileNativeHost, mobileScanQrCode } from '@axon/ui-core/ipcMobileNative';
 import type { ConnectionTestResult } from '@axon/ui-core/connectionTypes';
 import {
   completeOnboarding,
@@ -305,7 +306,21 @@ export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
                     variant="outline"
                     size="md"
                     disabled={pairing}
-                    onClick={() => setScannerOpen(true)}
+                    onClick={() => {
+                      if (isMobileNativeHost()) {
+                        void mobileScanQrCode()
+                          .then((raw) => {
+                            if (raw !== null && raw.trim().length > 0) {
+                              setTab('pair');
+                              setQrInput(raw);
+                              void handleRedeemPair(raw);
+                            }
+                          })
+                          .catch(() => setScannerOpen(true));
+                        return;
+                      }
+                      setScannerOpen(true);
+                    }}
                     className="min-h-[48px] w-full mobile-pressable"
                   >
                     <SearchIcon size={15} />

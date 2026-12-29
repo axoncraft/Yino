@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
@@ -20,17 +21,52 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : TauriActivity() {
   private var mainWebView: WebView? = null
   private var pendingPermissionRequest: PermissionRequest? = null
+  private var customVideoView: View? = null
+  private var customVideoCallback: WebChromeClient.CustomViewCallback? = null
+
+  private val takePictureLauncher =
+    registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+      AxonMediaPicker.onCameraResult(ok)
+    }
+
+  private val pickVisualMediaLauncher =
+    registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(9)) { uris ->
+      AxonMediaPicker.onUrisSelected(uris)
+    }
+
+  private val openDocumentsLauncher =
+    registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+      AxonMediaPicker.onUrisSelected(uris)
+    }
+
+  private val qrScannerLauncher =
+    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      val value = if (result.resultCode == RESULT_OK) {
+        result.data?.getStringExtra(AxonQrScannerActivity.EXTRA_QR_VALUE)
+      } else {
+        null
+      }
+      AxonMediaPicker.onQrResult(value)
+    }
+
+  private val cameraPermissionLauncher =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      AxonMediaPicker.onCameraPermissionResult(granted)
+    }
 
   companion object {
     private const val MEDIA_PERMISSION_REQ_CODE = 4201
@@ -43,6 +79,14 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     AxonNativeUi.setActiveActivity(this)
+    AxonMediaPicker.attachActivity(
+      this,
+      takePictureLauncher,
+      pickVisualMediaLauncher,
+      openDocumentsLauncher,
+      qrScannerLauncher,
+      cameraPermissionLauncher,
+    )
     findViewById<View>(android.R.id.content)?.let { root ->
       ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
@@ -97,6 +141,10 @@ class MainActivity : TauriActivity() {
       this,
       object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
+          if (customVideoView != null) {
+            hideCustomVideoView()
+            return
+          }
           val webView = mainWebView
           if (webView == null) {
             moveTaskToBack(true)
@@ -234,6 +282,8 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    hideCustomVideoView()
+    AxonMediaPicker.detachActivity(this)
     AxonNativeUi.clearActiveActivity(this)
     AxonPushNativeBridge.clearActivityContext()
     pendingPermissionRequest?.deny()
@@ -406,12 +456,54 @@ class MainActivity : TauriActivity() {
         return baseClient?.onJsPrompt(view, url, message, defaultValue, result)
           ?: super.onJsPrompt(view, url, message, defaultValue, result)
       }
+
+      override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+        if (view == null) return
+        if (customVideoView != null) {
+          callback?.onCustomViewHidden()
+          return
+        }
+        customVideoView = view
+        customVideoCallback = callback
+        val decor = window?.decorView as? ViewGroup ?: return
+        decor.addView(
+          view,
+          FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+          ),
+        )
+        mainWebView?.visibility = View.INVISIBLE
+        window?.let { win ->
+          val controller = WindowInsetsControllerCompat(win, win.decorView)
+          controller.hide(WindowInsetsCompat.Type.systemBars())
+          controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+      }
+
+      override fun onHideCustomView() {
+        hideCustomVideoView()
+      }
     }
 
     if (BuildConfig.DEBUG) {
       WebView.setWebContentsDebuggingEnabled(true)
     }
     dispatchNativeInsets()
+  }
+
+  private fun hideCustomVideoView() {
+    val view = customVideoView ?: return
+    val decor = window?.decorView as? ViewGroup
+    decor?.removeView(view)
+    customVideoView = null
+    mainWebView?.visibility = View.VISIBLE
+    customVideoCallback?.onCustomViewHidden()
+    customVideoCallback = null
+    window?.let { win ->
+      WindowInsetsControllerCompat(win, win.decorView).show(WindowInsetsCompat.Type.systemBars())
+    }
   }
 
   private fun cancelNotificationFromIntent(target: Intent?) {

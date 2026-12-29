@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FolderIcon, IconNewChat } from '@axon/ui-core/icons';
 import type { SessionItem, WorkspaceItem } from '@axon/ui-core/types';
 import type { GroupMode, OrderMode } from '@axon/ui-core/components/ViewOptionsMenu';
@@ -12,6 +12,12 @@ import {
 } from '@axon/ui-core/sessionGrouping';
 import { EmptyState, Text } from '@axon/ui-core/components/ui/surfaces';
 import { ROW_TEXT_INDENT, SessionRow, StatusGroupRow, WorkspaceRow } from './SidebarRows';
+import {
+  computeDropHalf,
+  computeReorderedSessionIds,
+  isInteractiveDragTarget,
+  shouldActivatePointerDrag,
+} from './sessionReorder';
 
 /*
  * 工作区与会话列表：同一份真实数据按四种分组方式呈现。
@@ -117,22 +123,105 @@ export const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
   const [drag, setDrag] = useState<{ workspaceId: string; sessionId: string } | null>(null);
   /** 当前落点。 */
   const [dropAt, setDropAt] = useState<{ sessionId: string; half: 'before' | 'after' } | null>(null);
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
+  const onReorderRef = useRef(onReorder);
+  onReorderRef.current = onReorder;
+  const suppressClickRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
-  /** 把拖拽结果换算成该工作区的完整车道顺序并交回上层落盘。 */
-  const applyDrop = (workspace: WorkspaceItem, targetSessionId: string, half: 'before' | 'after') => {
-    if (drag === null || drag.workspaceId !== workspace.id) return;
-    const ids = workspace.sessions.map((session) => session.id);
-    const from = ids.indexOf(drag.sessionId);
-    if (from < 0) return;
-    const without = ids.filter((id) => id !== drag.sessionId);
-    const targetAt = without.indexOf(targetSessionId);
-    if (targetAt < 0) return;
-    const insertAt = half === 'before' ? targetAt : targetAt + 1;
-    const next = [...without.slice(0, insertAt), drag.sessionId, ...without.slice(insertAt)];
-    if (next.join('\u0000') !== ids.join('\u0000')) {
-      onReorder(workspace.id, next);
-    }
-  };
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+  }, []);
+
+  /** 基于 Pointer Events 的同工作区会话拖拽重排（避免被 WebView2 原生文件拖放拦截）。 */
+  const startPointerReorder = useCallback(
+    (workspaceId: string, sessionId: string, event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || isInteractiveDragTarget(event.target)) return;
+      dragCleanupRef.current?.();
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let active = false;
+      let latestDrop: { sessionId: string; half: 'before' | 'after' } | null = null;
+
+      const finish = (commit: boolean) => {
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', handleUp);
+        window.removeEventListener('pointercancel', handleCancel);
+        window.removeEventListener('keydown', handleKeyDown);
+        dragCleanupRef.current = null;
+        if (active) {
+          document.body.style.cursor = '';
+          document.body.style.userSelect = '';
+          suppressClickRef.current = true;
+          window.setTimeout(() => {
+            suppressClickRef.current = false;
+          }, 0);
+          if (commit && latestDrop !== null) {
+            const workspace = workspacesRef.current.find((item) => item.id === workspaceId);
+            if (workspace !== undefined) {
+              const ids = workspace.sessions.map((item) => item.id);
+              const next = computeReorderedSessionIds(
+                ids,
+                sessionId,
+                latestDrop.sessionId,
+                latestDrop.half,
+              );
+              if (next !== null) onReorderRef.current(workspaceId, next);
+            }
+          }
+        }
+        setDrag(null);
+        setDropAt(null);
+      };
+
+      const handleMove = (moveEvent: PointerEvent) => {
+        if (!active) {
+          if (!shouldActivatePointerDrag(startX, startY, moveEvent.clientX, moveEvent.clientY)) {
+            return;
+          }
+          active = true;
+          document.body.style.cursor = 'grabbing';
+          document.body.style.userSelect = 'none';
+          setDrag({ workspaceId, sessionId });
+        }
+        const hit = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+        const row = hit instanceof Element ? hit.closest<HTMLElement>('[data-session-reorder-id]') : null;
+        const targetId = row?.dataset.sessionReorderId;
+        const targetWorkspace = row?.dataset.sessionReorderWorkspace;
+        if (!row || !targetId || targetWorkspace !== workspaceId || targetId === sessionId) {
+          if (latestDrop !== null) {
+            latestDrop = null;
+            setDropAt(null);
+          }
+          return;
+        }
+        const rect = row.getBoundingClientRect();
+        const half = computeDropHalf(moveEvent.clientY, rect.top, rect.height);
+        if (latestDrop?.sessionId !== targetId || latestDrop.half !== half) {
+          latestDrop = { sessionId: targetId, half };
+          setDropAt(latestDrop);
+        }
+      };
+
+      const handleUp = () => finish(true);
+      const handleCancel = () => finish(false);
+      const handleKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') {
+          keyEvent.preventDefault();
+          finish(false);
+        }
+      };
+
+      dragCleanupRef.current = () => finish(false);
+      window.addEventListener('pointermove', handleMove);
+      window.addEventListener('pointerup', handleUp);
+      window.addEventListener('pointercancel', handleCancel);
+      window.addEventListener('keydown', handleKeyDown);
+    },
+    [],
+  );
 
   /** 树形分组的父子关系：父级取路径上最长的已登记祖先。 */
   const tree = useMemo(
@@ -170,27 +259,18 @@ export const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
         selected={session.id === activeSessionId}
         activity={sessionMarks?.[session.id]}
         workspaceName={showWorkspace ? workspace.name : undefined}
-        onSelect={() => onSelectSession(workspace.id, session.id)}
+        workspaceId={workspace.id}
+        reorderable={draggable}
+        onReorderPointerDown={
+          draggable ? (event) => startPointerReorder(workspace.id, session.id, event) : undefined
+        }
+        onSelect={() => {
+          if (suppressClickRef.current) return;
+          onSelectSession(workspace.id, session.id);
+        }}
         onTogglePin={() => onTogglePin(session)}
         onToggleArchive={() => onToggleArchive(session)}
         onRename={(title) => onRenameSession(session.id, title)}
-        onDragStart={() => {
-          if (draggable) setDrag({ workspaceId: workspace.id, sessionId: session.id });
-          else setDrag(null);
-        }}
-        onDragOver={(half) => {
-          if (draggable) setDropAt({ sessionId: session.id, half });
-        }}
-        onDrop={() => {
-          if (!draggable) return;
-          applyDrop(workspace, session.id, dropAt?.half ?? 'before');
-          setDrag(null);
-          setDropAt(null);
-        }}
-        onDragEnd={() => {
-          setDrag(null);
-          setDropAt(null);
-        }}
         dragging={draggable && drag?.sessionId === session.id}
         liveRunning={session.id === liveRunningSessionId}
         dropHint={

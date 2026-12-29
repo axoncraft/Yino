@@ -132,6 +132,7 @@ object AxonNativeUi {
 
   @JvmStatic
   fun setSystemBarsDark(context: Context?, dark: Boolean): Boolean {
+    AxonNativeSheet.setDarkTheme(dark)
     val activity = context as? Activity ?: return false
     if (activity.isFinishing || activity.isDestroyed) return false
     activity.runOnUiThread {

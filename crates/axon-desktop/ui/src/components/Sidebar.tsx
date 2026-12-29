@@ -10,13 +10,22 @@ import type { McpHeaderReading } from '@axon/ui-core/conversation/mcpReading';
 import * as ipc from '@axon/ui-core/ipc';
 import type { SessionSelection } from '@axon/ui-core/conversation/useConversation';
 import { isRunning, type SessionRuntimeFacts } from '@axon/ui-core/conversation/runtimeFacts';
-import { Banner, Text } from '@axon/ui-core/components/ui/surfaces';
+import { isDesktopHost } from '@axon/ui-core/backend';
+import { Banner } from '@axon/ui-core/components/ui/surfaces';
 import { NewSessionButton, NavGlide, SidebarColumn } from '@axon/ui-core/components/ui/shell';
 import { SidebarRail } from './SidebarRail';
 import { useRailActivity } from '@axon/ui-core/components/useRailActivity';
-import { SidebarBrandBar, SidebarSectionHeader } from './SidebarHeader';
-import { ROW_ICON_COLUMN, ROW_STATE, rowTone } from './SidebarRows';
-import { ArchiveSessionDialog, RemoveWorkspaceDialog } from './SidebarConfirmations';
+import {
+  NavRow,
+  SidebarBrandBar,
+  SidebarResizeHandle,
+  SidebarSectionHeader,
+} from './SidebarHeader';
+import {
+  ArchiveSessionDialog,
+  RemoveWorkspaceDialog,
+  removeWorkspaceConfirmMessage,
+} from './SidebarConfirmations';
 import { WorkspaceTree } from './WorkspaceTree';
 import { buildSidebarTree } from './sidebarTree';
 import type { ArchivedFilter, OrderMode } from '@axon/ui-core/components/ViewOptionsMenu';
@@ -31,26 +40,6 @@ const MIN_WIDTH = 264;
 const MAX_WIDTH = 420;
 /** 拖拽到此阈值以下时自动收进图标轨。 */
 const COLLAPSE_THRESHOLD = 140;
-
-const NavRow: React.FC<{
-  icon: React.ReactNode;
-  label: string;
-  active: boolean;
-  onClick: () => void;
-}> = ({ icon, label, active, onClick }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    aria-current={active ? 'page' : undefined}
-    className={`${ROW_STATE} ${rowTone(active)} w-full h-8 px-0 text-left`}
-  >
-    {/* 选中指示由整列的 NavGlide 承担，行内不再画静态条。 */}
-    <span className={`${ROW_ICON_COLUMN} text-text-tertiary`}>{icon}</span>
-    <Text size="body" className="leading-5" truncate>
-      {label}
-    </Text>
-  </button>
-);
 
 interface SidebarProps {
   /** 当前顶层视图。 */
@@ -126,13 +115,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const [resizing, setResizing] = useState(false);
-
-  /**
-   * 单次动作（置顶、归档、新建、重命名、添加工作区）的失败原因。
-   *
-   * 与列表读取失败分开：动作失败时树还在，把它整块换成错误页等于因为一次置顶没写成
-   * 就把用户正在看的会话列表抽走。失败结论挂成树上方的一行回执，树保持原位。
-   */
+  /** 单次动作失败原因（挂成树上方一行回执，不把树整块换成错误页）。 */
   const [actionError, setActionError] = useState<string | null>(null);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState('');
   const [activeSessionId, setActiveSessionId] = useState('');
@@ -155,12 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchToggleRef = useRef<HTMLDivElement>(null);
 
-  /**
-   * 清单变了就补一次本地派生。
-   *
-   * 清单本身归外壳所有，这里只算「这份数据在侧栏里怎么呈现」：全路径表、当前工作区
-   * 与展开态。轮询每 15 秒换一次数组引用，这几项各自做功能更新，用户手里的开合不被抢回。
-   */
+  /** 清单变了就补一次本地派生（全路径表、当前工作区与展开态）。 */
   const ingest = useCallback((list: WorkspaceItem[]) => {
     setFullPaths((current) => {
       const next = { ...current };
@@ -294,13 +272,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const workspace = workspaces.find((item) => item.id === id);
       if (workspace === undefined) return;
       const viewed = workspace.sessions.some((session) => session.id === selectedSessionId);
-      if (workspace.sessions.some((session) => session.running) || viewed) {
-        setPendingRemove(workspace);
+      const busy =
+        workspace.sessions.some((session) => session.running) ||
+        (runtime !== null &&
+          isRunning(runtime) &&
+          workspace.sessions.some((session) => session.id === runtime.sessionId));
+      if (!busy && !viewed) {
+        void mutate(() => ipc.removeWorkspace(id), '移除工作区失败');
         return;
       }
-      void mutate(() => ipc.removeWorkspace(id), '移除工作区失败');
+      if (isDesktopHost()) {
+        void ipc
+          .desktopConfirmDialog({
+            title: '移除工作区',
+            message: removeWorkspaceConfirmMessage(workspace, busy, viewed),
+            confirmLabel: '移除',
+            cancelLabel: '取消',
+            kind: busy ? 'warning' : 'info',
+          })
+          .then(async (confirmed) => {
+            if (!confirmed) return;
+            const ok = await mutate(() => ipc.removeWorkspace(workspace.id), '移除工作区失败');
+            if (ok && viewed) onSelectSession?.(null);
+          })
+          .catch(() => setPendingRemove(workspace));
+        return;
+      }
+      setPendingRemove(workspace);
     },
-    [mutate, selectedSessionId, workspaces],
+    [mutate, onSelectSession, runtime, selectedSessionId, workspaces],
   );
 
   /** 确认移除：移除后把还停留在该工作区的会话视图收回首屏。 */
@@ -464,12 +464,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onSelectTab,
   });
 
-  /*
-   * 收轨态整块不渲染连接胶囊，也不给 RailButton 加状态槽：图标轨每一格都是一个
-   * 导航目标，混入一枚状态入口会被读成第二个视图（与设计系统 §14.1.1「图标轨不
-   * 混状态入口」同源）。收轨态下当前档案与健康态的常驻落点是设置 › 连接，展开
-   * 侧栏即可看到胶囊。
-   */
+  /* 收轨态整块不渲染连接胶囊，图标轨每一格都是导航目标。 */
   if (!isOpen) {
     return (
       <SidebarRail
@@ -668,18 +663,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         onOpenConnection={onOpenConnection ?? onOpenSettings}
       />
 
-      {/* 宽度拖拽把手：与既有工作台产品一致，做成不可见的命中区，
-          只保留列宽光标这一处可见反馈，不额外绘制把手或分隔条。 */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整侧栏宽度"
-        onMouseDown={(event) => {
-          event.preventDefault();
-          setResizing(true);
-        }}
-        onDoubleClick={() => setWidth(DEFAULT_WIDTH)}
-        className="absolute top-0 right-0 w-2 -mr-1 h-full cursor-col-resize touch-none z-20"
+      {/* 宽度拖拽把手：只保留列宽光标反馈。 */}
+      <SidebarResizeHandle
+        onStartResize={() => setResizing(true)}
+        onReset={() => setWidth(DEFAULT_WIDTH)}
       />
 
       <ArchiveSessionDialog

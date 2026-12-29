@@ -1,4 +1,5 @@
 import React from 'react';
+import { isMobileNativeHost, mobileOpenImageViewer } from '../../ipcMobileNative';
 import { ImageLightbox, type LightboxGalleryItem } from './ImageLightbox';
 import { acquireFirstImage, type ImageHandle } from './imageSources';
 import { imagePathCandidates } from './localImage';
@@ -150,6 +151,29 @@ export const MarkdownImage: React.FC<{
     };
   }, [candidateKey, destination, visible]);
 
+  const openViewer = React.useCallback(() => {
+    if (isMobileNativeHost()) {
+      const targetItems =
+        gallery !== undefined && gallery.length > 0
+          ? gallery.map((item) => ({
+              remotePath: item.candidates[0] ?? item.destination,
+              title: item.alt.length > 0 ? item.alt : '图片',
+            }))
+          : [
+              {
+                remotePath: downloadTarget?.source ?? destination,
+                title: alt.length > 0 ? alt : '图片',
+              },
+            ];
+      const idx = gallery !== undefined && gallery.length > 0 ? (galleryIndex ?? 0) : 0;
+      void mobileOpenImageViewer(targetItems, idx).catch(() => {
+        setOpen(true);
+      });
+      return;
+    }
+    setOpen(true);
+  }, [alt, destination, downloadTarget, gallery, galleryIndex]);
+
   if (failed) {
     if (variant === 'shelf') {
       return (
@@ -223,7 +247,7 @@ export const MarkdownImage: React.FC<{
             type="button"
             title={alt.length > 0 ? `${alt}（点击放大）` : '放大查看'}
             aria-label={alt.length > 0 ? `放大查看 ${alt}` : '放大查看图片'}
-            onClick={() => setOpen(true)}
+            onClick={openViewer}
             {...(downloadTarget !== null
               ? {
                   [DOWNLOAD_SOURCE_ATTR]: downloadTarget.source,
@@ -276,7 +300,7 @@ export const MarkdownImage: React.FC<{
         type="button"
         title="放大查看"
         aria-label={alt.length > 0 ? `放大查看 ${alt}` : '放大查看图片'}
-        onClick={() => setOpen(true)}
+        onClick={openViewer}
         {...(downloadTarget !== null
           ? {
               [DOWNLOAD_SOURCE_ATTR]: downloadTarget.source,

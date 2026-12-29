@@ -12,12 +12,15 @@ use serde::{Deserialize, Serialize};
 pub const THEME_PAPER: &str = "paper";
 /// 暗色主题：黑曜石。
 pub const THEME_OBSIDIAN: &str = "obsidian";
+/// 第三档偏好：跟随系统深浅色。
+pub const THEME_SYSTEM: &str = "system";
 
 /// 归一化主题标识；非法或未知取值一律回落至纸白。
 #[must_use]
 pub fn normalize_theme(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         THEME_OBSIDIAN => THEME_OBSIDIAN.to_owned(),
+        THEME_SYSTEM => THEME_SYSTEM.to_owned(),
         _ => THEME_PAPER.to_owned(),
     }
 }

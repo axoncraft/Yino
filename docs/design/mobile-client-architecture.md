@@ -64,3 +64,18 @@
    - 对话流使用贴合窄屏的全宽边距（`14px`），移除桌面端右侧悬浮刻度条（`MessageRail`），「回到最新」按钮放大为触控友好尺寸；
    - 移动端正文与代码块行间舒适可读（`15.5px / 1.65`），代码块与宽表支持单手横向惯性滑动并隔离返回手势冲突；
    - 输入框字号取 `16px` 防止 iOS 聚焦自动放大，软键盘按 `Enter` 执行换行（发送按钮或外接键盘 `Cmd/Ctrl + Enter` 提交），主按钮区内置图片选择入口，点击对话流空白处自动收起软键盘。
+
+---
+
+## 6. 原生能力桥接与托管存储规范
+
+1. **共用原生操作底座**：Android 侧统一由 `AxonNativeSheet`（Material 3 `BottomSheetDialog` 与 `MaterialAlertDialogBuilder`）与 `AxonNativePlatform` 门面承接所有短交互操作单、打开方式菜单、单选列表与危险二次确认，避免业务侧重复编写 JNI 与布局。
+2. **附件持久化托管与标准 `ACTION_VIEW`**：
+   - 正文附件下载至应用私有持久目录（`app_data_dir/attachments/<hash>/<name>`），按 `(profile_id, normalized_remote_path)` 建立索引并支持存在性自愈、同名覆盖与设置页一键清理；
+   - 点击已下载附件弹出原生 Material 3「选择打开方式」操作单（方案 A）：按类型提供「安装应用」（APK 前置 `canRequestPackageInstalls()` 引导与回前台自动续装）、「在 Axon 中阅读」（内置 `PdfRenderer`）、「在 Axon 中预览」（文本/Markdown），以及通用「其他应用中打开」（标准 `Intent.ACTION_VIEW`，支持系统「设为默认 / 仅一次」并带 `ClipData` 权限透传）、「换其他应用打开」（`createChooser`）、「分享文件」（`ACTION_SEND`）、「保存到系统下载」（导出至 `Download/Axon`）、「重新下载」与「清理本地文件」。
+3. **原生媒体、扫码与系统集成**：
+   - 拍照、选相册与选文件走官方 `ActivityResultContracts`（`TakePicture` / `PickMultipleVisualMedia` / `OpenMultipleDocuments`）；
+   - 二维码扫码走 `AxonQrScannerActivity`（Camera2 + ZXing 离线解码 + 手电筒 + Photo Picker）；
+   - 看图、视频与 PDF 分别走 `AxonImageViewerActivity`、`AxonVideoPlayerActivity`、`AxonPdfViewerActivity`；
+   - HTTP(S) 网页走 Chrome Custom Tabs（随深浅主题切换）；屏幕常亮走 `FLAG_KEEP_SCREEN_ON`。
+   - `packages/axon-ui-core` 通过 `isMobileNativeHost()` 与桌面端严格隔离，并通过 `backRegistry` 将系统返回手势桥接至共享兜底浮层。

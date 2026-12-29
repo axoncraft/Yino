@@ -44,6 +44,7 @@ import { UpdateProgressBar } from '@axon/ui-core/components/ui/UpdateProgressBar
 import { useEnterToSendMode, type EnterToSendMode } from '../layout/enterToSendPref';
 import { registerBackHandler, triggerHaptic } from '../layout/nativeBridge';
 import type { MobileWindowClass } from '../layout/windowClass';
+import { MobileAttachmentCacheCard } from './MobileAttachmentCacheCard';
 import { MobileProfileList } from './MobileProfileList';
 import { MobileDeviceFactsPanel } from './MobileDeviceFactsPanel';
 import { useMobileIslandEnabled } from './mobileIslandPrefs';
@@ -288,7 +289,7 @@ export const MobileSettingsDetail: React.FC<MobileSettingsDetailProps> = ({
   const activeProfile = snapshot?.profiles.find((p) => p.id === snapshot.activeId) ?? null;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-surface">
+    <div className={`flex-1 min-h-0 flex flex-col bg-surface${embedded ? '' : ' mobile-detail-enter'}`}>
       <header className="shrink-0 px-3 py-2.5 bg-surface hairline-b border-border-hairline space-y-1">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1 min-w-0">
@@ -555,6 +556,7 @@ export const MobileSettingsDetail: React.FC<MobileSettingsDetailProps> = ({
                       </div>
                     )}
                   </Panel>
+                  <MobileAttachmentCacheCard />
                 </div>
               )}
 

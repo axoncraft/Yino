@@ -11,6 +11,9 @@
 //! 桌面端只消费本 crate 的安全 API。非 Windows 平台一律返回 false，由宿主的
 //! 兜底判据接管。
 
+mod power;
+pub use power::KeepAwakeGuard;
+
 /// 进程失败的类别；与引导页的 `kind` 查询串一一对应。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {

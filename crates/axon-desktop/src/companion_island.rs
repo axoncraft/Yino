@@ -191,8 +191,14 @@ pub fn sync_theme(theme: &str, is_dark: bool) {
         return;
     };
     if let Some(window) = app.get_webview_window(ISLAND_WINDOW_LABEL) {
-        let target = if is_dark { Theme::Dark } else { Theme::Light };
-        let _ = window.set_theme(Some(target));
+        let target = if theme == crate::desktop_preferences::THEME_SYSTEM {
+            None
+        } else if is_dark {
+            Some(Theme::Dark)
+        } else {
+            Some(Theme::Light)
+        };
+        let _ = window.set_theme(target);
     }
     let _ = app.emit(THEME_CHANGED_EVENT, theme);
 }
@@ -371,8 +377,7 @@ fn ensure_window(app: &AppHandle) -> tauri::Result<(WebviewWindow, bool)> {
     .resizable(false)
     .shadow(false)
     .visible(false)
-    .focused(false)
-    .disable_drag_drop_handler();
+    .focused(false);
     let window = builder.build()?;
     let phys = monitor.physical_position_for(frame);
     let _ = window.set_position(phys);
@@ -380,13 +385,17 @@ fn ensure_window(app: &AppHandle) -> tauri::Result<(WebviewWindow, bool)> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(frame);
     let _ = axon_webview2_failure::install_media_permission(&window);
-    let _ = window.set_theme(Some(crate::window_effects::stored_window_theme()));
+    let _ = window.set_theme(crate::window_effects::stored_window_theme_override());
     #[cfg(target_os = "macos")]
     {
         let _ = window.set_visible_on_all_workspaces(true);
     }
+    crate::native_drop::install(&window);
     window.on_menu_event(move |win, event| {
-        crate::companion_island_menu::handle_menu_event(win.app_handle(), event.id().as_ref());
+        let id = event.id().as_ref();
+        if !crate::native_menu::handle_menu_event(win, id) {
+            crate::companion_island_menu::handle_menu_event(win.app_handle(), id);
+        }
     });
     watch_window_events(&window);
     Ok((window, true))

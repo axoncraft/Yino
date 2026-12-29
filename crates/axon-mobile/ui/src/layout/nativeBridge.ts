@@ -183,6 +183,18 @@ export async function saveImageToAlbum(snapshot: SaveableImageSnapshot): Promise
   await invoke('mobile_save_image_to_album', { base64: btoa(binary), name, mime });
 }
 
+/** 把长按快照的正文图片字节落盘到缓存目录并拉起系统原生分享菜单。 */
+export async function shareImageSnapshot(snapshot: SaveableImageSnapshot): Promise<void> {
+  const { bytes, mime } = await readImageBytes(snapshot.src);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+  }
+  const name = resolveImageSaveName(snapshot.nameHint, mime);
+  await invoke('mobile_share_image_bytes', { base64Data: btoa(binary), name, mime });
+}
+
 /** 分发当前系统返回动作（后进先出，由最顶层浮层优先消费）。 */
 export function dispatchMobileBack(): boolean {
   for (let i = backStack.length - 1; i >= 0; i -= 1) {

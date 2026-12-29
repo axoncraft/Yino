@@ -7,6 +7,7 @@
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::workspace_files_gateway::{
     FileSource, failure_message, file_source, get, parse_reply, preview_target, query_string,
@@ -201,6 +202,24 @@ pub fn media_target(path: &str) -> Result<(String, String), String> {
 pub fn download_gateway_media_to_file<F>(
     path: &str,
     dest_path: &Path,
+    on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(u64, u64, u8),
+{
+    let never_cancel = AtomicBool::new(false);
+    download_gateway_media_to_file_cancellable(path, dest_path, &never_cancel, on_progress)
+}
+
+/// 可取消版本的网关附件分块下载：每个分块前与写入后检查取消标记，取消或失败时清理半成品。
+///
+/// # Errors
+///
+/// 路径非法、MIME 不允许、被取消、网关返回异常分块、超过 512 MB 上限或写盘失败时返回中文原因。
+pub fn download_gateway_media_to_file_cancellable<F>(
+    path: &str,
+    dest_path: &Path,
+    cancel: &AtomicBool,
     mut on_progress: F,
 ) -> Result<String, String>
 where
@@ -215,7 +234,13 @@ where
         let mut resolved_mime = String::new();
 
         loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err("已取消下载".to_owned());
+            }
             let chunk = fetch_media_chunk(&root, &remote_name, offset, DOWNLOAD_CHUNK_LIMIT)?;
+            if cancel.load(Ordering::Acquire) {
+                return Err("已取消下载".to_owned());
+            }
             if chunk.offset != offset {
                 return Err("下载分块偏移异常，已中止保存".to_owned());
             }
@@ -244,6 +269,9 @@ where
                 return Err("下载数据超出预期大小，已中止保存".to_owned());
             }
             on_progress(offset, total, compute_percent(offset, total));
+            if cancel.load(Ordering::Acquire) {
+                return Err("已取消下载".to_owned());
+            }
             let done = chunk.eof || offset >= total;
             if done {
                 if offset != total {
@@ -293,5 +321,23 @@ mod tests {
         assert_eq!(compute_percent(0, 0), 0);
         assert_eq!(compute_percent(25, 100), 25);
         assert_eq!(compute_percent(150, 100), 100);
+    }
+
+    #[test]
+    fn cancellable_download_aborts_immediately_without_leaving_file() {
+        let dest = std::env::temp_dir().join(format!(
+            "axon-media-cancel-test-{}.part",
+            std::process::id()
+        ));
+        let cancel = super::AtomicBool::new(true);
+        let err = super::download_gateway_media_to_file_cancellable(
+            "/tmp/sample.pdf",
+            &dest,
+            &cancel,
+            |_, _, _| {},
+        )
+        .expect_err("pre-cancelled download must fail");
+        assert!(err.contains("已取消下载"));
+        assert!(!dest.exists());
     }
 }

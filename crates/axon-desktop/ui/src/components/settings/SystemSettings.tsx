@@ -23,6 +23,7 @@ import { ShortcutsDialog } from './ShortcutsDialog';
 
 function themeDisplayName(theme: ThemeId): string {
   if (theme === 'obsidian') return '黑曜石';
+  if (theme === 'system') return '跟随系统';
   return '纸白';
 }
 
@@ -33,6 +34,9 @@ export const SystemSettings: React.FC = () => {
   const [theme, setTheme] = useState<ThemeId | null>(null);
   const [island, setIsland] = useState<IslandPreferences | null>(null);
   const [islandCapability, setIslandCapability] = useState<IslandCapability | null>(null);
+  const [autostart, setAutostart] = useState<ipc.AutostartStatus | null>(null);
+  const [deepLink, setDeepLink] = useState<ipc.DeepLinkStatus | null>(null);
+  const [registeringDeepLink, setRegisteringDeepLink] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -50,6 +54,20 @@ export const SystemSettings: React.FC = () => {
         if (cancelled) return;
         setError(failure instanceof Error ? failure.message : '读取系统设置失败');
       });
+
+    void ipc
+      .desktopAutostartStatus()
+      .then((value) => {
+        if (!cancelled) setAutostart(value);
+      })
+      .catch(() => undefined);
+
+    void ipc
+      .desktopDeepLinkStatus()
+      .then((value) => {
+        if (!cancelled) setDeepLink(value);
+      })
+      .catch(() => undefined);
 
     let unlisten: (() => void) | null = null;
     void ipc
@@ -87,6 +105,7 @@ export const SystemSettings: React.FC = () => {
   }, []);
 
   const chooseTheme = useCallback(async (next: ThemeId) => {
+    if (next === theme) return;
     // 先上屏再落盘：主题是纯外观，等待往返只会让切换显得迟钝。
     setTheme(next);
     applyTheme(next);
@@ -94,7 +113,7 @@ export const SystemSettings: React.FC = () => {
     try {
       const saved = await ipc.desktopSetTheme(next);
       setTheme(saved.theme);
-      applyTheme(saved.theme);
+      if (saved.theme !== next) applyTheme(saved.theme);
     } catch (failure: unknown) {
       setError(failure instanceof Error ? failure.message : '保存主题失败');
       // 写入失败回到磁盘上的真实主题，界面与服务端不能各说一套。
@@ -106,7 +125,7 @@ export const SystemSettings: React.FC = () => {
         setTheme(null);
       }
     }
-  }, []);
+  }, [theme]);
 
   const changeQuickShortcut = useCallback(
     async (preset: QuickShortcutPreset) => {
@@ -129,6 +148,29 @@ export const SystemSettings: React.FC = () => {
     },
     [island],
   );
+
+  const updateAutostart = useCallback(async (enabled: boolean, minimized: boolean) => {
+    setError(null);
+    try {
+      const saved = await ipc.desktopSetAutostart(enabled, minimized);
+      setAutostart(saved);
+    } catch (failure: unknown) {
+      setError(failure instanceof Error ? failure.message : '保存开机自启动设置失败');
+    }
+  }, []);
+
+  const registerDeepLink = useCallback(async () => {
+    setRegisteringDeepLink(true);
+    setError(null);
+    try {
+      const saved = await ipc.desktopRegisterDeepLink();
+      setDeepLink(saved);
+    } catch (failure: unknown) {
+      setError(failure instanceof Error ? failure.message : '注册深链协议失败');
+    } finally {
+      setRegisteringDeepLink(false);
+    }
+  }, []);
 
   return (
     <div className="space-y-3">
@@ -187,6 +229,56 @@ export const SystemSettings: React.FC = () => {
             }
           />
         </div>
+
+        {autostart !== null && autostart.supported && (
+          <div className="px-3.5 py-3 hairline-b border-border-hairline space-y-3">
+            <ToggleField
+              label="开机自启动"
+              description="登录系统后自动启动 Axon 桌面工作台"
+              control={
+                <Switch
+                  checked={autostart.enabled}
+                  onChange={(next) => void updateAutostart(next, autostart.minimized)}
+                  label="开机自启动"
+                />
+              }
+            />
+            {autostart.enabled && (
+              <ToggleField
+                label="启动时静默驻留托盘"
+                description="开启后开机不弹出主窗口，需要时从托盘、快捷键或深链唤起"
+                control={
+                  <Switch
+                    checked={autostart.minimized}
+                    onChange={(next) => void updateAutostart(true, next)}
+                    label="启动时静默驻留托盘"
+                  />
+                }
+              />
+            )}
+          </div>
+        )}
+
+        {deepLink !== null && deepLink.supported && (
+          <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+            <div className="min-w-0 space-y-0.5">
+              <Text size="sm">深链协议（axon://）</Text>
+              <Text tone="secondary" size="xs" className="block">
+                {deepLink.registered
+                  ? '已注册，可从外部链接直接唤起会话或设置页'
+                  : '注册后可通过 axon://session/<id> 直接唤起指定会话'}
+              </Text>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={registeringDeepLink}
+              onClick={() => void registerDeepLink()}
+            >
+              {registeringDeepLink ? '注册中…' : deepLink.registered ? '重新注册' : '立即注册'}
+            </Button>
+          </div>
+        )}
 
         <ShortcutsDialog
           open={shortcutsOpen}

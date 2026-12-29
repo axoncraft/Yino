@@ -1,15 +1,29 @@
 import { useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
+import { isDesktopHost } from '@axon/ui-core/backend';
 import * as ipc from '@axon/ui-core/ipc';
 import type { IslandRuntimeSyncState, IslandWakeCallPayload } from '@axon/ui-core/ipcPreferences';
 import { listenSessionActivity } from '@axon/ui-core/sessionEvents';
-import { applyTheme, cachedTheme, currentTheme, normalizeThemeId } from '@axon/ui-core/theme';
+import {
+  applyTheme,
+  cachedTheme,
+  currentThemePreference,
+  normalizeThemeId,
+} from '@axon/ui-core/theme';
 import {
   ensurePersonaProfileLoaded,
   invalidatePersonaProfileCache,
 } from '@axon/ui-core/personaAssets';
 import { startWakeWordListener, type WakeListenerStatus } from '@axon/ui-core/speech/wakeWord';
 import type { IslandPreferences } from '@axon/ui-core/types';
+import { OPEN_COMMAND_PALETTE_EVENT } from '../desktopGuards';
 import type { IslandRecentNotice } from './IslandDrawer';
+
+/** 桌面原生拖放到悬浮球窗口的文件载荷。 */
+export interface NativeIslandDropPayload {
+  attachments: Array<{ name: string; path: string }>;
+  directories: string[];
+  errors: string[];
+}
 
 /*
  * 独立灵动岛窗口的启动水合、跨窗口事件订阅与唤醒词监听生命周期 Hook。
@@ -28,6 +42,12 @@ export function useCompanionBootstrap(params: {
   setRecentNotice: Dispatch<SetStateAction<IslandRecentNotice | null>>;
   activateWakeCall: (payload: IslandWakeCallPayload | null) => void;
   onToggleQuickAsk?: () => void;
+  onInitialComposerPrefs?: (model: string | null, effort: string | null) => void;
+  onDragOverChange?: (dragging: boolean) => void;
+  onNativeFilesDropped?: (payload: NativeIslandDropPayload) => void;
+  onRevealChatDrawer?: () => void;
+  onStartCall?: () => void;
+  onCaptureScreen?: () => void;
   resolveWakeTarget: () => Promise<{
     workspaceId: string;
     sessionId: string;
@@ -41,6 +61,18 @@ export function useCompanionBootstrap(params: {
   activateWakeCallRef.current = params.activateWakeCall;
   const onToggleQuickAskRef = useRef(params.onToggleQuickAsk);
   onToggleQuickAskRef.current = params.onToggleQuickAsk;
+  const onInitialComposerPrefsRef = useRef(params.onInitialComposerPrefs);
+  onInitialComposerPrefsRef.current = params.onInitialComposerPrefs;
+  const onDragOverChangeRef = useRef(params.onDragOverChange);
+  onDragOverChangeRef.current = params.onDragOverChange;
+  const onNativeFilesDroppedRef = useRef(params.onNativeFilesDropped);
+  onNativeFilesDroppedRef.current = params.onNativeFilesDropped;
+  const onRevealChatDrawerRef = useRef(params.onRevealChatDrawer);
+  onRevealChatDrawerRef.current = params.onRevealChatDrawer;
+  const onStartCallRef = useRef(params.onStartCall);
+  onStartCallRef.current = params.onStartCall;
+  const onCaptureScreenRef = useRef(params.onCaptureScreen);
+  onCaptureScreenRef.current = params.onCaptureScreen;
 
   /* 向「设置 › 灵动岛」广播语音唤醒监听器的实时状态。 */
   useEffect(() => {
@@ -59,8 +91,12 @@ export function useCompanionBootstrap(params: {
       if (cancelled) return;
       if (prefResult !== null) {
         const theme = normalizeThemeId(prefResult.theme);
-        if (cachedTheme() !== theme || currentTheme() !== theme) applyTheme(theme);
+        if (cachedTheme() !== theme || currentThemePreference() !== theme) applyTheme(theme);
         if (prefResult.island !== undefined) params.setPrefs(prefResult.island);
+        onInitialComposerPrefsRef.current?.(
+          prefResult.composerModel ?? null,
+          prefResult.composerReasoningEffort ?? null,
+        );
       }
       if (stateResult !== null && typeof stateResult === 'object') {
         params.setSyncState((prev) => ({ ...prev, ...stateResult }));
@@ -134,8 +170,61 @@ export function useCompanionBootstrap(params: {
       }),
     );
 
+    register(
+      ipc.listenIslandMenuAction((action) => {
+        if (cancelled) return;
+        if (action === 'chat') onRevealChatDrawerRef.current?.();
+        else if (action === 'call') onStartCallRef.current?.();
+        else if (action === 'snip') onCaptureScreenRef.current?.();
+      }),
+    );
+
+    if (isDesktopHost()) {
+      void import('@tauri-apps/api/event')
+        .then(async ({ listen }) => {
+          const stopDrag = await listen<boolean>('axon://native-drag-state', (event) => {
+            if (!cancelled) onDragOverChangeRef.current?.(event.payload === true);
+          });
+          if (cancelled) stopDrag();
+          else disposers.push(stopDrag);
+
+          const stopDrop = await listen<NativeIslandDropPayload>('axon://native-files-dropped', (event) => {
+            if (!cancelled) onNativeFilesDroppedRef.current?.(event.payload);
+          });
+          if (cancelled) stopDrop();
+          else disposers.push(stopDrop);
+        })
+        .catch(() => undefined);
+    }
+
+    const onPalette = (): void => {
+      onRevealChatDrawerRef.current?.();
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const code = event.code;
+      const lower = event.key.toLowerCase();
+      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (code === 'KeyV' || lower === 'v')) {
+        event.preventDefault();
+        onStartCallRef.current?.();
+        return;
+      }
+      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (code === 'KeyA' || lower === 'a')) {
+        event.preventDefault();
+        onCaptureScreenRef.current?.();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && (code === 'KeyA' || lower === 'a')) {
+        event.preventDefault();
+        onCaptureScreenRef.current?.();
+      }
+    };
+    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, onPalette);
+    window.addEventListener('keydown', onKeyDown);
+
     return () => {
       cancelled = true;
+      window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onPalette);
+      window.removeEventListener('keydown', onKeyDown);
       for (const dispose of disposers) dispose();
     };
   }, []);

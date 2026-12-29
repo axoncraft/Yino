@@ -3,6 +3,8 @@
 //! 提供基于 Tauri 2 的图形化窗口集成，以及对 Axon 配置系统与工作区、
 //! 车道数据的权威 IPC 读写通道。
 
+/// 桌面端正文附件原生打开闭环。
+pub mod attachment_desktop;
 /// 自动化任务：Cron 管理命令，经 Gateway 访问 Axon 运行态。
 pub mod automation;
 /// 桌面设置弹窗读取与写入的配置项目录。
@@ -54,6 +56,22 @@ pub mod ipc;
 pub mod location;
 /// MCP 运行态转发：真正的加载结论由 daemon 的启动快照给出。
 pub mod mcp_runtime;
+/// macOS 原生顶部应用菜单栏。
+pub mod native_app_menu;
+/// 跨平台开机自启动与静默驻留托盘。
+pub mod native_autostart;
+/// `axon://` 桌面协议深链解析与注册。
+pub mod native_deep_link;
+/// 桌面端原生系统模态确认框。
+pub mod native_dialog;
+/// 桌面端原生文件拖放（真实路径零拷贝）。
+pub mod native_drop;
+/// 桌面端通用原生上下文菜单底座。
+pub mod native_menu;
+/// 语音通话期间的跨平台防休眠协调。
+pub mod native_power;
+/// 任务栏 / Dock 原生状态反馈。
+pub mod native_shell_feedback;
 pub mod persona;
 /// 原生目录选择器。
 pub mod picker;
@@ -262,8 +280,10 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // 单实例必须排在最前：第二次启动时它负责唤回既有窗口后立即退出，
         // 否则用户每点一次图标就会多出一个托盘图标与一份后台进程。
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            desktop_shell::show_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !native_deep_link::handle_args(app, &args) {
+                desktop_shell::show_main_window(app);
+            }
         }))
         // 附件预览走自定义协议：字节由 webview 直接取，不再经 IPC 传 base64，
         // 省掉三分之一的体积膨胀，也让浏览器能自己缓存；音视频支持 Range，
@@ -382,14 +402,19 @@ pub fn run() {
             }));
             // 托盘与关闭行为在窗口建好之后安装，此时主窗口已可解析。
             desktop_shell::install(app.handle())?;
+            native_app_menu::install(app.handle())?;
             // 材质底座在建窗之后、呈现之前建立：前端的首帧就绪信号要能问到结论。
             window_effects::install(app.handle());
             window_effects::init_window_material(app.handle());
             // 几何恢复排在窗口外壳与材质之后：无边框窗口的 set_size 会按调用那一刻的
             // 外框与客户区差值补偿入参，边框还没定型时恢复出来的尺寸会偏大。
             window_state::install(app.handle());
-            // 兜底呈现：前端首帧就绪信号与 350ms 超时，两条路只会显示一次。
-            window_state::install_show_gate(app.handle());
+            // 兜底呈现：前端首帧就绪信号与 350ms 超时；携带 --minimized 时保持静默驻留托盘。
+            if std::env::args().any(|arg| arg == "--minimized") {
+                window_state::install_show_gate_minimized();
+            } else {
+                window_state::install_show_gate(app.handle());
+            }
             // 独立系统级桌面灵动岛浮窗：按持久化偏好与平台能力按需创建。
             companion_island::install(app.handle());
             desktop_shell::install_global_shortcut(app.handle());
@@ -550,6 +575,17 @@ pub fn run() {
             attachment_media_url,
             export_markdown,
             attachment_save_as,
+            attachment_desktop::desktop_attachment_prepare,
+            attachment_desktop::desktop_attachment_open_menu,
+            attachment_desktop::desktop_attachment_execute,
+            native_menu::desktop_show_context_menu,
+            native_dialog::desktop_confirm_dialog,
+            native_shell_feedback::desktop_set_taskbar_state,
+            native_autostart::desktop_autostart_status,
+            native_autostart::desktop_set_autostart,
+            native_deep_link::desktop_deep_link_status,
+            native_deep_link::desktop_register_deep_link,
+            native_deep_link::desktop_take_pending_deep_link,
             clipboard_read_text,
             clipboard_write_text,
             clipboard_inspect_summary,
@@ -602,6 +638,7 @@ pub fn run() {
             // 托盘退出与切档退出都走这里：窗口几何在这一刻落盘，并收口活跃语音会话。
             if let tauri::RunEvent::Exit = event {
                 crate::voice::stop_active_session();
+                native_power::set_voice_keep_awake(false);
                 window_state::flush(app);
                 updater::release_runtime_release_lease();
             }

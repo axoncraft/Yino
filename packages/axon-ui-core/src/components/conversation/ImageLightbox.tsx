@@ -2,6 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { isDesktopHost, isNativeHost } from '../../backend';
 import { CloseIcon, DownloadIcon } from '../../icons';
+import { registerUiBackHandler } from '../ui/backRegistry';
 import { Z_MODAL } from './chatChrome';
 import { acquireFirstImage, acquireImageUrl, type ImageHandle } from './imageSources';
 import {
@@ -138,13 +139,20 @@ export const ImageLightbox: React.FC<{
   }, [activeAlt, downloadSource, downloading]);
 
   React.useEffect(() => {
+    const offBack = registerUiBackHandler(() => {
+      onClose();
+      return true;
+    });
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
       if (items !== null && event.key === 'ArrowLeft') goPrev();
       if (items !== null && event.key === 'ArrowRight') goNext();
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      offBack();
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [onClose, items, goPrev, goNext]);
 
   const dialog = (

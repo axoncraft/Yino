@@ -12,10 +12,16 @@
           document.documentElement.setAttribute('data-surface', 'island');
         }
         var cached = window.localStorage.getItem('axon.theme');
-        if (cached === 'obsidian') {
-          document.documentElement.setAttribute('data-theme', cached);
+        var resolved = cached === 'system'
+          ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'obsidian' : 'paper')
+          : (cached === 'obsidian' ? 'obsidian' : 'paper');
+        if (cached === 'paper' || cached === 'obsidian' || cached === 'system') {
+          document.documentElement.setAttribute('data-theme-preference', cached);
         }
-        document.documentElement.style.colorScheme = cached === 'obsidian' ? 'dark' : 'light';
+        if (resolved === 'obsidian') {
+          document.documentElement.setAttribute('data-theme', resolved);
+        }
+        document.documentElement.style.colorScheme = resolved === 'obsidian' ? 'dark' : 'light';
       } catch (error) {
         /* localStorage 不可用时保持默认主题，不影响界面可用性 */
       }

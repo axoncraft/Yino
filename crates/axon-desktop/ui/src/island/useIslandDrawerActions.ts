@@ -39,6 +39,7 @@ export interface IslandDrawerActions {
   error: string | null;
   pickingFilesRef: React.MutableRefObject<boolean>;
   addStagedAttachment: (staged: StagedIslandFile) => void;
+  addStagedAttachments: (staged: StagedIslandFile[]) => void;
   removeFile: (path: string) => void;
   clearStagedFiles: () => void;
   handleDropFiles: (files: FileList) => Promise<void>;
@@ -74,6 +75,11 @@ export function useIslandDrawerActions({
 
   const addStagedAttachment = useCallback((staged: StagedIslandFile) => {
     setStagedFiles((prev) => mergeStagedFiles(prev, [staged]));
+  }, []);
+
+  const addStagedAttachments = useCallback((staged: StagedIslandFile[]) => {
+    if (staged.length === 0) return;
+    setStagedFiles((prev) => mergeStagedFiles(prev, staged));
   }, []);
 
   const removeFile = useCallback((path: string) => {
@@ -214,6 +220,7 @@ export function useIslandDrawerActions({
     error,
     pickingFilesRef,
     addStagedAttachment,
+    addStagedAttachments,
     removeFile,
     clearStagedFiles,
     handleDropFiles,

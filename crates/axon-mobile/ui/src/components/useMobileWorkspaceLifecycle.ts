@@ -7,7 +7,7 @@ import type { AttachmentRef } from '@axon/ui-core/conversation/transcript';
 import type { SessionSelection } from '@axon/ui-core/conversation/useConversation';
 import { originBarFor } from '@axon/ui-core/sessionOpening';
 import * as ipc from '@axon/ui-core/ipc';
-import { applyTheme, currentTheme } from '@axon/ui-core/theme';
+import { applyTheme, currentTheme, resolveTheme } from '@axon/ui-core/theme';
 import type { ThemeId, WorkspaceItem } from '@axon/ui-core/types';
 import { useExpiringNotice } from '@axon/ui-core/components/conversation/composerNotice';
 import { registerBackHandler, registerNewIntentHandler, syncSystemBars, triggerHaptic } from '../layout/nativeBridge';
@@ -130,7 +130,7 @@ export function useMobileWorkspaceLifecycle({
         setNotificationsEnabled(prefs.notificationsEnabled);
         onSidebarCollapsedLoaded?.(prefs.sidebarCollapsed === true);
         applyTheme(prefs.theme);
-        syncSystemBars(prefs.theme === 'obsidian');
+        syncSystemBars(resolveTheme(prefs.theme) === 'obsidian');
       })
       .catch(() => {
         syncSystemBars(currentTheme() === 'obsidian');
@@ -372,10 +372,10 @@ export function useMobileWorkspaceLifecycle({
   }, [selection]);
 
   const toggleTheme = useCallback(async () => {
-    const next: ThemeId = theme === 'paper' ? 'obsidian' : 'paper';
+    const next: ThemeId = resolveTheme(theme) === 'paper' ? 'obsidian' : 'paper';
     applyTheme(next);
     setTheme(next);
-    syncSystemBars(next === 'obsidian');
+    syncSystemBars(resolveTheme(next) === 'obsidian');
     triggerHaptic('selection');
     try {
       await ipc.desktopSetTheme(next);

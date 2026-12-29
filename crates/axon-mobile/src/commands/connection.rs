@@ -11,6 +11,7 @@ use axon_client_core::connection::views::{ConnectionSnapshot, ConnectionTestResu
 use axon_client_core::connection::{actions, endpoint, keys, runtime, secret_store, store};
 use axon_client_core::gateway;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_opener::OpenerExt;
 
 use crate::android_tls;
@@ -330,7 +331,7 @@ pub fn parse_external_url(raw: &str) -> Result<url::Url, String> {
     Ok(parsed)
 }
 
-/// 使用系统默认方式打开白名单外部链接（网页或对应应用）。
+/// 使用系统原生方式打开白名单外部链接（Android HTTP(S) 优先 Chrome Custom Tabs）。
 ///
 /// # Errors
 ///
@@ -338,6 +339,23 @@ pub fn parse_external_url(raw: &str) -> Result<url::Url, String> {
 #[tauri::command(async)]
 pub fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let parsed = parse_external_url(&url)?;
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        let url_str = parsed.to_string();
+        let opened = if matches!(parsed.scheme(), "http" | "https") {
+            let dark = super::preferences::desktop_preferences()
+                .is_ok_and(|prefs| prefs.theme == super::preferences::THEME_OBSIDIAN);
+            super::native_ui::open_web_custom_tab(&url_str, dark)?
+        } else {
+            super::native_ui::open_external_scheme(&url_str)?
+        };
+        if opened {
+            return Ok(());
+        }
+        return Err("无法打开外部地址".to_owned());
+    }
+    #[cfg(not(target_os = "android"))]
     app.opener()
         .open_url(parsed.to_string(), None::<&str>)
         .map_err(|error| format!("无法打开外部地址：{error}"))

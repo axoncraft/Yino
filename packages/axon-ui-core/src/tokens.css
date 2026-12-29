@@ -183,7 +183,6 @@ html[data-theme='obsidian'] {
   color-scheme: dark;
   /* 黑曜石取阳极氧化铝的微晶强度。 */
   --noise-opacity: 0.022;
-  color-scheme: dark;
   --color-canvas: #11141B;
   --color-sidebar: #0B0D11;
   --color-sidebar-translucent: rgba(11, 13, 17, 0.60);
@@ -435,7 +434,9 @@ html[data-theme='obsidian'] ::selection {
 }
 
 /*
- * 主题瞬切锁：切主题的那一帧屏蔽所有 CSS 插值过渡，单帧完成换色，不留颜色爬行残影。
+ * 主题瞬切锁：切主题的那一帧屏蔽 CSS 插值过渡，单帧完成换色，不留颜色爬行残影。
+ * 刻意不写 `animation: none`：清空并恢复动画会让整页已完成的一次性入场动画
+ * （view-swap-in、overlay-panel-in、overlay-scrim-in 等）从 opacity: 0 重播，引起整窗闪烁。
  * 由 theme.ts 的前后两帧 requestAnimationFrame 挂上再摘掉。
  */
 .disable-transitions,
@@ -443,7 +444,6 @@ html[data-theme='obsidian'] ::selection {
 .disable-transitions *::before,
 .disable-transitions *::after {
   transition: none !important;
-  animation: none !important;
 }
 
 /*

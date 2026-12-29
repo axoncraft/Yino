@@ -30,7 +30,11 @@ use axon_client_core::identity::{ClientIdentity, install_client_identity};
 use axon_client_core::session_source::{GatewaySessionSource, SessionSource};
 use tauri::{Emitter, Manager};
 
-use commands::attachment_download::mobile_download_attachment;
+use commands::attachment_download::{
+    mobile_attachment_cache_stats, mobile_attachment_status, mobile_cancel_attachment_download,
+    mobile_clear_attachment_cache, mobile_delete_downloaded_attachment, mobile_download_attachment,
+    mobile_open_attachment,
+};
 use commands::automation::{
     cron_config, cron_create, cron_history, cron_list, cron_pause, cron_remove, cron_resume,
     cron_run, cron_sessions, cron_update,
@@ -67,6 +71,14 @@ use commands::image_save::mobile_save_image_to_album;
 use commands::location::{
     client_location_state, client_refresh_location, location_refresh_daemon, location_status,
     location_test_provider, mobile_set_client_location_sample,
+};
+use commands::native_media::{
+    mobile_open_image_viewer, mobile_open_video_player, mobile_pick_media, mobile_scan_qr_code,
+    mobile_share_image_bytes,
+};
+use commands::native_ui::{
+    mobile_set_keep_screen_on, mobile_share_file, mobile_share_text, mobile_show_action_sheet,
+    mobile_show_confirm_dialog, mobile_show_toast,
 };
 use commands::preferences::{
     desktop_preferences, desktop_remember_view, desktop_set_composer_model,
@@ -310,6 +322,23 @@ pub fn run() {
             mobile_haptic,
             mobile_save_image_to_album,
             mobile_download_attachment,
+            mobile_cancel_attachment_download,
+            mobile_attachment_status,
+            mobile_delete_downloaded_attachment,
+            mobile_attachment_cache_stats,
+            mobile_clear_attachment_cache,
+            mobile_open_attachment,
+            mobile_show_action_sheet,
+            mobile_show_confirm_dialog,
+            mobile_show_toast,
+            mobile_share_text,
+            mobile_share_file,
+            mobile_set_keep_screen_on,
+            mobile_pick_media,
+            mobile_open_image_viewer,
+            mobile_open_video_player,
+            mobile_scan_qr_code,
+            mobile_share_image_bytes,
             mobile_device_capabilities,
             clipboard_read_text,
             clipboard_write_text,

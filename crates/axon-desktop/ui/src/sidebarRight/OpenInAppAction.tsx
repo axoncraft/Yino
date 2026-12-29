@@ -1,4 +1,5 @@
 import React from 'react';
+import { isDesktopHost } from '@axon/ui-core/backend';
 import * as ipc from '@axon/ui-core/ipc';
 import type { FileApplicationItem } from '@axon/ui-core/types';
 import { ChevronDownIcon, FolderOpenIcon, OpenInAppIcon } from '@axon/ui-core/icons';
@@ -166,6 +167,36 @@ export const OpenInAppAction: React.FC<OpenInAppActionProps> = ({
     />
   );
 
+  const openNativeMenu = React.useCallback(async () => {
+    let list = apps;
+    try {
+      list = await ipc.fileApplications(root, path);
+      setApplications(list);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+    const items: ipc.NativeMenuItemInput[] = list.map((app) => ({
+      id: `app:${app.id}`,
+      label: app.id === preferred?.id ? `${app.name}（默认）` : app.name,
+      checked: app.id === preferred?.id,
+    }));
+    items.push({
+      id: 'reveal',
+      label: footerLabel,
+      separatorBefore: items.length > 0,
+    });
+    void ipc
+      .desktopShowContextMenu(items, (chosenId) => {
+        if (chosenId === 'reveal') {
+          run(ipc.revealWorkspaceFile(root, path));
+        } else if (chosenId.startsWith('app:')) {
+          run(ipc.openWorkspaceFileWith(root, path, chosenId.slice(4)));
+        }
+      })
+      .catch(() => undefined);
+  }, [apps, footerLabel, path, preferred?.id, root, run]);
+
   return (
     <Dropdown
       align="end"
@@ -210,7 +241,7 @@ export const OpenInAppAction: React.FC<OpenInAppActionProps> = ({
               aria-label="更多打开方式"
               title="更多打开方式"
               data-open-path-more={prominent ? undefined : ''}
-              onClick={toggle}
+              onClick={isDesktopHost() ? () => void openNativeMenu() : toggle}
             >
               <ChevronDownIcon size={prominent ? 14 : 12} />
             </button>

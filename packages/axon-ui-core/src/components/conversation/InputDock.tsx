@@ -125,7 +125,10 @@ export const InputDock: React.FC<InputDockProps> = ({
   const cardRef = React.useRef<HTMLDivElement>(null);
   const {
     attachments, notice, dragging, notify, handlePaste, pick, captureScreen, remove, clear, stageLargeText, dropHandlers,
-  } = useComposerAttachments(sessionKey, { enableScreenCapture: !compact && !mobile && enabled });
+  } = useComposerAttachments(sessionKey, {
+    enableScreenCapture: !compact && !mobile && enabled,
+    enableNativeDrop: !compact && !mobile && enabled,
+  });
   /*
    * 右键菜单的粘贴要先经过编辑控制器，而链接控制器又依赖编辑控制器的写入，
    * 因此用一个稳定的转发把两边接上：编辑控制器先拿到入口，链接控制器随后挂上。

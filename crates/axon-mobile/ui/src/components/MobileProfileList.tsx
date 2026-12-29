@@ -4,6 +4,7 @@ import type { ProfileView } from '@axon/ui-core/connectionTypes';
 import { Button, IconButton } from '@axon/ui-core/components/ui/controls';
 import { Banner, Chip, ListRow, StateDot, Text } from '@axon/ui-core/components/ui/surfaces';
 import { AlertCircleIcon, TrashIcon } from '@axon/ui-core/icons';
+import { isMobileNativeHost, mobileShowConfirmDialog } from '@axon/ui-core/ipcMobileNative';
 import { MobileBottomSheet } from './MobileBottomSheet';
 import { triggerHaptic } from '../layout/nativeBridge';
 
@@ -80,6 +81,22 @@ export const MobileProfileList: React.FC<MobileProfileListProps> = ({
                   className="min-w-[44px] min-h-[44px] shrink-0 text-text-tertiary hover:text-danger mobile-pressable"
                   onClick={() => {
                     triggerHaptic('selection');
+                    if (isMobileNativeHost()) {
+                      void mobileShowConfirmDialog({
+                        title: '确认删除连接档案',
+                        message: `确定删除远端主机档案「${profile.label}」吗？删除后本地将移除该档案及已保存的访问密钥，不可恢复。\n\n地址：${profile.endpoint}`,
+                        confirmLabel: '确认删除',
+                        cancelLabel: '取消',
+                        danger: true,
+                      })
+                        .then(async (confirmed) => {
+                          if (!confirmed) return;
+                          triggerHaptic('confirm');
+                          await deleteProfile(profile.id);
+                        })
+                        .catch(() => undefined);
+                      return;
+                    }
                     setDeleteError(null);
                     setConfirmTarget(profile);
                   }}

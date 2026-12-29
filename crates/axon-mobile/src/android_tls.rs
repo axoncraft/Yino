@@ -37,6 +37,8 @@ mod imp {
         pub deeplink_class: Global<JClass<'static>>,
         /// `com.axon.mobile.AxonNativeUi` 类引用。
         pub native_ui_class: Global<JClass<'static>>,
+        /// `com.axon.mobile.AxonNativePlatform` 类引用（操作单、弹窗、原生打开/分享/媒体/扫码）。
+        pub native_platform_class: Global<JClass<'static>>,
         /// `com.axon.mobile.AxonShareBridge` 类引用。
         pub share_class: Global<JClass<'static>>,
         /// `com.axon.mobile.AxonPushController` 类引用。
@@ -133,6 +135,7 @@ mod imp {
         let nt_global = load_app_class(env, &class_loader, "com.axon.mobile.AxonNotifier")?;
         let dl_global = load_app_class(env, &class_loader, "com.axon.mobile.AxonDeepLinkBridge")?;
         let ui_global = load_app_class(env, &class_loader, "com.axon.mobile.AxonNativeUi")?;
+        let np_global = load_app_class(env, &class_loader, "com.axon.mobile.AxonNativePlatform")?;
         let sh_global = load_app_class(env, &class_loader, "com.axon.mobile.AxonShareBridge")?;
         let pc_global = load_app_class(env, &class_loader, "com.axon.mobile.AxonPushController")?;
         let af_global = load_app_class(env, &class_loader, "com.axon.mobile.AxonAudioFocus")?;
@@ -143,6 +146,7 @@ mod imp {
             notifier_class: nt_global,
             deeplink_class: dl_global,
             native_ui_class: ui_global,
+            native_platform_class: np_global,
             share_class: sh_global,
             push_controller_class: pc_global,
             audio_focus_class: af_global,

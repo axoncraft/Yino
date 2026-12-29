@@ -620,6 +620,19 @@ pub(crate) fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             &as_str("dataBase64")?,
         )?)
         .map_err(stringify)?),
+        "desktop_autostart_status" => Ok(serde_json::json!({
+            "supported": false,
+            "enabled": false,
+            "minimized": true,
+            "targetPath": "",
+            "reason": "浏览器调试桥不支持开机自启动"
+        })),
+        "desktop_deep_link_status" => Ok(serde_json::json!({
+            "supported": false,
+            "registered": false,
+            "scheme": "axon"
+        })),
+        "desktop_take_pending_deep_link" => Ok(Value::Null),
         other => {
             if let Some(handled) =
                 crate::dev_server_dispatch_memory::dispatch_memory_command(other, args)

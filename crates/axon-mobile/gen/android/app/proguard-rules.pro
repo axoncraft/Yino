@@ -29,6 +29,14 @@
 -keep class com.axon.mobile.AxonNotifier { *; }
 -keep class com.axon.mobile.AxonDeepLinkBridge { *; }
 -keep class com.axon.mobile.AxonNativeUi { *; }
+-keep class com.axon.mobile.AxonNativePlatform { *; }
+-keep class com.axon.mobile.AxonNativeSheet { *; }
+-keep class com.axon.mobile.AxonFileOpener { *; }
+-keep class com.axon.mobile.AxonMediaPicker { *; }
+-keep class com.axon.mobile.AxonImageViewerActivity { *; }
+-keep class com.axon.mobile.AxonVideoPlayerActivity { *; }
+-keep class com.axon.mobile.AxonQrScannerActivity { *; }
+-keep class com.axon.mobile.AxonPdfViewerActivity { *; }
 -keep class com.axon.mobile.AxonShareBridge { *; }
 -keep class com.axon.mobile.AxonApplication { *; }
 -keep class com.axon.mobile.AxonPushNativeBridge { *; }

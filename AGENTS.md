@@ -28,11 +28,23 @@
 * **UI 任务前置必读 (CRITICAL)**：任何涉及 `crates/axon-desktop/ui/**` 或桌面端渲染逻辑的任务，**第一个动作**必须是完整阅读 `docs/design/ui-constraints.md` 与 `docs/design/workbench-design-system.md`，并按 `docs/design/ui-constraints.md` 第 8 节的开工检查表逐项确认。**未读不得修改任何界面代码**；新增颜色、字号、圆角、状态或组件形态时，必须先改这两份文档，再改实现。
 * **先确认规范与 Skill，再动工**：开工前先确认是否存在相关的设计与前端开发 Skill（如 `frontend-ui-ux`），存在则加载并严格遵循其规范。仓库内的 SSOT 同样必须先读：UI 约束看 `docs/design/ui-constraints.md`；视觉、动效与令牌看 `docs/design/workbench-design-system.md`；桌面端职责边界与操作手册看 `docs/desktop.md`。禁止另起一套视觉语言、组件体系或交互范式。
 * **禁止重复实现，先抽共用组件**：同一页面或不同页面之间出现**多处 80% 以上高度一致**的内容与结构时，**禁止**复制粘贴各写一遍，必须先抽象成共用组件（单一实现，差异用 props 或变体参数化）；已经是共用组件的按职责继续下沉，不得用复制绕开抽象。新写一段界面前先检索既有组件是否已覆盖该形态。
-* **优先使用原生能力**：优先用 Tauri 2 与平台 WebView 的原生能力（窗口、菜单、托盘、单实例、文件对话框、剪贴板、通知、IPC 通道等），以及 Axon 既有网关协议与运行态接口取得数据；自研或引入第三方实现必须给出必要性理由。新增依赖按合同逐项登记，禁止为「看起来高级」引入自带样式的组件库、重型状态库或第二套图标体系。
+* **原生能力第一原则 (CRITICAL)**：桌面端与移动端统一遵循原生能力第一原则。优先使用 Tauri 2 与操作系统原生能力及原生 UI（窗口材质、菜单与原生右键菜单、托盘、全局热键、文件/目录对话框、系统通知、剪贴板、系统默认应用打开与文件管理器定位等），以及 Axon 既有网关协议与运行态接口取得数据；**只有在系统原生能力确实无法满足需求，或属于复杂富文本对话流等天然由 WebView 承载的界面时，才允许回退使用 Web 能力**，并须在代码注释或设计说明中写明放弃原生的原因。严禁用简陋的 HTML 弹窗、浏览器默认控件或不稳定的 Web API 凑合制造「网页套壳廉价感」。新增依赖按合同逐项登记，禁止为「看起来高级」引入自带样式的组件库、重型状态库或第二套图标体系。
 * **依赖只用稳定版**：严禁 alpha、beta、rc、canary、next、insiders 等预发布线，包括把 Tauri 升到 3.x 预发布。
 * **跨平台是一等公民**：Windows、macOS、Linux 三平台同时成立（`.github/workflows/ci.yml` 的 matrix 已在三平台跑门禁）。禁止写死路径分隔符、盘符、用户目录、Windows 专有 shell 或注册表假设、macOS 专有 API 假设；平台差异集中在适配层用 `cfg` 收敛或运行时能力探测，前端不得依赖仅某一平台可用的 WebView 行为。平台验证强度不一致时如实标注（哪些平台真跑过、哪些只做到编译与单测）。
 * **能力探测优先于平台假设**：能用 `--self-check`、网关 `/api/v1/*` 或运行态查询判断的可用性，不用编译期猜测替代；降级与不可用必须显式可见，不得静默失效。
 * **数据一律经网关**：桌面端不得直连运行态数据库，不得依赖 `axon-session`、`axon-session-runtime`、`axon-domain`、`rusqlite`（该边界由 `tools/check-architecture.py` 的依赖门禁强制）。
+
+#### axon-mobile 移动端开发约束 (必须执行)
+
+* **原生能力第一原则 (CRITICAL)**：与桌面端保持统一口径。开发 `crates/axon-mobile/**` 及 `packages/axon-ui-core/**` 的移动端交互路径时，**必须优先使用 Android / iOS 系统原生能力与原生 UI 组件**；**只有在系统原生能力确实无法满足需求，或属于复杂富文本对话流等天然由 WebView 承载的界面时，才允许回退使用 Web 能力**，并须在代码注释或设计说明中写明放弃原生的原因。严禁用简陋的 HTML 弹窗、浏览器默认控件或不稳定的 Web API 凑合制造「网页套壳廉价感」。
+* **高频交互与系统能力的原生基线**：
+  * **文件打开、分享与安装**：一律走系统原生桥接（Android `FileProvider` + `Intent.ACTION_VIEW` / `Intent.createChooser` / `Intent.ACTION_SEND` 及 `canRequestPackageInstalls()` 前置引导；iOS `UIDocumentInteractionController` / `UIActivityViewController` / `QLPreviewController`），禁止在移动端用 `<a download>` 或在 WebView 里自绘「选择其他应用」列表。
+  * **操作菜单、确认弹窗与单选列表**：短交互操作单、打开方式菜单、危险二次确认与轻量单选优先使用原生组件（Android 复用仓库已有 Material 3 依赖的 `BottomSheetDialog` / `MaterialAlertDialogBuilder`；iOS 使用 `UIAlertController` / 原生 Sheet），禁止在移动端复用桌面悬浮 `Dropdown`、居中 Web 模态框或浏览器 `alert`/`confirm`。
+  * **媒体、文件与硬件能力**：拍照、选相册与选文件优先走原生相机、系统 Photo Picker 与 SAF 文档选择器（不再新增隐藏 `<input type="file">` 走 WebView 兜底）；扫码优先原生相机条码引擎而非 `getUserMedia` + JS 轮询；屏幕常亮（`FLAG_KEEP_SCREEN_ON`）、剪贴板、触觉反馈、音量流路由、定位、音频焦点、通知与 Toast 一律走原生桥接，禁止依赖不稳定的 Web API（如 `navigator.wakeLock`）静默降级。
+  * **全屏看图、音视频与外部网页**：全屏看图与长视频播放优先原生手势/播放器能力，禁止裸露浏览器默认 `<audio controls>`/`<video controls>` 播放条；外部 HTTP(S) 网页优先系统内嵌浏览器标签（Chrome Custom Tabs / `SFSafariViewController`）。
+* **WebView 兜底层的原生体验红线**：凡确需留在 WebView 承载的页面与浮层，必须接入 `registerBackHandler` 响应系统返回手势、遵守四边安全区与软键盘避让、仅用 `transform`/`opacity` 做合成层动效，并遵守 `docs/design/mobile-client-architecture.md` 第 5 节的触控与阅读规范。
+* **原生组件先抽共用底座**：新增原生弹窗、底部操作单、系统选择器等能力时，优先在原生层抽象通用可复用的桥接组件（如统一的数据驱动原生 BottomSheet / AlertDialog），避免为每个业务场景各写一份重复 JNI 与布局代码。
+* **纯远程边界与跨平台对称**：严格遵守 `docs/design/mobile-client-architecture.md` 的纯远程遥控与网关数据边界；Rust IPC 契约保持平台无关，Android（Kotlin/JNI）与 iOS（Swift）原生实现收敛在各自平台适配层，非目标平台须显式返回中文降级说明而非静默失败；依赖只用稳定版。
 
 ### 阶段 II：质量与合规性检查 (必须执行)
 

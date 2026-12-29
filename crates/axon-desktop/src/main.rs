@@ -66,5 +66,6 @@ fn main() {
         }
     }
 
+    axon_desktop::native_deep_link::capture_initial_args(&args);
     axon_desktop::run();
 }

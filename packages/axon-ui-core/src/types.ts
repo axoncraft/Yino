@@ -303,7 +303,7 @@ export type {
 };
 
 /** 界面主题标识。纸白（paper）是默认，黑曜石（obsidian）为可选暗色主题。 */
-export type ThemeId = 'paper' | 'obsidian';
+export type ThemeId = 'paper' | 'obsidian' | 'system';
 
 /** 桌面偏好。 */
 export interface DesktopPreferences {

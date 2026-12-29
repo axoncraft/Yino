@@ -32,6 +32,8 @@ import { useSettledValue } from '@axon/ui-core/components/conversation/conversat
 import { useExpiringNotice } from '@axon/ui-core/components/conversation/composerNotice';
 import { Banner } from '@axon/ui-core/components/ui/surfaces';
 import { AlertCircleIcon } from '@axon/ui-core/icons';
+import { isMobileNativeHost, mobileShowActionSheet } from '@axon/ui-core/ipcMobileNative';
+import * as ipc from '@axon/ui-core/ipc';
 import { useScreenWakeLock } from './useScreenWakeLock';
 import { triggerHaptic } from '../layout/nativeBridge';
 import { MobileMetricsBar } from './MobileMetricsBar';
@@ -515,7 +517,42 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
               reopenToken={questionReopenToken}
               questionError={conversation.questionError}
               onDismissQuestionError={conversation.dismissQuestionError}
-              onPickAttachment={() => attachmentsState.setAttachSheetOpen(true)}
+              onPickAttachment={() => {
+                if (isMobileNativeHost()) {
+                  void mobileShowActionSheet({
+                    title: '添加附件',
+                    cancelLabel: '取消',
+                    items: [
+                      { id: 'camera', label: '相机', subtitle: '拍摄照片并添加' },
+                      { id: 'album', label: '相册', subtitle: '使用系统照片选择器' },
+                      { id: 'file', label: '文件', subtitle: '使用系统文件选择器' },
+                      ...(onClipboardShareText !== undefined
+                        ? [{ id: 'clipboard', label: '剪贴板', subtitle: '读取当前剪贴板文本' }]
+                        : []),
+                      { id: 'call', label: '打电话', subtitle: '开始连续语音对话' },
+                    ],
+                  })
+                    .then(async (choice) => {
+                      if (choice === 'camera' || choice === 'album' || choice === 'file') {
+                        await attachmentsState.pickNative(choice);
+                      } else if (choice === 'clipboard') {
+                        const raw = await ipc.clipboardReadText().catch(() => '');
+                        const trimmed = raw.trim();
+                        if (trimmed.length > 0) {
+                          onClipboardShareText?.(trimmed);
+                        }
+                      } else if (choice === 'call') {
+                        onStartCall?.();
+                        startVoice();
+                      }
+                    })
+                    .catch(() => {
+                      attachmentsState.setAttachSheetOpen(true);
+                    });
+                  return;
+                }
+                attachmentsState.setAttachSheetOpen(true);
+              }}
               ensureVoiceSession={ensureVoiceSession}
               onVoiceTurn={(interactionId, utterance, targetSessionId) => {
                 commitCallLine('user', utterance);

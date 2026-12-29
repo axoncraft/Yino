@@ -109,6 +109,7 @@ fn claim_owner(app: &tauri::AppHandle, next_owner: &str) -> u64 {
         );
     }
     notify_owner_changed(app, Some(next_owner));
+    crate::native_power::set_voice_keep_awake(true);
     generation
 }
 
@@ -127,8 +128,11 @@ fn release_owner_if_generation(app: Option<&tauri::AppHandle>, generation: u64) 
             false
         }
     };
-    if cleared && let Some(handle) = app.or_else(|| VOICE_APP.get()) {
-        notify_owner_changed(handle, None);
+    if cleared {
+        crate::native_power::set_voice_keep_awake(false);
+        if let Some(handle) = app.or_else(|| VOICE_APP.get()) {
+            notify_owner_changed(handle, None);
+        }
     }
     cleared
 }
@@ -145,8 +149,11 @@ fn release_owner_if_label(app: Option<&tauri::AppHandle>, label: &str) -> bool {
             false
         }
     };
-    if cleared && let Some(handle) = app.or_else(|| VOICE_APP.get()) {
-        notify_owner_changed(handle, None);
+    if cleared {
+        crate::native_power::set_voice_keep_awake(false);
+        if let Some(handle) = app.or_else(|| VOICE_APP.get()) {
+            notify_owner_changed(handle, None);
+        }
     }
     cleared
 }
@@ -180,6 +187,7 @@ pub fn stop_active_session() {
         .take()
         .map(|entry| entry.label);
     voice::stop_active_session();
+    crate::native_power::set_voice_keep_awake(false);
     if let Some(app) = VOICE_APP.get() {
         if let Some(prev) = previous {
             let _ = app.emit_to(

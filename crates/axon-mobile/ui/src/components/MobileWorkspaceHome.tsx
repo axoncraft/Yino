@@ -4,6 +4,7 @@ import type { SessionSelection } from '@axon/ui-core/conversation/useConversatio
 import * as ipc from '@axon/ui-core/ipc';
 import type { SettingsSection } from '@axon/ui-core/types';
 import { useWorkspacesFeed } from '@axon/ui-core/useWorkspacesFeed';
+import { resetAttachmentDownloadsCache } from '@axon/ui-core/components/conversation/attachmentDownloads';
 import { resolveEnterSubmits, useEnterToSendMode } from '../layout/enterToSendPref';
 import { dispatchMobileBack, triggerHaptic } from '../layout/nativeBridge';
 import { useMobileShortcuts } from '../layout/useMobileShortcuts';
@@ -217,6 +218,7 @@ export const MobileWorkspaceHome: React.FC<MobileWorkspaceHomeProps> = ({
     triggerHaptic('selection');
     try {
       await switchProfile(profileId);
+      resetAttachmentDownloadsCache();
       await loadConnectionState();
       void retryWorkspaces();
       setConfigRevision((value) => value + 1);

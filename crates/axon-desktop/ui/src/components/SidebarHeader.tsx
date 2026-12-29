@@ -11,7 +11,7 @@ import {
 } from '@axon/ui-core/icons';
 import { IconButton, Input } from '@axon/ui-core/components/ui/controls';
 import { Text } from '@axon/ui-core/components/ui/surfaces';
-import { ROW_ICON_COLUMN } from './SidebarRows';
+import { ROW_ICON_COLUMN, ROW_STATE, rowTone } from './SidebarRows';
 import { ViewOptionsMenu, groupModeTitle } from '@axon/ui-core/components/ViewOptionsMenu';
 import type { ArchivedFilter, GroupMode, OrderMode } from '@axon/ui-core/components/ViewOptionsMenu';
 
@@ -20,6 +20,45 @@ import type { ArchivedFilter, GroupMode, OrderMode } from '@axon/ui-core/compone
  *
  * 从 Sidebar.tsx 拆出以保持单一职责并严控单文件行数上限。
  */
+
+export interface NavRowProps {
+  icon: React.ReactNode;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}
+
+/** 侧栏顶部主导航行：选中指示由整列的 NavGlide 承担，行内不画静态条。 */
+export const NavRow: React.FC<NavRowProps> = ({ icon, label, active, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-current={active ? 'page' : undefined}
+    className={`${ROW_STATE} ${rowTone(active)} w-full h-8 px-0 text-left`}
+  >
+    <span className={`${ROW_ICON_COLUMN} text-text-tertiary`}>{icon}</span>
+    <Text size="body" className="leading-5" truncate>
+      {label}
+    </Text>
+  </button>
+);
+
+export const SidebarResizeHandle: React.FC<{
+  onStartResize: () => void;
+  onReset: () => void;
+}> = ({ onStartResize, onReset }) => (
+  <div
+    role="separator"
+    aria-orientation="vertical"
+    aria-label="调整侧栏宽度"
+    onMouseDown={(event) => {
+      event.preventDefault();
+      onStartResize();
+    }}
+    onDoubleClick={onReset}
+    className="absolute top-0 right-0 w-2 -mr-1 h-full cursor-col-resize touch-none z-20"
+  />
+);
 
 export interface SidebarBrandBarProps {
   onToggleSidebar: () => void;

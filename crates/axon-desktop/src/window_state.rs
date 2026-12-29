@@ -225,6 +225,11 @@ pub fn install_show_gate(app: &AppHandle) {
     });
 }
 
+/// 携带 `--minimized` 启动时保持静默驻留托盘，不自动弹出主窗口。
+pub fn install_show_gate_minimized() {
+    REVEALED.store(true, Ordering::SeqCst);
+}
+
 /// 呈现主窗口。
 ///
 /// 幂等：就绪信号与兜底超时可能同时到达，先到的那一次生效，

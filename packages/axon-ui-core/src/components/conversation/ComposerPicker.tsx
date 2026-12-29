@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckIcon, ChevronDownIcon, CloseIcon } from '../../icons';
+import { isMobileNativeHost, mobileShowActionSheet } from '../../ipcMobileNative';
 import { modelNameOnly } from '../../conversation/format';
 import { REASONING_EFFORTS } from '../../conversation/reasoningEffort';
+import { registerUiBackHandler } from '../ui/backRegistry';
 import { IconButton } from '../ui/controls';
 import { Dropdown, MenuItem, MenuLabel } from '../ui/overlays';
 import { useFocusTrap } from '../ui/useFocusTrap';
@@ -176,6 +178,10 @@ export const ComposerPicker: React.FC<ComposerPickerProps> = ({
       dragOffsetYRef.current = 0;
       return undefined;
     }
+    const offBack = registerUiBackHandler(() => {
+      setSheetOpen(false);
+      return true;
+    });
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.stopPropagation();
@@ -183,7 +189,10 @@ export const ComposerPicker: React.FC<ComposerPickerProps> = ({
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    return () => {
+      offBack();
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
   }, [sheetOpen]);
 
   const handleSheetDragStart = (event: React.PointerEvent<HTMLDivElement>): void => {
@@ -219,12 +228,60 @@ export const ComposerPicker: React.FC<ComposerPickerProps> = ({
     }
   };
 
+  const openNativePicker = async (): Promise<void> => {
+    const choice = await mobileShowActionSheet({
+      title: '模型与推理等级',
+      subtitle: `${modelNameOnly(model) || '未选择模型'} · ${displayEffort(effort)}`,
+      cancelLabel: '取消',
+      items: [
+        {
+          id: '__effort__',
+          label: '切换推理等级',
+          subtitle: `当前：${displayEffort(effort)}`,
+          section: '推理等级',
+          chevron: true,
+        },
+        ...models.map((option) => ({
+          id: `model:${option}`,
+          label: option,
+          section: '模型',
+          selected: option === model,
+        })),
+      ],
+    }).catch(() => null);
+    if (choice === null) return;
+    if (choice === '__effort__') {
+      const pickedEffort = await mobileShowActionSheet({
+        title: '选择推理等级',
+        cancelLabel: '取消',
+        items: REASONING_EFFORTS.map((option) => ({
+          id: option,
+          label: displayEffort(option),
+          selected: option === effort,
+        })),
+      }).catch(() => null);
+      if (pickedEffort !== null) {
+        onReasoningEffortChange(pickedEffort);
+      }
+      return;
+    }
+    if (choice.startsWith('model:')) {
+      onModelChange(choice.slice('model:'.length));
+    }
+  };
+
   if (useCompactSheet) {
     return (
       <>
         <button
           type="button"
-          onClick={() => setSheetOpen(true)}
+          onClick={() => {
+            if (isMobileNativeHost()) {
+              void openNativePicker();
+              return;
+            }
+            setSheetOpen(true);
+          }}
           disabled={configBusy || configLocked}
           title={configLocked ? '自动化会话的模型和思考强度已固定' : undefined}
           aria-haspopup="dialog"

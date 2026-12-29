@@ -3,6 +3,12 @@ import * as ipc from '@axon/ui-core/ipc';
 import { changedFilesOf, type TurnState } from '@axon/ui-core/conversation/transcript';
 import { addressPath, fileAddress, parseChangesAddress, parseChoiceAddress } from '@axon/ui-core/railAddress';
 import { isAbsoluteReference } from '@axon/ui-core/resources/referenceIndex';
+import {
+  downloadAttachment,
+  openDownloadedAttachment,
+} from '@axon/ui-core/ipcAttachment';
+import { isMobileNativeHost, mobileShowToast } from '@axon/ui-core/ipcMobileNative';
+import { markAttachmentDownloaded } from '@axon/ui-core/components/conversation/attachmentDownloads';
 import { CodeBlock } from '@axon/ui-core/components/conversation/CodeBlock';
 import { FileTree } from '@axon/ui-core/components/conversation/fileTree';
 import { Markdown } from '@axon/ui-core/components/conversation/Markdown';
@@ -91,7 +97,24 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
 
   const ext = useMemo(() => (targetPath ? fileExt(targetPath) : ''), [targetPath]);
   const isImage = IMAGE_EXTS.has(ext);
+  const isPdf = ext === 'pdf';
   const isMarkdown = MARKDOWN_EXTS.has(ext);
+  const [pdfOpening, setPdfOpening] = useState(false);
+
+  const openPdfNatively = useCallback(async () => {
+    if (targetPath === null || pdfOpening) return;
+    setPdfOpening(true);
+    try {
+      const saved = await downloadAttachment(targetPath, fileTitle(targetPath));
+      markAttachmentDownloaded(targetPath, saved);
+      await openDownloadedAttachment(targetPath, 'preview_pdf', false);
+    } catch (caught: unknown) {
+      const msg = caught instanceof Error ? caught.message : '打开 PDF 失败';
+      void mobileShowToast(msg);
+    } finally {
+      setPdfOpening(false);
+    }
+  }, [pdfOpening, targetPath]);
   const needsWorkspace =
     targetPath !== null && workspaceRoot === null && !isAbsoluteReference(targetPath);
 
@@ -119,6 +142,9 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
         setDirectoryRoot(stat.absolute_path);
         return;
       }
+      if (isPdf && isMobileNativeHost()) {
+        return;
+      }
       if (isImage) {
         const bytes = await ipc.readWorkspaceBytes(base, targetPath);
         if (serial !== requestSerialRef.current) return;
@@ -140,7 +166,7 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
         setLoading(false);
       }
     }
-  }, [isImage, needsWorkspace, targetPath, workspaceRoot]);
+  }, [isImage, isPdf, needsWorkspace, targetPath, workspaceRoot]);
 
   useEffect(() => {
     void loadTarget();
@@ -237,6 +263,23 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
             </Text>
             {needsWorkspace ? (
               <EmptyState title="无法确定工作区根目录" description="请先选择一个工作区后再打开相对路径" />
+            ) : isPdf && isMobileNativeHost() ? (
+              <Panel clip className="p-4 space-y-3 text-center">
+                <Text size="sm" strong className="block">
+                  {sheetTitle}
+                </Text>
+                <Text tone="secondary" size="xs" className="block">
+                  PDF 文档建议使用原生阅读器浏览，支持流畅滚动与系统其他应用打开。
+                </Text>
+                <Button
+                  variant="primary"
+                  className="w-full min-h-[48px] mobile-pressable"
+                  disabled={pdfOpening}
+                  onClick={() => void openPdfNatively()}
+                >
+                  {pdfOpening ? '正在准备 PDF…' : '下载并用原生阅读器打开'}
+                </Button>
+              </Panel>
             ) : loading ? (
               <LoadingState label="正在读取远端文件" />
             ) : error !== null ? (

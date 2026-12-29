@@ -6,7 +6,8 @@
 
 | 入口 | 说明 |
 |---|---|
-| `axon desktop` | 稳定入口：经安装根 launcher 转发到 `current.json` 指向版本目录内的桌面二进制；launcher 会脱离控制台并把标准输入输出丢弃 |
+| `axon desktop` | 稳定入口：经安装根 launcher 转发到 `current.json` 指向版本目录内的桌面二进制；launcher 会脱离控制台并把标准输入输出丢弃。支持 `--minimized` 静默驻留托盘 |
+| `axon://session/<id>` / `axon://settings/<section>` / `axon://new-chat` | 桌面协议深链：唤起主窗口并跳转到指定会话、设置分区或新建对话 |
 | `axon-desktop.exe --self-check` | 单行 JSON 自检，退出码 0 成功、1 失败 |
 | `axon-desktop.exe --serve <端口> [静态目录]` | 启动本地调试桥，端口省略时取 `14222` |
 | 不带参数运行版本目录内二进制 | 启动工作台窗口 |
@@ -107,7 +108,7 @@
 
 - **适用场景**：构建好 APK、导出 PDF / DOCX 报告或打包 zip 后，直接以 `![说明](<绝对路径>)` 发给用户下载，不必再让用户去目录里找文件；涉及商品、支付、即时通讯等应用操作时，直接给可点击链接，例如 `[打开淘宝](taobao://item.taobao.com/item.htm?id=123)`，用户点一下确认即可唤起应用；聊天里的二维码图片长按可「识别图中二维码」并按同一规则打开。
 - **附件后缀**：`apk`、`pdf`、`zip`、`docx`、`xlsx`、`pptx`、`epub`、`7z`、`gz`、`tar`、`md`、`txt`、`json`、`csv`、`log`。网关按后缀白名单与文件头魔数双重校验，下载走全量流式并支持 Range；其他后缀不渲染附件卡片。
-- **操作菜单**：点击附件卡片先弹应用内菜单（不用 `window.confirm`）。`pdf`、`md`、`txt`、`json`、`csv`、`log` 显示「预览 + 下载」，预览复用既有文件预览机制（桌面支持 PDF 与文本，移动端支持文本与图片）；`apk` 等非文档类型只显示「下载」。
+- **操作菜单**：桌面端点击附件卡片调起系统原生菜单，提供默认应用打开、文档预览（`pdf`、`md`、`txt`、`json`、`csv`、`log`）、用其他应用打开、在文件管理器中显示与另存为；移动端调起原生底部操作单，支持系统打开、用其他应用打开、另存为与清理缓存；两端均不使用 `window.confirm`。
 - **可点击深链**：网页链接由系统浏览器打开；白名单协议（`taobao`、`tmall`、`tbopen`、`openapp.jdmobile`、`weixin`、`alipays`、`pinduoduo`、`dingtalk`、`qq`、`mailto`、`tel`）唤起前弹应用内确认表单，用户确认后才打开；`file://`、`javascript:` 与未登记协议一律拒绝，也不复制到剪贴板。
 
 ## 历史加载与折叠

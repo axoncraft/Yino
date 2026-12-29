@@ -1,6 +1,7 @@
 import React from 'react';
 import { isDesktopHost, isNativeHost } from '../../backend';
 import { attachmentMediaUrl } from '../../ipc';
+import { isMobileNativeHost, mobileOpenVideoPlayer } from '../../ipcMobileNative';
 import { SpeakerIcon } from '../../icons';
 import { isAbsoluteMediaPath, type MediaKind } from './media';
 import {
@@ -13,56 +14,111 @@ import {
 /*
  * 正文里的一段音频或视频。
  *
- * 桌面本机路径走 `axon-attachment` 自定义协议；云档案与移动端先向宿主要媒体地址
- * （网关直连或本地回环），由播放器自己发 Range。地址拿不到时明确失败，不退回 data URL。
- *
- * 三条硬约束：
- * 1) 进视野才读字节，长会话不把整段媒体常驻在堆里；
- * 2) 不自动播放，`preload="metadata"` 只取时长与首帧信息；
- * 3) 同屏单活，开始播放时暂停页面里其他媒体。
+ * 桌面端保留系统 WebView 的 `<audio controls>` / `<video controls>`；
+ * 移动端原生宿主下：
+ * - 视频改为简洁原生播放卡片，点击拉起原生全屏播放器（`AxonVideoPlayerActivity`）；
+ * - 音频隐藏浏览器默认灰白播放条，渲染符合设计令牌的极简播放控件。
  */
 
-/** 提前多远开始读取：与视口差一屏时就读，滚动到位不再等一次 IPC。 */
 const READ_AHEAD_MARGIN = '400px';
-
-/** 视频展示高度上限；再大就把正文挤成播放器。 */
 const MAX_VIDEO_HEIGHT = 420;
 
-/** 播放一个媒体时暂停页面里其他媒体。 */
 function pauseOtherMedia(current: HTMLMediaElement): void {
   for (const node of document.querySelectorAll<HTMLMediaElement>('audio, video')) {
     if (node !== current && !node.paused) node.pause();
   }
 }
 
+function formatDuration(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '0:00';
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+const MobileAudioBar: React.FC<{
+  src: string;
+  label: string;
+  onError: (event: React.SyntheticEvent<HTMLMediaElement>) => void;
+}> = ({ src, label, onError }) => {
+  const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = React.useState(false);
+  const [currentTime, setCurrentTime] = React.useState(0);
+  const [duration, setDuration] = React.useState(0);
+
+  const toggle = () => {
+    const el = audioRef.current;
+    if (el === null) return;
+    if (el.paused) {
+      pauseOtherMedia(el);
+      void el.play().catch(() => setPlaying(false));
+    } else {
+      el.pause();
+    }
+  };
+
+  const progress = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+
+  return (
+    <span className="flex w-full items-center gap-2.5 rounded-xl bg-surface-sunken px-3 py-2 hairline border-border-hairline">
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          setCurrentTime(0);
+        }}
+        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+        onError={onError}
+        className="hidden"
+      />
+      <button
+        type="button"
+        aria-label={playing ? `暂停 ${label}` : `播放 ${label}`}
+        onClick={toggle}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white text-xs font-semibold active:opacity-80"
+      >
+        {playing ? '❚❚' : '▶'}
+      </button>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="truncate text-meta font-medium text-text-primary">{label}</span>
+        <span className="relative h-1.5 w-full overflow-hidden rounded-full bg-border">
+          <span
+            className="block h-full origin-left bg-primary"
+            style={{ transform: `scaleX(${progress / 100})` }}
+          />
+        </span>
+      </span>
+      <span className="shrink-0 text-micro tabular-nums text-text-tertiary">
+        {formatDuration(currentTime)} / {formatDuration(duration)}
+      </span>
+    </span>
+  );
+};
+
 export const MarkdownMedia: React.FC<{
-  /** 音频或视频。 */
   kind: MediaKind;
-  /** 本地路径或 HTTP(S) 地址。 */
   destination: string;
-  /** 本地路径的候选写法；远程媒体为空数组。 */
   candidates: string[];
-  /** Markdown 里的说明文字，用作无障碍标签。 */
   alt: string;
-  /** 展示形态：独立播放器块，或横向货架内的定高卡片。 */
   variant?: 'standalone' | 'shelf';
 }> = ({ kind, destination, candidates, alt, variant = 'standalone' }) => {
   const anchor = React.useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = React.useState(false);
   const [source, setSource] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
-  /** 具体失败原因；地址解析与播放器加载分开记，避免只剩一句笼统提示。 */
   const [failureReason, setFailureReason] = React.useState<string | null>(null);
-  /** 重试计数：变化时重新走一遍媒体地址解析。 */
   const [retry, setRetry] = React.useState(0);
 
-  /*
-   * 候选数组按内容定身份：调用方每次渲染都会现算一个新数组，直接当依赖会让读取
-   * effect 在「读媒体、setState、重渲染」之间无限重跑。
-   */
   const candidateKey = candidates.join('\u0000');
   const candidatesRef = React.useRef(candidates);
   candidatesRef.current = candidates;
+  const mobileNative = isMobileNativeHost();
 
   React.useEffect(() => {
     const node = anchor.current;
@@ -82,16 +138,12 @@ export const MarkdownMedia: React.FC<{
   }, []);
 
   React.useEffect(() => {
-    if (!visible) {
-      // 一旦加载过就保留地址：横向货架滑出视野再滑回时，正在播放的音视频不会被掐断。
-      return undefined;
-    }
+    if (!visible) return undefined;
     let disposed = false;
     setSource(null);
     setFailed(false);
     setFailureReason(null);
     const current = candidatesRef.current;
-    // 远程媒体交给 webview 自己取：这里只负责本地媒体的字节通道。
     if (current.length === 0) {
       setSource(destination);
       return undefined;
@@ -103,11 +155,6 @@ export const MarkdownMedia: React.FC<{
       if (!desktop && !native) {
         lastError = '当前运行环境不支持本地媒体流';
       }
-      /*
-       * 候选按序逐个尝试，与图片通道同一口径：首个候选来自会话路径解析，未必
-       * 与文件实际位置一致，后面的清洗写法才是后备。桌面拿到 null 时退回自定义
-       * 协议；移动端拿不到地址则保留最后一个错误原因，交给失败态显示。
-       */
       for (const candidate of current) {
         if ((!desktop && !native) || !isAbsoluteMediaPath(candidate)) continue;
         try {
@@ -152,7 +199,7 @@ export const MarkdownMedia: React.FC<{
           [DOWNLOAD_KIND_ATTR]: downloadKind,
         }
       : {};
-  /** 媒体元素加载失败时进入失败态，由用户点重试再走一遍地址解析。 */
+
   const handleMediaError = (event: React.SyntheticEvent<HTMLMediaElement>) => {
     const code = event.currentTarget.error?.code;
     const reason =
@@ -170,89 +217,39 @@ export const MarkdownMedia: React.FC<{
   };
 
   if (failed) {
-    if (variant === 'shelf') {
-      return (
-        <span
-          ref={anchor}
-          className="flex h-full w-full flex-col items-start justify-between rounded-xl bg-surface p-3 hairline border-border-hairline"
-        >
-          <span
-            role="img"
-            aria-label={`${kind === 'audio' ? '音频' : '视频'}无法播放：${label}`}
-            className="flex w-full items-center justify-between gap-2 text-meta text-text-tertiary"
-          >
-            <span className="truncate">{kind === 'audio' ? '音频无法播放' : '视频无法播放'}</span>
-            <button
-              type="button"
-              onClick={() => {
-                setFailed(false);
-                setRetry((count) => count + 1);
-              }}
-              className="shrink-0 rounded-md bg-surface-sunken px-2 py-1 text-meta text-text-link hairline border-border-hairline"
-            >
-              重试
-            </button>
-          </span>
-          {failureReason !== null && (
-            <span className="line-clamp-2 text-meta text-text-tertiary">{failureReason}</span>
-          )}
-          {alt.length > 0 && (
-            <span className="w-full truncate text-meta text-text-secondary">{alt}</span>
-          )}
-        </span>
-      );
-    }
     return (
-      <span ref={anchor} className="my-3 flex max-w-full flex-col items-start gap-1">
+      <span ref={anchor} className="my-2 flex max-w-full flex-col items-start gap-1">
         <span
           role="img"
           aria-label={`${kind === 'audio' ? '音频' : '视频'}无法播放：${label}`}
-          className="flex min-h-12 w-full max-w-[520px] items-center rounded-md bg-surface-sunken hairline border-border-hairline px-3 text-meta text-text-tertiary"
+          className="flex min-h-12 w-full max-w-[520px] items-center justify-between gap-2 rounded-xl bg-surface-sunken hairline border-border-hairline px-3 text-meta text-text-tertiary"
         >
-          {kind === 'audio' ? '音频无法播放' : '视频无法播放'}
+          <span className="truncate">{kind === 'audio' ? '音频无法播放' : '视频无法播放'}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setFailed(false);
+              setRetry((count) => count + 1);
+            }}
+            className="shrink-0 rounded-md border border-border-hairline bg-surface px-2.5 py-1 text-meta text-text-link"
+          >
+            重试
+          </button>
         </span>
         {failureReason !== null && (
           <span className="text-meta text-text-tertiary">{failureReason}</span>
         )}
-        <button
-          type="button"
-          onClick={() => {
-            setFailed(false);
-            setRetry((count) => count + 1);
-          }}
-          className="rounded-md border border-border-hairline px-3 py-1 text-meta text-text-secondary hover:bg-surface-sunken"
-        >
-          重试
-        </button>
-        <span className="break-all font-mono text-meta text-text-tertiary">
-          {alt.length > 0 ? `${alt}：${destination}` : destination}
-        </span>
       </span>
     );
   }
 
   if (source === null) {
-    if (variant === 'shelf') {
-      return (
-        <span
-          ref={anchor}
-          role="status"
-          className="flex h-full w-full flex-col justify-between rounded-xl bg-surface p-3 text-meta text-text-tertiary hairline border-border-hairline"
-        >
-          <span className="truncate font-medium text-text-secondary">{label}</span>
-          <span className={`flex w-full items-center rounded-lg bg-surface-sunken px-2.5 text-meta ${kind === 'audio' ? 'h-9' : 'flex-1 mt-2 justify-center'}`}>
-            {kind === 'audio' ? '音频加载中' : '视频加载中'}
-          </span>
-          {kind === 'audio' && <span />}
-        </span>
-      );
-    }
     return (
       <span
         ref={anchor}
         role="status"
-        style={{ aspectRatio: kind === 'audio' ? undefined : '16 / 9' }}
-        className="my-3 flex min-h-12 w-full max-w-[520px] items-center rounded-md bg-surface-sunken px-3 text-meta text-text-tertiary"
+        style={{ aspectRatio: kind === 'audio' || variant === 'shelf' ? undefined : '16 / 9' }}
+        className="my-2 flex min-h-12 w-full max-w-[520px] items-center rounded-xl bg-surface-sunken px-3 text-meta text-text-tertiary"
       >
         {kind === 'audio' ? '音频加载中' : '视频加载中'}
       </span>
@@ -260,6 +257,13 @@ export const MarkdownMedia: React.FC<{
   }
 
   if (kind === 'audio') {
+    if (mobileNative) {
+      return (
+        <span ref={anchor} {...downloadAttrs} className="my-2 block w-full max-w-[520px]">
+          <MobileAudioBar src={source} label={label} onError={handleMediaError} />
+        </span>
+      );
+    }
     if (variant === 'shelf') {
       return (
         <span
@@ -298,6 +302,33 @@ export const MarkdownMedia: React.FC<{
           onError={handleMediaError}
           className="h-14 w-full max-w-[520px]"
         />
+      </span>
+    );
+  }
+
+  if (mobileNative) {
+    return (
+      <span ref={anchor} {...downloadAttrs} className={variant === 'shelf' ? 'block h-full w-full' : 'my-2 block w-full max-w-[440px]'}>
+        <button
+          type="button"
+          onClick={() => {
+            void mobileOpenVideoPlayer(source, label, downloadTarget?.source).catch(() => {
+              setFailureReason('无法打开原生视频播放器');
+              setFailed(true);
+            });
+          }}
+          className={`flex w-full items-center gap-3 rounded-xl bg-surface-sunken px-3.5 py-3 text-left hairline border-border-hairline active:opacity-80 ${
+            variant === 'shelf' ? 'h-full min-h-[76px]' : 'min-h-[68px]'
+          }`}
+        >
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-white text-sm font-semibold">
+            ▶
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-sm font-semibold text-text-primary">{label}</span>
+            <span className="truncate text-meta text-text-secondary">点击原生全屏播放</span>
+          </span>
+        </button>
       </span>
     );
   }

@@ -686,4 +686,5 @@ export * from './ipcService';
 export * from './ipcTunnel';
 export * from './ipcLocation';
 export * from './ipcToolCancel';
-export * from './ipcAttachment';
+export * from './ipcMobileNative';
+export * from './ipcDesktopNative';

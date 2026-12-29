@@ -1,7 +1,11 @@
 //! Axon 移动端 IPC 命令模块。
 
-/// 正文附件分块下载到系统下载目录命令。
+/// 正文附件分块下载、本地索引与原生打开方式命令。
 pub mod attachment_download;
+/// 附件打开、安装、PDF 阅读与系统下载导出的 Android JNI 适配层。
+mod attachment_jni;
+/// 已下载附件持久化存储与缓存管理。
+pub mod attachment_store;
 /// 自动化任务（Cron）网关转发命令。
 pub mod automation;
 /// 移动端系统剪贴板读写命令。
@@ -20,6 +24,10 @@ pub mod image_save;
 pub mod location;
 /// Android 原生位置权限与 LocationManager 定位桥接。
 mod location_android;
+/// 移动端原生媒体选择、全屏看图、视频播放与扫码命令。
+pub mod native_media;
+/// 移动端共用原生 UI 桥接命令（操作单、确认弹窗、Toast、分享、常亮）。
+pub mod native_ui;
 /// 移动端外观与视图偏好命令。
 pub mod preferences;
 /// 目标看板、记忆与用量统计只读命令。

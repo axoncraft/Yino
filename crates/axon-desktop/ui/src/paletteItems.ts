@@ -10,7 +10,7 @@ import { SETTINGS_SECTION_LABELS } from './components/BasicSettingsPanel';
 import type { CommandPaletteItem } from './components/ui/CommandPalette';
 import type { NavTab, SettingsSection, WorkspaceItem } from '@axon/ui-core/types';
 import type { SessionSelection } from '@axon/ui-core/conversation/useConversation';
-import { applyTheme, currentTheme, THEME_CHOICES } from '@axon/ui-core/theme';
+import { applyTheme, currentThemePreference, THEME_CHOICES } from '@axon/ui-core/theme';
 
 /** 一条可切换的连接档案；只用到标识与显示名。 */
 export interface PaletteProfile {
@@ -82,8 +82,10 @@ export function buildPaletteItems(sources: PaletteSources): CommandPaletteItem[]
       applyTheme(choice.id);
       void ipc
         .desktopSetTheme(choice.id)
-        .then((saved) => applyTheme(saved.theme))
-        .catch(() => applyTheme(currentTheme()));
+        .then((saved) => {
+          if (saved.theme !== choice.id) applyTheme(saved.theme);
+        })
+        .catch(() => applyTheme(currentThemePreference()));
     },
   }));
 

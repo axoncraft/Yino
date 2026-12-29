@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AttachmentRef } from '@axon/ui-core/conversation/transcript';
 import { useExpiringNotice } from '@axon/ui-core/components/conversation/composerNotice';
 import * as ipc from '@axon/ui-core/ipc';
+import { isMobileNativeHost, mobilePickMedia } from '@axon/ui-core/ipcMobileNative';
 import { fileToBase64, MAX_MOBILE_UPLOAD_BYTES } from './mobileUpload';
 
 export interface UseMobileAttachmentsArgs {
@@ -77,6 +78,23 @@ export function useMobileAttachments({
     [stagedAttachments],
   );
 
+  const pickNative = useCallback(async (mode: 'camera' | 'album' | 'file') => {
+    if (!isMobileNativeHost()) return false;
+    try {
+      const result = await mobilePickMedia(mode);
+      if (result.attachments.length > 0) {
+        setStagedAttachments((prev) => [...prev, ...result.attachments]);
+      }
+      if (result.skippedTooLarge > 0) {
+        setUploadNotice(`已跳过 ${result.skippedTooLarge} 个超过 10MB 的文件`);
+      }
+      return true;
+    } catch (caught: unknown) {
+      setUploadNotice(caught instanceof Error ? caught.message : '选择附件失败');
+      return true;
+    }
+  }, []);
+
   return {
     stagedAttachments,
     uploadNotice,
@@ -86,6 +104,7 @@ export function useMobileAttachments({
     cameraInputRef,
     docInputRef,
     handleFilesSelected,
+    pickNative,
     removeStagedAttachment,
     consumeMergedAttachments,
   };

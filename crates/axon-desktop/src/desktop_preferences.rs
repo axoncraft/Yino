@@ -17,6 +17,9 @@ pub const THEME_PAPER: &str = "paper";
 /// 第二套主题：黑曜石暗色。
 pub const THEME_OBSIDIAN: &str = "obsidian";
 
+/// 第三档偏好：跟随操作系统深浅色。
+pub const THEME_SYSTEM: &str = "system";
+
 /// 把外部传入的主题标识归一化。
 ///
 /// 不认识的取值一律回落到暖石纸白，而不是报错：主题属于外观偏好，
@@ -25,6 +28,7 @@ pub const THEME_OBSIDIAN: &str = "obsidian";
 pub fn normalize_theme(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         THEME_OBSIDIAN => THEME_OBSIDIAN.to_string(),
+        THEME_SYSTEM => THEME_SYSTEM.to_string(),
         _ => THEME_PAPER.to_string(),
     }
 }
@@ -148,8 +152,7 @@ pub fn desktop_set_theme(theme: String) -> Result<DesktopPreferences, String> {
         Some(normalized.clone())
     };
     save_state(&state)?;
-    let is_dark = normalized == THEME_OBSIDIAN;
-    crate::window_effects::update_window_material_mode(is_dark);
+    let is_dark = crate::window_effects::apply_theme_preference(&normalized);
     companion_island::sync_theme(&normalized, is_dark);
     Ok(snapshot(&state, runtime))
 }
@@ -283,6 +286,8 @@ mod tests {
     fn unknown_theme_falls_back_to_paper() {
         assert_eq!(normalize_theme("obsidian"), THEME_OBSIDIAN);
         assert_eq!(normalize_theme(" Obsidian "), THEME_OBSIDIAN);
+        assert_eq!(normalize_theme("system"), THEME_SYSTEM);
+        assert_eq!(normalize_theme(" SYSTEM "), THEME_SYSTEM);
         assert_eq!(normalize_theme("solarized"), THEME_PAPER);
         assert_eq!(normalize_theme(""), THEME_PAPER);
         // 下线主题的旧状态文件必须静默回落，而不是让设置页打不开。

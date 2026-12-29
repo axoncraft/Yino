@@ -14,6 +14,7 @@ import {
   TerminalIcon,
 } from '@axon/ui-core/icons';
 import type { MobileWindowClass } from '../layout/windowClass';
+import { isMobileNativeHost, mobileShowActionSheet } from '@axon/ui-core/ipcMobileNative';
 import { registerBackHandler, triggerHaptic } from '../layout/nativeBridge';
 import { PhoneHandsetIcon } from './MobileIncomingCall';
 import {
@@ -281,6 +282,28 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
             className="relative min-w-[44px] min-h-[44px] mobile-pressable"
             onClick={() => {
               triggerHaptic('selection');
+              if (isMobileNativeHost()) {
+                void mobileShowActionSheet({
+                  title: '更多会话工具',
+                  cancelLabel: '取消',
+                  items: entryPlan.entries.map((entry) => ({
+                    id: entry.key,
+                    label: entry.label,
+                    subtitle:
+                      entry.runningCount > 0
+                        ? `运行中 ${entry.runningCount} · 共 ${entry.totalCount}`
+                        : `共 ${entry.totalCount}`,
+                    chevron: true,
+                  })),
+                })
+                  .then((choice) => {
+                    if (choice === 'jobs' || choice === 'subagents' || choice === 'goals') {
+                      onOpenByKey[choice]();
+                    }
+                  })
+                  .catch(() => setMoreOpen((open) => !open));
+                return;
+              }
               setMoreOpen((open) => !open);
             }}
           >

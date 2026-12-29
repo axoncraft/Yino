@@ -86,6 +86,22 @@ export interface RemoveWorkspaceDialogProps {
   onConfirm: () => void;
 }
 
+/** 构造桌面原生确认框与网页弹窗共用的移除工作区提示文案。 */
+export function removeWorkspaceConfirmMessage(
+  workspace: WorkspaceItem,
+  busy: boolean,
+  viewed: boolean,
+): string {
+  const lines = [
+    `只把「${workspace.name}」移出侧栏登记，磁盘上的文件一个都不动。`,
+    workspace.path,
+  ];
+  if (busy) lines.push('里面有会话正在运行，移除不会让它停下来。');
+  if (viewed) lines.push('你正在看它下面的会话，移除后回到首屏。');
+  lines.push('想再看到它时，用侧栏的「添加工作区」重新选中同一个目录即可。');
+  return lines.join('\n');
+}
+
 /** 移除工作区：只是取消登记，磁盘上的文件一个都不动。 */
 export const RemoveWorkspaceDialog: React.FC<RemoveWorkspaceDialogProps> = ({
   workspace,

@@ -1,4 +1,5 @@
 import React from 'react';
+import { isDesktopHost } from '../../backend';
 import {
   attachmentSizeError,
   classifyDroppedItems,
@@ -67,9 +68,10 @@ export function useComposerAttachments(
    * 否则上一条会话的附件会跟着新会话一起发出去。
    */
   draftKey: string | null = null,
-  options?: { enableScreenCapture?: boolean },
+  options?: { enableScreenCapture?: boolean; enableNativeDrop?: boolean },
 ): ComposerAttachmentsController {
   const enableScreenCapture = options?.enableScreenCapture === true;
+  const enableNativeDrop = options?.enableNativeDrop === true;
   const [attachments, setAttachments] = React.useState<AttachmentRef[]>([]);
   const [notice, setNotice] = React.useState<ComposerNotice | null>(null);
   const [dragging, setDragging] = React.useState(false);
@@ -100,6 +102,48 @@ export function useComposerAttachments(
     },
     [],
   );
+
+  // 桌面 Tauri 宿主下仅主可写输入坞订阅 OS 原生拖放事件（避免子代理/只读输入坞抢占）。
+  React.useEffect(() => {
+    if (!enableNativeDrop || !isDesktopHost()) return undefined;
+    let cancelled = false;
+    const disposers: Array<() => void> = [];
+    void import('@tauri-apps/api/event')
+      .then(async ({ listen }) => {
+        const stopDrag = await listen<boolean>('axon://native-drag-state', (event) => {
+          if (!cancelled) setDragging(event.payload === true);
+        });
+        if (cancelled) stopDrag();
+        else disposers.push(stopDrag);
+
+        const stopDrop = await listen<{
+          attachments: AttachmentRef[];
+          directories: string[];
+          errors: string[];
+        }>('axon://native-files-dropped', (event) => {
+          if (cancelled) return;
+          const payload = event.payload;
+          if (payload.attachments.length > 0) {
+            setAttachments((current) => [...current, ...payload.attachments]);
+          }
+          if (payload.directories.length > 0) {
+            window.dispatchEvent(
+              new CustomEvent('axon:native-directories-dropped', { detail: payload.directories }),
+            );
+          }
+          if (payload.errors.length > 0) {
+            notify(payload.errors[0], 'danger');
+          }
+        });
+        if (cancelled) stopDrop();
+        else disposers.push(stopDrop);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      for (const dispose of disposers) dispose();
+    };
+  }, [enableNativeDrop, notify]);
 
   /** 读一个文件并落地；读不到时给出带文件名的原因，不吞掉失败。 */
   const stageFile = React.useCallback(
@@ -176,7 +220,7 @@ export function useComposerAttachments(
       (error: unknown) =>
         notify(error instanceof Error ? error.message : '选择附件失败', 'danger'),
     );
-  }, [notify]);
+  }, [enableNativeDrop, notify]);
 
   const captureScreen = React.useCallback(() => {
     void ipc.screenCaptureRegion().then(
@@ -197,7 +241,7 @@ export function useComposerAttachments(
       (error: unknown) =>
         notify(error instanceof Error ? error.message : '区域截屏失败', 'danger'),
     );
-  }, [notify]);
+  }, [enableNativeDrop, notify]);
 
   React.useEffect(() => {
     if (!enableScreenCapture || typeof window === 'undefined') return undefined;

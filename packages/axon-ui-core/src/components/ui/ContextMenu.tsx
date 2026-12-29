@@ -1,5 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { isDesktopHost } from '../../backend';
+import { desktopShowContextMenu } from '../../ipcDesktopNative';
 
 /*
  * 统一右键菜单。
@@ -174,12 +176,33 @@ export const ContextMenu: React.FC<ContextMenuState & { onClose: () => void }> =
   );
 };
 
-/** 右键菜单控制器：管理菜单的开关与落点。 */
+/** 右键菜单控制器：桌面 Tauri 宿主直走系统原生 popup_menu，浏览器预览回退 HTML 菜单。 */
 export function useContextMenu(): ContextMenuController {
   const [menu, setMenu] = React.useState<ContextMenuState | null>(null);
 
   const openAt = React.useCallback((x: number, y: number, items: ContextMenuItem[]) => {
     if (items.length === 0) return;
+    if (isDesktopHost()) {
+      void desktopShowContextMenu(
+        items.map((item, index) => ({
+          id: String(index),
+          label: item.label,
+          enabled: item.disabled !== true,
+          shortcut: item.shortcut,
+          separatorBefore: item.separatorBefore === true,
+        })),
+        (chosenId) => {
+          const idx = Number(chosenId);
+          const target = Number.isInteger(idx) ? items[idx] : undefined;
+          if (target !== undefined && target.disabled !== true) {
+            target.action();
+          }
+        },
+      ).catch(() => {
+        setMenu({ items, position: { x, y } });
+      });
+      return;
+    }
     setMenu({ items, position: { x, y } });
   }, []);
 

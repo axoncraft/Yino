@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use crate::conversation::wire::StreamEvent;
 
 const DELIVERED_NOTICE_CAP: usize = 1024;
+const FINISHED_NOTICE_CAP: usize = 2048;
 
 /// 收口事件类型，与后端一致。
 pub const EVENT_TURN_COMPLETED: &str = "turn_completed";
@@ -382,11 +383,50 @@ fn question_title(status: &str) -> &'static str {
 pub struct NotificationState {
     replies: HashMap<String, String>,
     finished: HashSet<String>,
+    finished_order: VecDeque<String>,
     delivered_notices: HashSet<String>,
     delivered_order: VecDeque<String>,
 }
 
 impl NotificationState {
+    /// 零分配前置判定：高并发多会话流式输出时跳过与通知无关的 delta 帧，避免无谓加锁与 JSON 解析。
+    #[must_use]
+    pub fn might_affect_state(event: &StreamEvent) -> bool {
+        match event {
+            StreamEvent::Frame { replay: true, .. } => false,
+            StreamEvent::Subscribed { .. } | StreamEvent::Failure { .. } => true,
+            StreamEvent::Frame {
+                replay: false,
+                event_type,
+                payload_json,
+                ..
+            } => {
+                if event_type == EVENT_TURN_COMPLETED {
+                    return true;
+                }
+                if event_type == EVENT_WIRE {
+                    return payload_json.contains("assistantMessage")
+                        || payload_json.contains("userQuestion")
+                        || payload_json.contains("turnLifecycle");
+                }
+                false
+            }
+        }
+    }
+
+    fn record_finished(&mut self, key: String) -> bool {
+        if self.finished.contains(&key) {
+            return false;
+        }
+        if self.finished_order.len() >= FINISHED_NOTICE_CAP
+            && let Some(oldest) = self.finished_order.pop_front()
+        {
+            self.finished.remove(&oldest);
+        }
+        self.finished.insert(key.clone());
+        self.finished_order.push_back(key);
+        true
+    }
     /// 登记一条已由在线前端或离线系统推送送达的通知唯一标识，防止双通道重复弹窗。
     pub fn mark_delivered(&mut self, notice_id: &str) {
         let key = notice_id.trim();
@@ -421,6 +461,9 @@ impl NotificationState {
     }
     /// 消费一条对话流事件，若触发单轮结束则返回通知载荷。
     pub fn observe(&mut self, event: &StreamEvent) -> Option<TurnNotice> {
+        if !Self::might_affect_state(event) {
+            return None;
+        }
         let (subscribe_id, event_type, payload_json) = match event {
             StreamEvent::Frame {
                 replay: false,
@@ -436,21 +479,45 @@ impl NotificationState {
             }
             StreamEvent::Frame { replay: true, .. } => return None,
         };
-        if let Some(reply) = assistant_reply(event_type, payload_json) {
-            self.replies.insert(subscribe_id.clone(), reply);
-        }
-        if let Some(notice) = question_notice(event_type, payload_json) {
-            let key = format!("question:{}", notice.id);
-            if !self.finished.insert(key) {
-                return None;
+        if event_type == EVENT_WIRE {
+            let envelope: serde_json::Value = serde_json::from_str(payload_json).ok()?;
+            let kind = envelope.get("kind")?;
+            let kind_type = kind.get("type")?.as_str()?;
+            match kind_type {
+                "assistantMessage" => {
+                    if let Some(content) = kind
+                        .get("payload")
+                        .and_then(|p| p.get("content"))
+                        .and_then(serde_json::Value::as_str)
+                        && !content.trim().is_empty()
+                    {
+                        self.replies
+                            .insert(subscribe_id.clone(), compact_body(content));
+                    }
+                    return None;
+                }
+                "userQuestion" => {
+                    let notice = question_notice_from_envelope(kind)?;
+                    let key = format!("question:{}", notice.id);
+                    return self.record_finished(key).then_some(notice);
+                }
+                "turnLifecycle" => {
+                    let mut notice = turn_notice_from_envelope(&envelope, kind)?;
+                    let reply = self.replies.remove(subscribe_id);
+                    if notice.id.is_empty() || !self.record_finished(notice.id.clone()) {
+                        return None;
+                    }
+                    if let Some(reply) = reply {
+                        notice.body = reply;
+                    }
+                    return Some(notice);
+                }
+                _ => return None,
             }
-            return Some(notice);
         }
         let mut notice = turn_notice(event_type, payload_json)?;
         let reply = self.replies.remove(subscribe_id);
-        // 终态按 Interaction 去重；订阅标识只有 `interaction:` 与 `session-turns:` 两种。
-        let key = notice.id.clone();
-        if notice.id.is_empty() || !self.finished.insert(key) {
+        if notice.id.is_empty() || !self.record_finished(notice.id.clone()) {
             return None;
         }
         if let Some(reply) = reply {
@@ -460,28 +527,53 @@ impl NotificationState {
     }
 }
 
-fn assistant_reply(event_type: &str, payload_json: &str) -> Option<String> {
-    if event_type != EVENT_WIRE {
+fn turn_notice_from_envelope(
+    envelope: &serde_json::Value,
+    kind: &serde_json::Value,
+) -> Option<TurnNotice> {
+    let payload = kind.get("payload")?;
+    if payload.get("kind").and_then(serde_json::Value::as_str) != Some(RUN_LIFECYCLE_KIND) {
         return None;
     }
-    let envelope: serde_json::Value = serde_json::from_str(payload_json).ok()?;
-    let kind = envelope.get("kind")?;
-    if kind.get("type")?.as_str()? != "assistantMessage" {
+    if payload.get("phase").and_then(serde_json::Value::as_str) != Some("regularTurn") {
         return None;
     }
-    let content = kind.get("payload")?.get("content")?.as_str()?;
-    (!content.trim().is_empty()).then(|| compact_body(content))
+    let raw_status = payload
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if raw_status != "completed" && raw_status != "failed" {
+        return None;
+    }
+    let status = if raw_status == "failed"
+        && payload.get("summary").and_then(serde_json::Value::as_str) == Some("interrupted")
+    {
+        "interrupted"
+    } else {
+        raw_status
+    };
+    Some(TurnNotice {
+        id: envelope
+            .get("interactionId")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                format!(
+                    "{}:{status}",
+                    payload
+                        .get("turnId")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                )
+            }),
+        status: status.to_owned(),
+        title: status_title(status).to_owned(),
+        body: String::new(),
+    })
 }
 
-fn question_notice(event_type: &str, payload_json: &str) -> Option<TurnNotice> {
-    if event_type != EVENT_WIRE {
-        return None;
-    }
-    let envelope: serde_json::Value = serde_json::from_str(payload_json).ok()?;
-    let kind = envelope.get("kind")?;
-    if kind.get("type")?.as_str()? != "userQuestion" {
-        return None;
-    }
+fn question_notice_from_envelope(kind: &serde_json::Value) -> Option<TurnNotice> {
     let payload = kind.get("payload")?;
     let status = payload.get("status")?.as_str()?;
     if status != "pending" && status != "suspended" {
@@ -489,7 +581,6 @@ fn question_notice(event_type: &str, payload_json: &str) -> Option<TurnNotice> {
     }
     let call_id = payload.get("callId")?.as_str()?;
     let title = question_title(status).to_owned();
-    // 正文取问题本身；挂起交接语只在没有可展示的问题时兜底。
     let body = payload
         .get("questions")
         .and_then(serde_json::Value::as_array)

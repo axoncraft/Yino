@@ -12,6 +12,11 @@ import { MobilePartnerRow } from './MobilePartnerSheet';
 import { MobileProfileList } from './MobileProfileList';
 import { MobileSessionList, filterMobileWorkspaces } from './MobileSessionList';
 import { MobileUpdateHint } from './MobileUpdateHint';
+import {
+  isMobileNativeHost,
+  mobileShowActionSheet,
+  mobileShowConfirmDialog,
+} from '@axon/ui-core/ipcMobileNative';
 import { triggerHaptic } from '../layout/nativeBridge';
 import {
   AlertCircleIcon,
@@ -29,6 +34,7 @@ import {
   RefreshIcon,
   SearchIcon,
   SettingsIcon,
+  SlidersIcon,
 } from '@axon/ui-core/icons';
 
 export type MobileNavSection = 'chat' | 'automation' | 'goals' | 'memory' | 'usage' | 'settings';
@@ -218,11 +224,38 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
       setBusyAction(false);
     }
   };
-  const openWorkspaceSheet = useCallback((ws: WorkspaceItem): void => {
-    triggerHaptic('long_press');
-    setActionError(null);
-    setWorkspaceAction(ws);
-  }, []);
+  const openWorkspaceSheet = useCallback(
+    (ws: WorkspaceItem): void => {
+      triggerHaptic('long_press');
+      if (isMobileNativeHost()) {
+        void mobileShowConfirmDialog({
+          title: `移除工作区「${ws.name}」`,
+          message: '移除只是把它从列表里拿掉，磁盘上的文件和远端会话都会保留；需要时重新添加即可。',
+          confirmLabel: '移除工作区',
+          cancelLabel: '取消',
+          danger: true,
+        })
+          .then(async (confirmed) => {
+            if (!confirmed) return;
+            setBusyAction(true);
+            try {
+              const updated = await ipc.removeWorkspace(ws.id);
+              onWorkspacesUpdated(updated);
+              if (ws.sessions.some((item) => item.id === selectedSessionId)) {
+                onClearSelection?.();
+              }
+            } finally {
+              setBusyAction(false);
+            }
+          })
+          .catch(() => undefined);
+        return;
+      }
+      setActionError(null);
+      setWorkspaceAction(ws);
+    },
+    [onClearSelection, onWorkspacesUpdated, selectedSessionId],
+  );
 
   const handleRemoveWorkspace = async (): Promise<void> => {
     if (workspaceAction === null) return;
@@ -302,16 +335,54 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                   <SearchIcon size={13} />
                 </IconButton>
               )}
-              <ViewOptionsMenu
-                groupBy={groupBy}
-                archivedFilter={archivedFilter}
-                onGroupPick={setGroupBy}
-                onArchivedPick={setArchivedFilter}
-                triggerClassName="w-8 h-8"
-                iconSize={13}
-                highlightActive
-                closeOnSelect
-              />
+              {isMobileNativeHost() ? (
+                <IconButton
+                  label="视图选项"
+                  className={`w-8 h-8 ${
+                    groupBy !== 'workspace' || archivedFilter !== 'hide'
+                      ? 'bg-focus-soft text-text-link'
+                      : ''
+                  }`}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    void mobileShowActionSheet({
+                      title: '视图选项',
+                      cancelLabel: '取消',
+                      items: [
+                        { id: 'group:workspace', label: '按工作区', section: '分组方式', selected: groupBy === 'workspace' },
+                        { id: 'group:workspaceTree', label: '按工作区树', section: '分组方式', selected: groupBy === 'workspaceTree' },
+                        { id: 'group:status', label: '按状态', section: '分组方式', selected: groupBy === 'status' },
+                        { id: 'group:flat', label: '单列表', section: '分组方式', selected: groupBy === 'flat' },
+                        { id: 'arch:hide', label: '隐藏已归档', section: '筛选会话', selected: archivedFilter === 'hide' },
+                        { id: 'arch:show', label: '全部对话（显示已归档）', section: '筛选会话', selected: archivedFilter === 'show' },
+                        { id: 'arch:only', label: '仅显示已归档', section: '筛选会话', selected: archivedFilter === 'only' },
+                      ],
+                    })
+                      .then((choice) => {
+                        if (choice === null) return;
+                        if (choice.startsWith('group:')) {
+                          setGroupBy(choice.slice('group:'.length) as typeof groupBy);
+                        } else if (choice.startsWith('arch:')) {
+                          setArchivedFilter(choice.slice('arch:'.length) as ArchivedFilter);
+                        }
+                      })
+                      .catch(() => undefined);
+                  }}
+                >
+                  <SlidersIcon size={13} />
+                </IconButton>
+              ) : (
+                <ViewOptionsMenu
+                  groupBy={groupBy}
+                  archivedFilter={archivedFilter}
+                  onGroupPick={setGroupBy}
+                  onArchivedPick={setArchivedFilter}
+                  triggerClassName="w-8 h-8"
+                  iconSize={13}
+                  highlightActive
+                  closeOnSelect
+                />
+              )}
               {onRefreshWorkspaces !== undefined && (
                 <IconButton
                   label="刷新工作区与会话"

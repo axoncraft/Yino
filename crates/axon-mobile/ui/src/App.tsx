@@ -7,14 +7,28 @@ import {
 import { currentTheme } from '@axon/ui-core/theme';
 import { LoadingState } from '@axon/ui-core/components/ui/surfaces';
 import { openWebLink, setExternalLinkConfirm } from '@axon/ui-core/conversation/openWebLink';
+import { describeExternalLink, describeQrPayload } from '@axon/ui-core/conversation/externalLinkMeta';
+import {
+  isMobileNativeHost,
+  mobileShowActionSheet,
+  mobileShowConfirmDialog,
+  mobileShowToast,
+} from '@axon/ui-core/ipcMobileNative';
+import * as ipc from '@axon/ui-core/ipc';
+import {
+  openDownloadedAttachment,
+} from '@axon/ui-core/ipcAttachment';
+import { takePendingApkInstall } from '@axon/ui-core/components/conversation/attachmentDownloads';
 import {
   decodeQrFromImage,
   exceededLongPressMove,
   findSaveableImage,
   IMAGE_LONG_PRESS_MS,
   registerBackHandler,
+  registerForegroundHandler,
   shouldSuppressContextMenu,
   saveImageToAlbum,
+  shareImageSnapshot,
   snapshotSaveableImage,
   type SaveableImageSnapshot,
   syncSystemBars,
@@ -56,20 +70,44 @@ export const App: React.FC = () => {
 
   useEffect(() => cancelImageLongPress, []);
 
-  /* 运行时会覆盖原生 window.confirm，外部应用跳转一律走应用内底部表单确认。 */
+  /* 外部应用跳转：原生宿主优先 MaterialAlertDialogBuilder，浏览器预览回退底部表单。 */
   useEffect(() => {
     setExternalLinkConfirm(
-      (url, label) =>
-        new Promise<boolean>((resolve) => {
+      (url, label) => {
+        if (isMobileNativeHost()) {
+          const view = describeExternalLink(url, label);
+          const messageParts = [view.title, view.subtitle ?? '', view.notice].filter(
+            (part) => part.trim().length > 0,
+          );
+          return mobileShowConfirmDialog({
+            title: '打开外部应用',
+            message: messageParts.join('\n'),
+            confirmLabel: view.actionLabel,
+            cancelLabel: '取消',
+          }).catch(() => false);
+        }
+        return new Promise<boolean>((resolve) => {
           linkConfirmRef.current = resolve;
           setPendingLink({ url, label });
-        }),
+        });
+      },
     );
     return () => {
       setExternalLinkConfirm(null);
       linkConfirmRef.current?.(false);
       linkConfirmRef.current = null;
     };
+  }, []);
+
+  /* APK 授权「安装未知应用」后回到前台自动续装。 */
+  useEffect(() => {
+    if (!isMobileNativeHost()) return undefined;
+    return registerForegroundHandler(() => {
+      const pendingApk = takePendingApkInstall();
+      if (pendingApk !== null) {
+        void openDownloadedAttachment(pendingApk, 'install', false).catch(() => undefined);
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -128,6 +166,70 @@ export const App: React.FC = () => {
         suppressImageClickRef.current = true;
         triggerHaptic('long_press');
         const snapshot = snapshotSaveableImage(image);
+        if (isMobileNativeHost()) {
+          void decodeQrFromImage(snapshot.src)
+            .catch(() => null)
+            .then((decodedQr) => {
+              const qrView = decodedQr !== null ? describeQrPayload(decodedQr) : null;
+              const items = [
+                ...(qrView !== null && qrView.kind === 'openable'
+                  ? [
+                      {
+                        id: 'qr',
+                        label: '识别图中二维码',
+                        subtitle: qrView.summary,
+                        chevron: true,
+                      },
+                    ]
+                  : []),
+                ...(qrView !== null && qrView.kind === 'text'
+                  ? [
+                      {
+                        id: 'qr_copy',
+                        label: '复制图中二维码文本',
+                        subtitle: qrView.summary,
+                      },
+                    ]
+                  : []),
+                ...(qrView !== null && qrView.kind === 'restricted'
+                  ? [
+                      {
+                        id: 'qr_blocked',
+                        label: qrView.title,
+                        subtitle: qrView.summary,
+                        disabled: true,
+                      },
+                    ]
+                  : []),
+                { id: 'save', label: '保存到相册', subtitle: '保存图片到系统相册' },
+                { id: 'share', label: '分享图片', subtitle: '发送到其他应用' },
+              ];
+              return mobileShowActionSheet({
+                title: '图片操作',
+                cancelLabel: '取消',
+                items,
+              }).then((choice) => {
+                if (choice === 'qr' && decodedQr !== null) {
+                  void openWebLink(decodedQr);
+                } else if (choice === 'qr_copy' && decodedQr !== null) {
+                  void ipc.clipboardWriteText(decodedQr).then(
+                    () => void mobileShowToast('已复制二维码文本'),
+                    () => void mobileShowToast('复制二维码文本失败'),
+                  );
+                } else if (choice === 'save') {
+                  void saveImageToAlbum(snapshot).catch(() => undefined);
+                } else if (choice === 'share') {
+                  void shareImageSnapshot(snapshot).catch(() =>
+                    void mobileShowToast('分享图片失败'),
+                  );
+                }
+              });
+            })
+            .catch(() => {
+              setImageMenu(snapshot);
+            });
+          return;
+        }
         setImageMenu(snapshot);
         const token = ++qrDecodeTokenRef.current;
         setQrPayload(null);

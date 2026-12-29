@@ -53,7 +53,7 @@ pub fn init_window_material<R: Runtime>(app: &AppHandle<R>) -> WindowMaterial {
         return WindowMaterial::Solid;
     };
     let material = apply_platform_material(&window);
-    let _ = window.set_theme(Some(stored_window_theme()));
+    let _ = window.set_theme(stored_window_theme_override());
     let _ = MATERIAL.set(material);
     material
 }
@@ -111,18 +111,47 @@ pub fn watch_maximized<R: Runtime>(window: &WebviewWindow<R>) {
     });
 }
 
-/// 持久化主题对应的窗口深浅色。
-pub(crate) fn stored_window_theme() -> Theme {
+/// 应用主题偏好（支持 `paper` / `obsidian` / `system`），返回解析后的暗色布尔值。
+pub fn apply_theme_preference(preference: &str) -> bool {
+    let override_theme = theme_override_for(preference);
+    if let Some(window) = APP
+        .get()
+        .and_then(|app| app.get_webview_window(MAIN_WINDOW))
+    {
+        let _ = window.set_theme(override_theme);
+        if override_theme.is_none() {
+            return window.theme().unwrap_or(Theme::Light) == Theme::Dark;
+        }
+    }
+    override_theme == Some(Theme::Dark)
+}
+
+/// 读取持久化主题偏好标识（`paper` / `obsidian` / `system`）。
+pub(crate) fn stored_theme_preference() -> String {
     let stored = crate::state::load_state().theme;
-    let theme = stored.as_deref().map_or_else(
+    stored.as_deref().map_or_else(
         || crate::desktop_preferences::THEME_PAPER.to_string(),
         crate::desktop_preferences::normalize_theme,
-    );
-    if theme == crate::desktop_preferences::THEME_OBSIDIAN {
-        Theme::Dark
-    } else {
-        Theme::Light
+    )
+}
+
+/// 主题偏好对应的原生窗口覆写值（`system` 返回 `None` 交回操作系统托管）。
+pub(crate) fn theme_override_for(preference: &str) -> Option<Theme> {
+    match preference {
+        crate::desktop_preferences::THEME_OBSIDIAN => Some(Theme::Dark),
+        crate::desktop_preferences::THEME_SYSTEM => None,
+        _ => Some(Theme::Light),
     }
+}
+
+/// 持久化主题对应的原生窗口覆写值。
+pub(crate) fn stored_window_theme_override() -> Option<Theme> {
+    theme_override_for(&stored_theme_preference())
+}
+
+/// 持久化主题对应的窗口深浅色。
+pub(crate) fn stored_window_theme() -> Theme {
+    stored_window_theme_override().unwrap_or(Theme::Light)
 }
 
 #[cfg(target_os = "windows")]

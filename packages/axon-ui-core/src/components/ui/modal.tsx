@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useRef } from 'react';
 import { CloseIcon } from '../../icons';
+import { registerUiBackHandler } from './backRegistry';
 import { Button, IconButton } from './controls';
 import { useExitLifecycle } from './useExitLifecycle';
 import { useFocusTrap } from './useFocusTrap';
@@ -71,6 +72,10 @@ export const Modal: React.FC<ModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    const offBack = registerUiBackHandler(() => {
+      onClose();
+      return true;
+    });
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
@@ -80,7 +85,10 @@ export const Modal: React.FC<ModalProps> = ({
       }
     };
     document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      offBack();
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [open, onClose]);
 
   if (!lifecycle.mounted) return null;

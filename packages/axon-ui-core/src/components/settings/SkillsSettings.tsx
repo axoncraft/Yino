@@ -112,8 +112,21 @@ export const SkillsSettings: React.FC = () => {
           icon: <TrashIcon size={13} />,
           danger: true,
           onClick: () => {
+            if (detail === null) return;
+            const target = detail;
             setRemoveError(null);
-            setConfirming(detail);
+            void (async () => {
+              const { confirmDestructiveAction } = await import('../../ipcDesktopNative');
+              const decided = await confirmDestructiveAction({
+                title: `移除技能 ${target.name}`,
+                message: `移除会删除整个技能目录，Axon 与技能清单都不再加载它，删除后无法从这里恢复。\n${target.path}`,
+                confirmLabel: '确认移除',
+                cancelLabel: '取消',
+                danger: true,
+              });
+              if (decided === true) void remove(target);
+              else if (decided === null) setConfirming(target);
+            })();
           },
         }}
       />

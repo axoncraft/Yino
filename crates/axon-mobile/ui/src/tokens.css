@@ -181,6 +181,21 @@ html[data-layout-class='compact'] .mobile-stage {
   animation: mobile-island-in 180ms var(--ease-spring-smooth);
 }
 
+.mobile-detail-enter {
+  animation: mobile-detail-enter 200ms var(--ease-spring-smooth);
+}
+
+@keyframes mobile-detail-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes mobile-island-in {
   from {
     opacity: 0;

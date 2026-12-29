@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { isDesktopHost } from '@axon/ui-core/backend';
 import * as ipc from '@axon/ui-core/ipc';
 import type { IslandRuntimeSyncState, IslandWakeCallPayload } from '@axon/ui-core/ipcPreferences';
 import { usePersonaProfile } from '@axon/ui-core/personaAssets';
@@ -6,7 +7,7 @@ import { quickShortcutPresetLabel } from '@axon/ui-core/platformShortcuts';
 import { useComposerVoice } from '@axon/ui-core/components/conversation/useComposerVoice';
 import type { WakeListenerStatus } from '@axon/ui-core/speech/wakeWord';
 import type { IslandNotificationPayload, IslandPreferences } from '@axon/ui-core/types';
-import { OPEN_COMMAND_PALETTE_EVENT, installDesktopGuards } from '../desktopGuards';
+import { installDesktopGuards } from '../desktopGuards';
 import { TextSelectionMenuHost } from '../components/ui/TextSelectionMenuHost';
 import { dismissClipboardFingerprint } from './ClipboardSenseChip';
 import { DesktopAssistant } from './DesktopAssistant';
@@ -77,7 +78,6 @@ export const CompanionIslandApp: React.FC = () => {
 
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const alertRef = useRef<HTMLDivElement | null>(null);
-  const dragDepthRef = useRef(0);
   const lastReportedSurfaceRef = useRef<string>('');
   const capturingRef = useRef(false);
   const prevMainWorkingRef = useRef(false);
@@ -99,21 +99,6 @@ export const CompanionIslandApp: React.FC = () => {
   expandedRef.current = expanded;
 
   useEffect(() => installDesktopGuards(), []);
-
-  useEffect(() => {
-    let cancelled = false;
-    void ipc
-      .desktopPreferences()
-      .then((pref) => {
-        if (cancelled) return;
-        setPersistedModel(pref.composerModel ?? null);
-        setPersistedEffort(pref.composerReasoningEffort ?? null);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const revealChatDrawer = useCallback(() => {
     setTab('chat');
@@ -259,6 +244,7 @@ export const CompanionIslandApp: React.FC = () => {
     error: drawerError,
     pickingFilesRef,
     addStagedAttachment,
+    addStagedAttachments,
     removeFile,
     clearStagedFiles,
     handleDropFiles,
@@ -440,6 +426,29 @@ export const CompanionIslandApp: React.FC = () => {
       if (expandedRef.current) setExpanded(false);
       else revealChatDrawer();
     },
+    onInitialComposerPrefs: (model, effort) => {
+      setPersistedModel(model);
+      setPersistedEffort(effort);
+    },
+    onDragOverChange: setDragOver,
+    onNativeFilesDropped: (payload) => {
+      setDragOver(false);
+      if (payload.attachments.length > 0) {
+        addStagedAttachments(payload.attachments);
+        setActionError(null);
+        revealChatDrawer();
+      }
+      if (payload.directories.length > 0) {
+        setActionError('暂不支持向悬浮球拖入文件夹，请拖入主窗口添加工作区');
+        revealChatDrawer();
+      } else if (payload.errors.length > 0) {
+        setActionError(payload.errors[0]);
+        revealChatDrawer();
+      }
+    },
+    onRevealChatDrawer: revealChatDrawer,
+    onStartCall: handleStartCall,
+    onCaptureScreen: handleCaptureScreen,
     resolveWakeTarget: async () => {
       try {
         return await ensureTargetSession();
@@ -448,58 +457,6 @@ export const CompanionIslandApp: React.FC = () => {
       }
     },
   });
-
-  useEffect(() => {
-    const onPalette = (): void => {
-      revealChatDrawer();
-    };
-    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, onPalette);
-    return () => window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onPalette);
-  }, [revealChatDrawer]);
-
-  // 悬浮球窗口聚焦态快捷键：Alt+Shift+V 通话，Alt+Shift+A / Mod+Alt+A 截屏。
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      const code = event.code;
-      const lower = event.key.toLowerCase();
-      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (code === 'KeyV' || lower === 'v')) {
-        event.preventDefault();
-        handleStartCall();
-        return;
-      }
-      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (code === 'KeyA' || lower === 'a')) {
-        event.preventDefault();
-        handleCaptureScreen();
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && (code === 'KeyA' || lower === 'a')) {
-        event.preventDefault();
-        handleCaptureScreen();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCaptureScreen, handleStartCall]);
-
-  useEffect(() => {
-    let dispose: (() => void) | null = null;
-    let cancelled = false;
-    void ipc
-      .listenIslandMenuAction((action) => {
-        if (action === 'chat') revealChatDrawer();
-        else if (action === 'call') handleStartCall();
-        else if (action === 'snip') handleCaptureScreen();
-      })
-      .then((fn) => {
-        if (cancelled) fn();
-        else dispose = fn;
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-      dispose?.();
-    };
-  }, [handleCaptureScreen, handleStartCall, revealChatDrawer]);
 
   const handleInterruptTurn = useCallback(() => {
     const sessionId = activeTarget?.sessionId;
@@ -561,23 +518,20 @@ export const CompanionIslandApp: React.FC = () => {
 
   return (
     <div
-      onDragEnter={(event) => {
-        event.preventDefault();
-        dragDepthRef.current += 1;
-        if (!dragOver) setDragOver(true);
-      }}
       onDragOver={(event) => {
+        if (isDesktopHost()) return;
         event.preventDefault();
         if (!dragOver) setDragOver(true);
       }}
       onDragLeave={(event) => {
-        event.preventDefault();
-        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-        if (dragDepthRef.current === 0) setDragOver(false);
+        if (isDesktopHost()) return;
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        setDragOver(false);
       }}
       onDrop={(event) => {
+        if (isDesktopHost()) return;
         event.preventDefault();
-        dragDepthRef.current = 0;
         setDragOver(false);
         if (event.dataTransfer.files.length > 0) void handleDropFiles(event.dataTransfer.files);
       }}

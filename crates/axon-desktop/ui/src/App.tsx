@@ -51,6 +51,7 @@ import { composerHasDraft } from '@axon/ui-core/composerDraft';
 import { OnboardingWindow } from './components/onboarding/OnboardingWindow';
 import { notifyDesktopReady, useWindowDynamicSurfaces } from './windowSurfaces';
 import { useCompanionIslandBridge } from './useCompanionIslandBridge';
+import { useDesktopNativeShell } from './useDesktopNativeShell';
 import { useWorkspacesFeed } from '@axon/ui-core/useWorkspacesFeed';
 
 /*
@@ -328,22 +329,20 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  /** 结算一次切档确认。 */
   const resolveSwitchPrompt = useCallback((ok: boolean) => {
-    const resolve = switchResolveRef.current;
-    switchResolveRef.current = null;
-    setSwitchPromptOpen(false);
-    resolve?.(ok);
+    const resolve = switchResolveRef.current; switchResolveRef.current = null;
+    setSwitchPromptOpen(false); resolve?.(ok);
   }, []);
-
-  // 切档守卫：输入框有未发送正文时先确认一次，三个入口共用这一处。
   useEffect(() => {
     registerSwitchGuard(() => {
       if (!composerHasDraft()) return true;
-      return new Promise<boolean>((resolve) => {
-        switchResolveRef.current = resolve;
-        setSwitchPromptOpen(true);
-      });
+      if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+        return ipc.desktopConfirmDialog({
+          title: '切换连接档案', message: '输入框里还有未发送的内容。切换档案会重启应用，这些内容会丢失。',
+          confirmLabel: '仍然切换', cancelLabel: '取消', kind: 'warning',
+        }).catch(() => false);
+      }
+      return new Promise<boolean>((resolve) => { switchResolveRef.current = resolve; setSwitchPromptOpen(true); });
     });
     return () => registerSwitchGuard(null);
   }, []);
@@ -398,6 +397,17 @@ export const App: React.FC = () => {
         : baseTitle;
 
   useWindowTitle(windowTitle);
+  useDesktopNativeShell({
+    workspaces,
+    running: selectedRunning || workspaces.some((ws) => ws.sessions.some((i) => i.running === true)),
+    unreadCount: Object.values(sessionMarks).filter((s) => !s.startsWith('question_')).length,
+    pendingQuestionCount: workspaces.reduce((n, ws) => n + ws.sessions.reduce((s, i) => s + (i.pending_question_count ?? 0), 0), 0),
+    onSelectTab: setCurrentTab,
+    onOpenSettingsAt: (s) => { setSettingsSection(s); setIsSettingsOpen(true); },
+    onToggleSidebar: toggleSidebar,
+    onSelectSession: selectSession,
+    onWorkspacesChange: workspaceFeed.setWorkspaces,
+  });
 
   /*
    * 桌面外壳三件装配（互不阻塞，各自回收自己的监听）：
@@ -679,16 +689,10 @@ export const App: React.FC = () => {
         切档确认：切档以重启应用实现，输入坞里没发出去的内容会丢。
         三个入口都经 `switchProfile` 的守卫走到这里，因此确认只在一处实现。
       */}
-      <Dialog
-        open={switchPromptOpen}
-        onClose={() => resolveSwitchPrompt(false)}
-        title="切换连接档案"
+      <Dialog open={switchPromptOpen} onClose={() => resolveSwitchPrompt(false)} title="切换连接档案"
         primary={{ label: '仍然切换', onClick: () => resolveSwitchPrompt(true) }}
-        secondary={{ label: '取消', onClick: () => resolveSwitchPrompt(false) }}
-      >
-        <Text tone="secondary" size="sm" className="block">
-          输入框里还有未发送的内容。切换档案会重启应用，这些内容会丢失。
-        </Text>
+        secondary={{ label: '取消', onClick: () => resolveSwitchPrompt(false) }}>
+        <Text tone="secondary" size="sm" className="block">输入框里还有未发送的内容。切换档案会重启应用，这些内容会丢失。</Text>
       </Dialog>
     </div>
   );

@@ -90,6 +90,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         crate::ui_failure::install_watchdog(&window);
         // 最大化状态只在这里挂一次：前端不再于每次尺寸变化时来回问一遍。
         crate::window_effects::watch_maximized(&window);
+        // 原生文件拖放（OS 真实路径零拷贝）。
+        crate::native_drop::install(&window);
+        window.on_menu_event(|win, event| {
+            let id = event.id().as_ref();
+            if !crate::native_menu::handle_menu_event(win, id) {
+                let _ = crate::native_app_menu::handle_menu_event(win.app_handle(), id);
+            }
+        });
     }
     // 原生菜单跟随系统主题，因此首屏就按当前主题取墨色。
     let theme = app
@@ -151,9 +159,21 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                     crate::companion_island::sync_fullscreen_visibility(handle.app_handle());
                 }
             }
-            // 系统主题切换后原生菜单会换底色，图标墨色必须跟着换。
+            // 系统主题切换后原生菜单会换底色，图标墨色必须跟着换；跟随系统时同步通知前端。
             WindowEvent::ThemeChanged(theme) => {
                 apply_tray_menu(handle.app_handle(), icons_for_theme(theme));
+                if crate::window_effects::stored_theme_preference()
+                    == crate::desktop_preferences::THEME_SYSTEM
+                {
+                    let resolved = if *theme == tauri::Theme::Dark {
+                        crate::desktop_preferences::THEME_OBSIDIAN
+                    } else {
+                        crate::desktop_preferences::THEME_PAPER
+                    };
+                    let _ = handle
+                        .app_handle()
+                        .emit("axon://system-theme-changed", resolved);
+                }
             }
             /*
              * 通知点击：桌面端拿不到系统通知的直接回调（插件在桌面平台不透出点击事件），
@@ -185,7 +205,7 @@ fn configure_window_chrome(window: &tauri::WebviewWindow) {
         let _ = window.set_title_bar_style(tauri::TitleBarStyle::Overlay);
     }
     // 初始深浅色与持久化主题同源，判定只在 window_effects 里写一份。
-    let _ = window.set_theme(Some(crate::window_effects::stored_window_theme()));
+    let _ = window.set_theme(crate::window_effects::stored_window_theme_override());
 }
 
 /// 托盘菜单：回窗口、检查更新、退出三组，组间用分隔线断开，每项都带图形。
@@ -257,6 +277,11 @@ fn tray_item(
 /// 回执用系统模态对话框而不是系统通知：三平台的通知权限与投递状态各不相同
 /// （Linux 需要通知守护进程，macOS 需要应用已获授权），而对话框是用户刚点下
 /// 这个动作的直接回执，缺少回执就等于点了没反应。
+/// 供托盘菜单与应用菜单共用的检查更新入口。
+pub(crate) fn trigger_check_updates(app: &AppHandle) {
+    check_updates_from_tray(app);
+}
+
 fn check_updates_from_tray(app: &AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
@@ -427,6 +452,9 @@ pub fn notifications_enabled() -> bool {
 ///
 /// 「弹什么」由 `turn_notifications::notification_copy` 决定，这里只管发。
 pub fn notify_turn_finished(app: &AppHandle, event: &StreamEvent) {
+    if !NotificationState::might_affect_state(event) {
+        return;
+    }
     let notice = NOTIFICATION_STATE
         .get_or_init(|| Mutex::new(NotificationState::default()))
         .lock()
