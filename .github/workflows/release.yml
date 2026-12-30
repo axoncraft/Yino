@@ -243,8 +243,6 @@ jobs:
           cp README.md "dist/${NAME}/" 2>/dev/null || true
           mkdir -p "dist/${NAME}/docs/skills"
           cp -R "docs/skills/operate-yino" "dist/${NAME}/docs/skills/"
-          mkdir -p "dist/${NAME}/assets/defaults"
-          cp "assets/defaults/SOUL.md" "dist/${NAME}/assets/defaults/"
           tar czf "dist/${NAME}.tar.gz" -C dist "${NAME}"
           sha256sum "dist/${NAME}.tar.gz" | awk '{print $1}' > "dist/${NAME}.tar.gz.sha256"
 
@@ -269,7 +267,7 @@ jobs:
           $name = "yino-$version-${{ matrix.target }}"
           $desktopName = "yino-desktop-$version-${{ matrix.target }}"
 
-          # 后端包：CLI + launcher + 技能文档 + 默认 Soul + scoop 安装脚本
+          # 后端包：CLI + launcher + 技能文档 + scoop 安装脚本
           New-Item -Force "dist/$name" -Type Directory | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/yino.exe" "dist/$name/"
           New-Item -Force "dist/$name/launcher" -Type Directory | Out-Null
@@ -277,8 +275,6 @@ jobs:
           Copy-Item "README.md" "dist/$name/" -ErrorAction SilentlyContinue
           New-Item -Force "dist/$name/docs/skills" -Type Directory | Out-Null
           Copy-Item "docs/skills/operate-yino" "dist/$name/docs/skills/" -Recurse -Force
-          New-Item -Force "dist/$name/assets/defaults" -Type Directory | Out-Null
-          Copy-Item "assets/defaults/SOUL.md" "dist/$name/assets/defaults/"
           Copy-Item "installer/scoop/yino-scoop-install.ps1" "dist/$name/"
           Compress-Archive "dist/$name" "dist/$name.zip"
           (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() |

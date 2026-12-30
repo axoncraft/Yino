@@ -558,6 +558,51 @@ def verify_row_decode_errors(root: Path) -> None:
         fail("row decode errors must use decode::decode_error:\n" + "\n".join(hits))
 
 
+# 发行打包与安装脚本引用的仓库静态资源必须真实存在。
+# 背景：SOUL.md 改为运行时内置后文件被删，但打包脚本仍在复制它，CI 编译全绿，
+# 直到打 tag 后 Release 打包阶段才失败。这里在秒级门禁直接校验源文件存在性。
+PACKAGING_SCRIPT_FILES = (".github/workflows/release.yml",)
+PACKAGING_SCRIPT_DIRS = ("installer", "scripts", "homebrew")
+PACKAGING_SCRIPT_SUFFIXES = {".yml", ".yaml", ".sh", ".ps1", ".psm1", ".rb"}
+PACKAGING_ASSET_REF = re.compile(
+    r"assets/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]+"
+)
+PACKAGING_TOKEN_SPLIT = re.compile(r"[\s\"'`=(),:;]+")
+
+
+def verify_packaging_asset_refs(root: Path) -> None:
+    """发行与安装脚本中作为源路径引用的 assets/ 文件必须在仓库内存在。"""
+    paths: list[Path] = []
+    for relative in PACKAGING_SCRIPT_FILES:
+        candidate = root / relative
+        if candidate.is_file():
+            paths.append(candidate)
+    for directory in PACKAGING_SCRIPT_DIRS:
+        base = root / directory
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*")):
+            if path.is_file() and path.suffix.lower() in PACKAGING_SCRIPT_SUFFIXES:
+                paths.append(path)
+    hits: list[str] = []
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for line_number, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith(("#", "//")):
+                continue
+            for match in PACKAGING_ASSET_REF.finditer(line):
+                token = PACKAGING_TOKEN_SPLIT.split(line[: match.start()])[-1]
+                if token.startswith(("dist/", "dist\\")):
+                    continue
+                if not (root / match.group(0)).is_file():
+                    hits.append(
+                        f"{rel(root, path)}:{line_number}: "
+                        f"引用的打包资源不存在：{match.group(0)}"
+                    )
+    if hits:
+        fail("packaging scripts reference missing repo asset files:\n" + "\n".join(hits))
+
+
 def verify_legacy_external_entries(root: Path) -> None:
     LEGACY_EXTERNAL_ENTRY_PATTERN = re.compile(
         r"\b(?:CreateSession|ResetSession|SubmitAction|ResumeSession|AgentTuiStartupAction|"
@@ -607,6 +652,7 @@ def main() -> int:
     verify_session_id_concatenation(root)
     verify_session_numeric_digest(root)
     verify_row_decode_errors(root)
+    verify_packaging_asset_refs(root)
     print("Config validation scope verification OK")
     print("Crate dependency boundary verification OK")
     print("TUI architecture layer verification OK")
@@ -617,6 +663,7 @@ def main() -> int:
     print("Session identity concatenation verification OK")
     print("Session identity numeric digest verification OK")
     print("Row decode error verification OK")
+    print("Packaging asset reference verification OK")
     print("Architecture verification OK")
     return 0
 

@@ -14,9 +14,6 @@ $InstallRoot = Join-Path $HOME ".yino\bin"
 $VersionsDir = Join-Path $InstallRoot "versions"
 $LauncherDir = Join-Path $InstallRoot "launcher"
 $LauncherPath = Join-Path $LauncherDir "yino-launcher.exe"
-$UserDir = Join-Path $HOME ".yino"
-$SoulSource = Join-Path $PackageRoot "assets\defaults\SOUL.md"
-$SoulFile = Join-Path $UserDir "SOUL.md"
 
 if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) {
     throw "Scoop package 缺少 Yino 二进制：$Source"
@@ -59,12 +56,6 @@ $CurrentNext = Join-Path $InstallRoot ".current.$PID.json"
 $CurrentJson = @{ versionId = $ReleaseName } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText($CurrentNext, "$CurrentJson`n", [Text.UTF8Encoding]::new($false))
 Move-Item -LiteralPath $CurrentNext -Destination $CurrentFile -Force
-
-if (-not (Test-Path -LiteralPath $SoulFile -PathType Leaf) -and
-    (Test-Path -LiteralPath $SoulSource -PathType Leaf)) {
-    New-Item -ItemType Directory -Force $UserDir | Out-Null
-    Copy-Item -LiteralPath $SoulSource -Destination $SoulFile
-}
 
 & $LauncherPath daemon install
 if ($LASTEXITCODE -ne 0) {
