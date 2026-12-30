@@ -408,14 +408,18 @@ pub fn migrate_legacy_root(legacy_dir: &Path, target_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     struct TempDir(PathBuf);
     impl TempDir {
         fn new() -> Self {
+            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+            let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
-                "yino-att-store-{}-{}",
+                "yino-att-store-{}-{}-{}",
                 std::process::id(),
-                now_ms()
+                now_ms(),
+                seq
             ));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).expect("create temp dir");
