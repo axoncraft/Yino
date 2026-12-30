@@ -7,6 +7,7 @@ import { quickShortcutPresetLabel } from '@yino/ui-core/platformShortcuts';
 import { useComposerVoice } from '@yino/ui-core/components/conversation/useComposerVoice';
 import type { WakeListenerStatus } from '@yino/ui-core/speech/wakeWord';
 import type { IslandNotificationPayload, IslandPreferences } from '@yino/ui-core/types';
+import { useIslandResize } from './useIslandResize';
 import { installDesktopGuards } from '../desktopGuards';
 import { TextSelectionMenuHost } from '../components/ui/TextSelectionMenuHost';
 import { dismissClipboardFingerprint } from './ClipboardSenseChip';
@@ -472,9 +473,14 @@ export const CompanionIslandApp: React.FC = () => {
     setDrawerCanInterrupt((prev) => (prev === canInterrupt ? prev : canInterrupt));
   }, []);
 
-  const { tucked } = useCompanionSurfaceLayout({
+  const { resizing, onBeginResize: handleBeginResize, onEndResize: handleEndResize, onMouseEnter, onMouseLeave } =
+    useIslandResize(expanded, activeAlert !== null, setHovered);
+
+  const { tucked, tuckingOut, emergingFromEdge } = useCompanionSurfaceLayout({
     drawerPinned: prefs.drawerPinned,
     autoSleep: prefs.autoSleep === true,
+    drawerSize: prefs.drawerSize ?? null,
+    resizing,
     hovered,
     dragOver,
     dragging,
@@ -509,6 +515,8 @@ export const CompanionIslandApp: React.FC = () => {
   const mood = deriveIslandMood(voice.phase, syncState);
   const pillStatusLine = derivePillStatusLine(voice.phase, syncState, recentNotice, wakeStatus);
   const tuckSide = resolveTuckSide(prefs.assistantPosition?.xPermille);
+  const fanSide: 'left' | 'right' = (prefs.assistantPosition?.xPermille ?? 9_800) < 1_500 ? 'right' : 'left';
+  const fillHeight = resizing || prefs.drawerSize != null;
   const quickShortcutLabel =
     prefs.quickShortcut === 'off'
       ? null
@@ -534,11 +542,11 @@ export const CompanionIslandApp: React.FC = () => {
         setDragOver(false);
         if (event.dataTransfer.files.length > 0) void handleDropFiles(event.dataTransfer.files);
       }}
-      onMouseEnter={() => {
-        if (!expanded && activeAlert === null) setHovered(true);
-      }}
-      onMouseLeave={() => setHovered(false)}
-      className={`h-full w-full ${tucked ? 'p-0' : 'p-[18px]'} flex items-center justify-center overflow-clip`}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      className={`h-full w-full ${tucked ? 'p-0' : 'p-[18px]'} flex ${
+        expanded && fillHeight ? 'items-stretch justify-stretch' : 'items-center justify-center'
+      } overflow-clip`}
     >
       {expanded && <TextSelectionMenuHost />}
       {expanded ? (
@@ -634,6 +642,9 @@ export const CompanionIslandApp: React.FC = () => {
           }}
           onBeginDrag={() => void ipc.islandBeginDrag()}
           onEndDrag={() => void ipc.islandEndDrag()}
+          onBeginResize={handleBeginResize}
+          onEndResize={handleEndResize}
+          fillHeight={fillHeight}
           onResetPosition={() => void ipc.desktopResetIslandPosition()}
           onOpenMain={handleOpenMain}
           onCollapse={() => setExpanded(false)}
@@ -655,13 +666,17 @@ export const CompanionIslandApp: React.FC = () => {
           mood={mood}
           statusLine={pillStatusLine}
           active={prefs.enabled}
+          working={syncState.working || (syncState.runningSessionCount ?? 0) > 0 || drawerWorking}
           wakeListening={wakeStatus.state === 'listening'}
           quickShortcutLabel={quickShortcutLabel}
           draggable={prefs.draggable}
           bubbleText={syncState.pendingQuestion ? '等待你的确认' : recentNotice?.title ?? null}
           hovered={hovered}
           tucked={tucked}
+          tuckingOut={tuckingOut}
+          emergingFromEdge={emergingFromEdge}
           tuckSide={tuckSide}
+          fanSide={fanSide}
           onDraggingChange={setDragging}
           onExpandChat={revealChatDrawer}
           onStartCall={handleStartCall}

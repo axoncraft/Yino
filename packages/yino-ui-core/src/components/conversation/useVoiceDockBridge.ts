@@ -9,7 +9,7 @@ import type { VoicePhase } from '../../speech/voiceProtocol';
  * 会把整张卡片连带草稿一起重排。
  */
 
-/** 暴露给外部通话舞台与随身微岛的实时控制句柄。 */
+/** 暴露给外部通话舞台与应用内浮窗的实时控制句柄。 */
 export interface VoiceDockControls {
   interrupt: () => void;
   toggleMute: () => void;

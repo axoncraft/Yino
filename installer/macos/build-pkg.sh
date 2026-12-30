@@ -35,14 +35,11 @@ echo "包名：${NAME}"
 # ── 构建 payload 目录结构 ────────────────────
 PAYLOAD="${WORK_DIR}/payload"
 INSTALL_ROOT="${PAYLOAD}/usr/local/share/yino"
-DEFAULTS_DIR="${INSTALL_ROOT}/defaults"
 RELEASE_NAME="${VERSION}"
-mkdir -p "${INSTALL_ROOT}/versions/${RELEASE_NAME}" "${INSTALL_ROOT}/launcher" "${DEFAULTS_DIR}"
+mkdir -p "${INSTALL_ROOT}/versions/${RELEASE_NAME}" "${INSTALL_ROOT}/launcher"
 cp "${BINARY}" "${INSTALL_ROOT}/versions/${RELEASE_NAME}/yino"
 cp "${LAUNCHER}" "${INSTALL_ROOT}/launcher/yino-launcher"
-cp "${ROOT_DIR}/assets/defaults/SOUL.md" "${DEFAULTS_DIR}/SOUL.md"
 chmod 755 "${INSTALL_ROOT}/versions/${RELEASE_NAME}/yino" "${INSTALL_ROOT}/launcher/yino-launcher"
-chmod 644 "${DEFAULTS_DIR}/SOUL.md"
 
 # ── 构建组件 pkg ────────────────────────────
 COMPONENT_PKG="${WORK_DIR}/yino-component.pkg"

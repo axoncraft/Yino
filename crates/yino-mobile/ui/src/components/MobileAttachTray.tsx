@@ -1,12 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import * as ipc from '@yino/ui-core/ipc';
 import { Text } from '@yino/ui-core/components/ui/surfaces';
-import { CameraIcon, CopyIcon, FileIcon, ImageIcon } from '@yino/ui-core/icons';
-import { PhoneHandsetIcon } from './MobileIncomingCall';
-import { triggerHaptic } from '../layout/nativeBridge';
-import { MobileBottomSheet } from './MobileBottomSheet';
+import {
+  CameraIcon,
+  CopyIcon,
+  ImageIcon,
+  PaperclipIcon,
+  PhoneCallIcon,
+} from '@yino/ui-core/icons';
+import { registerBackHandler, triggerHaptic } from '../layout/nativeBridge';
 
-export interface MobileAttachSheetProps {
+/*
+ * 移动端输入坞原地展开的附件功能托盘（豆包风格 4 列圆角卡片栅格）。
+ *
+ * 这里采用 WebView 原地托盘而非原生模态 BottomSheetDialog，原因在于该面板需紧贴输入坞下方
+ * 原地展开并与「+ / ×」图标旋转态实时联动，不遮挡对话与输入区；实际拍照、选相册、选文件、
+ * 读取剪贴板与触觉反馈仍全部走系统原生桥接，并接入 registerBackHandler 响应系统返回键。
+ */
+
+export interface MobileAttachTrayProps {
   open: boolean;
   onClose: () => void;
   onCamera: () => void;
@@ -16,12 +28,7 @@ export interface MobileAttachSheetProps {
   onClipboardText?: (text: string) => void;
 }
 
-/**
- * 移动端附件入口：相机、相册、文件、剪贴板与连续语音。
- *
- * 这一块只依赖五个回调，从会话视图里拆出来，主视图的渲染树因此少一段。
- */
-export const MobileAttachSheet: React.FC<MobileAttachSheetProps> = ({
+export const MobileAttachTray: React.FC<MobileAttachTrayProps> = ({
   open,
   onClose,
   onCamera,
@@ -37,8 +44,15 @@ export const MobileAttachSheet: React.FC<MobileAttachSheetProps> = ({
     if (!open) {
       setClipboardNotice(null);
       setReadingClipboard(false);
+      return undefined;
     }
-  }, [open]);
+    return registerBackHandler(() => {
+      onClose();
+      return true;
+    });
+  }, [open, onClose]);
+
+  if (!open) return null;
 
   const handleReadClipboard = async (): Promise<void> => {
     if (readingClipboard) return;
@@ -64,6 +78,15 @@ export const MobileAttachSheet: React.FC<MobileAttachSheetProps> = ({
     { key: 'camera', label: '相机', action: onCamera },
     { key: 'album', label: '相册', action: onAlbum },
     { key: 'file', label: '文件', action: onFile },
+    {
+      key: 'call',
+      label: '打电话',
+      action: () => {
+        onClose();
+        onStartVoice();
+      },
+      stayOpen: true,
+    },
     ...(onClipboardText !== undefined
       ? [
           {
@@ -76,51 +99,43 @@ export const MobileAttachSheet: React.FC<MobileAttachSheetProps> = ({
           },
         ]
       : []),
-    {
-      key: 'call',
-      label: '打电话',
-      action: () => {
-        onClose();
-        onStartVoice();
-      },
-      stayOpen: true,
-    },
   ];
 
   return (
-    <MobileBottomSheet open={open} onClose={onClose} title="添加附件">
-      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pb-2">
+    <div
+      role="region"
+      aria-label="更多输入功能"
+      className="popover-up-in px-2.5 pt-1 pb-2.5"
+    >
+      <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5">
         {items.map((item) => (
           <button
             key={item.key}
             type="button"
             disabled={item.key === 'clipboard' && readingClipboard}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-xl bg-surface-sunken py-3 min-h-[76px] text-xs text-text-secondary mobile-pressable disabled:opacity-50"
+            className="flex flex-col items-center justify-center gap-2 rounded-[16px] bg-surface hairline border-border-hairline shadow-card py-3.5 min-h-[82px] text-meta font-medium text-text-secondary mobile-pressable active:scale-95 disabled:opacity-50"
             onClick={() => {
               triggerHaptic('selection');
               if (!item.stayOpen) onClose();
               item.action();
             }}
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-surface hairline border-border-hairline text-text-primary">
-              {item.key === 'camera' && <CameraIcon size={16} />}
-              {item.key === 'album' && <ImageIcon size={16} />}
-              {item.key === 'file' && <FileIcon size={16} />}
-              {item.key === 'clipboard' && <CopyIcon size={16} />}
-              {item.key === 'call' && <PhoneHandsetIcon size={16} />}
+            <span className="flex h-7 w-7 items-center justify-center text-text-primary">
+              {item.key === 'camera' && <CameraIcon size={22} />}
+              {item.key === 'album' && <ImageIcon size={22} />}
+              {item.key === 'file' && <PaperclipIcon size={21} />}
+              {item.key === 'call' && <PhoneCallIcon size={21} />}
+              {item.key === 'clipboard' && <CopyIcon size={21} />}
             </span>
             <span>{item.label}</span>
           </button>
         ))}
       </div>
       {clipboardNotice !== null && (
-        <Text tone="secondary" size="micro" className="block pb-1.5">
+        <Text tone="secondary" size="micro" className="block pt-2 px-1">
           {clipboardNotice}
         </Text>
       )}
-      <Text tone="tertiary" size="micro" className="block pb-1">
-        打电话会用连续语音对话：可以随时打断，也可以收成顶部微岛边聊边查看其他页面。
-      </Text>
-    </MobileBottomSheet>
+    </div>
   );
 };

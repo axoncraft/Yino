@@ -1,7 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ArrowUpIcon, MicrophoneIcon, PlusIcon, StopIcon } from '../../icons';
-import { ScreenCaptureIcon } from '../../icons';
+import { ArrowUpIcon, MicrophoneIcon, PlusIcon, ScreenCaptureIcon, StopIcon, WaveformIcon } from '../../icons';
 import { COMPOSER_SNIP_SHORTCUT_TOKENS, formatShortcutLabel } from '../../platformShortcuts';
 import type { VoicePhase } from '../../speech/voiceProtocol';
 import { ComposerPicker } from './ComposerPicker';
@@ -52,6 +51,10 @@ export interface ComposerActionBarProps {
     handlers: HoldToTalkHandlers;
   };
   onPickAttachment: () => void;
+  /** 移动端附件托盘是否已展开（控制 `+` 旋转为 `×`）。 */
+  attachOpen?: boolean;
+  /** 移动端点击声波按钮切换为「按住说话」主形态。 */
+  onEnterVoiceMode?: () => void;
   /** 区域截屏问图（仅桌面主输入坞传入）。 */
   onCaptureScreen?: () => void;
   onModelChange?: (value: string) => void;
@@ -84,6 +87,8 @@ export const ComposerActionBar: React.FC<ComposerActionBarProps> = ({
   onToggleVoice,
   holdToTalk,
   onPickAttachment,
+  attachOpen = false,
+  onEnterVoiceMode,
   onCaptureScreen,
   onModelChange,
   onReasoningEffortChange,
@@ -101,6 +106,121 @@ export const ComposerActionBar: React.FC<ComposerActionBarProps> = ({
     : busy || (commandRunning && !hasContent)
       ? 'busy'
       : 'send';
+
+  if (mobile && !compact) {
+    return (
+      <div className="flex items-center gap-2 px-2.5 pb-2">
+        <div className="flex-1 min-w-0 flex items-center justify-start">
+          {(model !== '' || !compact) && (
+            <ComposerPicker
+              model={model}
+              models={models}
+              effort={effort}
+              mobile
+              configBusy={configBusy}
+              configLocked={configLocked || readOnly}
+              onModelChange={(value) => onModelChange?.(value)}
+              onReasoningEffortChange={(value) => onReasoningEffortChange?.(value)}
+            />
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {!showStop && working && !busy && (
+            <button
+              type="button"
+              aria-label="停止生成"
+              title="停止生成"
+              onClick={onInterrupt}
+              className="yino-touch-target w-9 h-9 rounded-full flex items-center justify-center bg-surface-sunken hairline border-border text-danger hover:bg-danger-soft transition-colors duration-100 active:scale-95"
+            >
+              <StopIcon size={14} />
+            </button>
+          )}
+
+          {!showStop && !hasContent ? (
+            <>
+              <button
+                type="button"
+                aria-label="切换按住说话"
+                title="切换按住说话"
+                disabled={!voiceAvailable}
+                onClick={onEnterVoiceMode ?? onToggleVoice}
+                className="yino-touch-target w-9 h-9 rounded-full flex items-center justify-center bg-surface hairline border-border-strong/70 text-text-primary transition-colors duration-100 active:scale-95 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <WaveformIcon size={17} />
+              </button>
+              <button
+                type="button"
+                aria-label={attachOpen ? '收起更多功能' : '展开更多功能'}
+                title={attachOpen ? '收起更多功能' : '展开更多功能'}
+                disabled={!enabled}
+                onClick={onPickAttachment}
+                className="yino-touch-target w-9 h-9 rounded-full flex items-center justify-center bg-surface hairline border-border-strong/70 text-text-primary transition-colors duration-100 active:scale-95 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <PlusIcon
+                  size={17}
+                  className={`transition-transform duration-150 ${attachOpen ? 'rotate-45' : ''}`}
+                />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-label={attachOpen ? '收起更多功能' : '展开更多功能'}
+                title={attachOpen ? '收起更多功能' : '展开更多功能'}
+                disabled={!enabled}
+                onClick={onPickAttachment}
+                className="yino-touch-target w-9 h-9 rounded-full flex items-center justify-center bg-surface hairline border-border-strong/70 text-text-primary transition-colors duration-100 active:scale-95 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <PlusIcon
+                  size={17}
+                  className={`transition-transform duration-150 ${attachOpen ? 'rotate-45' : ''}`}
+                />
+              </button>
+              <button
+                type="button"
+                aria-label={
+                  showStop
+                    ? '停止生成'
+                    : commandRunning && !hasContent
+                      ? '正在重载 MCP 服务器'
+                      : '发送'
+                }
+                disabled={showStop ? false : !sendable}
+                onClick={showStop ? onInterrupt : onSubmit}
+                className={`yino-touch-target group shrink-0 w-9 h-9 rounded-full flex items-center justify-center transition-transform duration-100 active:scale-92 ${
+                  activeButton
+                    ? 'bg-primary text-primary-foreground shadow-btn-primary hover:bg-primary-hover'
+                    : 'bg-surface-sunken text-text-tertiary opacity-40'
+                } disabled:cursor-not-allowed`}
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={iconState}
+                    initial={reducedMotion ? false : { opacity: 0, scale: 0.72 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={reducedMotion ? undefined : { opacity: 0, scale: 0.72 }}
+                    transition={reducedMotion ? { duration: 0 } : ICON_SPRING}
+                    className="inline-flex items-center justify-center"
+                  >
+                    {iconState === 'stop' ? (
+                      <StopIcon size={16} />
+                    ) : iconState === 'busy' ? (
+                      <span className="w-3.5 h-3.5 rounded-full border border-current border-t-transparent state-spinner" />
+                    ) : (
+                      <ArrowUpIcon size={16} />
+                    )}
+                  </motion.span>
+                </AnimatePresence>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center gap-1 [[data-pointer='coarse']_&]:gap-2 px-2.5 pb-2">

@@ -73,7 +73,6 @@ export const HealthTimeline: React.FC<{ rows: HealthRow[] }> = ({ rows }) => {
       }
       empty={rows.length === 0 ? '这一周期还没有请求记录' : undefined}
       emptyHeight={180}
-      footnote="口径：成功是终态 completed，其余终态（失败、中断）计入异常；没有请求的小时是空格"
     >
       <div className="space-y-[3px] pt-1 min-h-[180px]">
         {/* 顶部小时刻度：每 6 小时标一次，24 格逐格标注会糊成一片。 */}

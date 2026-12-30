@@ -13,8 +13,9 @@ import { useConversationMcp } from '@yino/ui-core/conversation/useConversationMc
 import { useSkillCatalog } from '@yino/ui-core/conversation/skillCatalog';
 import { clearedAtSettle, markForNotice } from '@yino/ui-core/conversation/sessionMarks';
 import { sameRuntimeFacts, type SessionRuntimeFacts } from '@yino/ui-core/conversation/runtimeFacts';
-import { LoadingState, Text } from '@yino/ui-core/components/ui/surfaces';
-import { Dialog } from '@yino/ui-core/components/ui/modal';
+import { LoadingState } from '@yino/ui-core/components/ui/surfaces';
+import { ConfirmHost } from '@yino/ui-core/components/ui/ConfirmDialog';
+import { confirmDestructiveAction } from '@yino/ui-core/ipcDesktopNative';
 import { WindowChrome } from './components/ui/WindowChrome';
 import { CommandPalette } from './components/ui/CommandPalette';
 import { AutomationPage } from '@yino/ui-core/components/AutomationPage';
@@ -102,12 +103,6 @@ export const App: React.FC = () => {
     probeGateway,
     refreshConnection,
   } = useConnectionProbe();
-  /*
-   * 切档确认：输入框有草稿时先问一次。resolve 存在 ref 里，弹窗开关才是 state，
-   * 避免把函数塞进 state 后触发不必要的重渲染。
-   */
-  const [switchPromptOpen, setSwitchPromptOpen] = useState(false);
-  const switchResolveRef = useRef<((ok: boolean) => void) | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   // 启动一律落在首屏：会话目标是本次使用的临时上下文，
   // 自动恢复上次的会话会把「打开应用」变成「接着上次干活」，与首屏语义冲突。
@@ -329,20 +324,17 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const resolveSwitchPrompt = useCallback((ok: boolean) => {
-    const resolve = switchResolveRef.current; switchResolveRef.current = null;
-    setSwitchPromptOpen(false); resolve?.(ok);
-  }, []);
   useEffect(() => {
-    registerSwitchGuard(() => {
+    registerSwitchGuard(async () => {
       if (!composerHasDraft()) return true;
-      if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
-        return ipc.desktopConfirmDialog({
-          title: '切换连接档案', message: '输入框里还有未发送的内容。切换档案会重启应用，这些内容会丢失。',
-          confirmLabel: '仍然切换', cancelLabel: '取消', kind: 'warning',
-        }).catch(() => false);
-      }
-      return new Promise<boolean>((resolve) => { switchResolveRef.current = resolve; setSwitchPromptOpen(true); });
+      const confirmed = await confirmDestructiveAction({
+        title: '切换连接档案',
+        message: '输入框里还有未发送的内容。切换档案会重启应用，这些内容会丢失。',
+        confirmLabel: '仍然切换',
+        cancelLabel: '取消',
+        tone: 'warning',
+      });
+      return confirmed === true;
     });
     return () => registerSwitchGuard(null);
   }, []);
@@ -685,15 +677,7 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {/*
-        切档确认：切档以重启应用实现，输入坞里没发出去的内容会丢。
-        三个入口都经 `switchProfile` 的守卫走到这里，因此确认只在一处实现。
-      */}
-      <Dialog open={switchPromptOpen} onClose={() => resolveSwitchPrompt(false)} title="切换连接档案"
-        primary={{ label: '仍然切换', onClick: () => resolveSwitchPrompt(true) }}
-        secondary={{ label: '取消', onClick: () => resolveSwitchPrompt(false) }}>
-        <Text tone="secondary" size="sm" className="block">输入框里还有未发送的内容。切换档案会重启应用，这些内容会丢失。</Text>
-      </Dialog>
+      <ConfirmHost />
     </div>
   );
 };

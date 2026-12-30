@@ -19,7 +19,7 @@ import { triggerHaptic } from '../layout/nativeBridge';
 import { MobileBottomSheet } from './MobileBottomSheet';
 
 /*
- * 移动端随身微岛原地底单：
+ * 移动端应用内浮窗原地底单：
  * - 「快问」页签：复用 ComposerQuestionCard 原地作答 + 快速发一句 + 显式点击触发剪贴板意图芯片；
  * - 「运行中」页签：仅展示正在运行的会话，支持停止与进入会话（不含后台作业、目标与定时任务）。
  */
@@ -161,13 +161,13 @@ export const MobileCompanionSheet: React.FC<MobileCompanionSheetProps> = ({
     }
   };
 
-  const title = session?.title || workspace?.name || '随身微岛';
+  const title = session?.title || workspace?.name || '快捷浮窗';
 
   return (
     <MobileBottomSheet open={open} onClose={onClose} title={title}>
       <div className="space-y-3 pb-2">
         <SegmentedControl<'quick' | 'activity'>
-          label="微岛面板页签"
+          label="浮窗面板页签"
           options={SHEET_TABS}
           value={tab}
           onChange={setTab}

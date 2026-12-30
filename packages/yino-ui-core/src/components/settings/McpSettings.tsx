@@ -4,6 +4,8 @@ import type { McpServerInput, McpServerItem } from '../../types';
 import * as ipc from '../../ipc';
 import { Button, Input, SegmentedControl, Textarea } from '../ui/controls';
 import { Dialog, Select } from '../ui/overlays';
+import { isDesktopHost } from '../../backend';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Banner, Chip, FormField } from '../ui/surfaces';
 import { CardDetailDialog, CardList, EntityCard } from '../ui/cards';
 import { SettingsHeaderAction } from './SettingsHeaderSlot';
@@ -320,23 +322,24 @@ export const McpSettings: React.FC = () => {
   };
 
   const requestRemove = async (server: McpServerItem) => {
-    try {
-      const { confirmDestructiveAction } = await import('../../ipcDesktopNative');
-      const decided = await confirmDestructiveAction({
-        title: '确认移除这台 MCP 服务器？',
-        message: `将从 .mcp.json 移除「${server.name}」，移除后对应工具将不再可用。`,
-        confirmLabel: '移除',
-        cancelLabel: '取消',
-        danger: true,
-      });
-      if (decided === true) {
-        await remove(server);
-      } else if (decided === null) {
-        setPendingRemove(server);
+    const hasTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    if (!isDesktopHost() && hasTauri) {
+      try {
+        const { mobileShowConfirmDialog } = await import('../../ipcMobileNative');
+        const decided = await mobileShowConfirmDialog({
+          title: '确认移除这台 MCP 服务器？',
+          message: `将从 .mcp.json 移除「${server.name}」，移除后对应工具将不再可用。`,
+          confirmLabel: '移除',
+          cancelLabel: '取消',
+          danger: true,
+        });
+        if (decided) await remove(server);
+        return;
+      } catch {
+        // 移动端原生弹窗不可用时回退统一 ConfirmDialog。
       }
-    } catch {
-      setPendingRemove(server);
     }
+    setPendingRemove(server);
   };
 
   return (
@@ -435,32 +438,24 @@ export const McpSettings: React.FC = () => {
         }}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={pendingRemove !== null}
-        size="sm"
-        title="确认移除这台 MCP 服务器？"
+        title="移除 MCP 服务器？"
+        description="将从 .mcp.json 移除该服务器，移除后对应工具将不再可用。"
+        subject={pendingRemove?.name ?? null}
+        tone="danger"
+        icon={<TrashIcon size={16} />}
+        confirmLabel="移除"
+        busyLabel="移除中"
+        cancelLabel="取消"
+        busy={busyName !== null}
         onClose={() => {
           if (busyName === null) setPendingRemove(null);
         }}
-        primary={{
-          label: '取消',
-          disabled: busyName !== null,
-          onClick: () => setPendingRemove(null),
+        onConfirm={() => {
+          if (pendingRemove !== null) void remove(pendingRemove);
         }}
-        secondary={{
-          label: '移除',
-          danger: true,
-          busy: busyName !== null,
-          busyLabel: '移除中',
-          onClick: () => {
-            if (pendingRemove !== null) void remove(pendingRemove);
-          },
-        }}
-      >
-        <p className="text-row text-text-secondary">
-          将从 .mcp.json 移除「{pendingRemove?.name ?? ''}」，移除后对应工具将不再可用。
-        </p>
-      </Dialog>
+      />
     </div>
   );
 };

@@ -3,8 +3,9 @@ import { AlertCircleIcon, TrashIcon } from '../../icons';
 import type { SkillItem } from '../../types';
 import * as ipc from '../../ipc';
 import { reloadSkillCatalog } from '../../conversation/skillCatalog';
-import { Dialog } from '../ui/overlays';
-import { Banner, Chip, Text } from '../ui/surfaces';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { isDesktopHost } from '../../backend';
+import { Banner, Chip } from '../ui/surfaces';
 import { CardDetailDialog, CardList, EntityCard } from '../ui/cards';
 
 /*
@@ -115,54 +116,49 @@ export const SkillsSettings: React.FC = () => {
             if (detail === null) return;
             const target = detail;
             setRemoveError(null);
-            void (async () => {
-              const { confirmDestructiveAction } = await import('../../ipcDesktopNative');
-              const decided = await confirmDestructiveAction({
-                title: `移除技能 ${target.name}`,
-                message: `移除会删除整个技能目录，Yino 与技能清单都不再加载它，删除后无法从这里恢复。\n${target.path}`,
-                confirmLabel: '确认移除',
-                cancelLabel: '取消',
-                danger: true,
-              });
-              if (decided === true) void remove(target);
-              else if (decided === null) setConfirming(target);
-            })();
+            const hasTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+            if (!isDesktopHost() && hasTauri) {
+              void (async () => {
+                try {
+                  const { mobileShowConfirmDialog } = await import('../../ipcMobileNative');
+                  const decided = await mobileShowConfirmDialog({
+                    title: `移除技能 ${target.name}`,
+                    message: `移除会删除整个技能目录，Yino 与技能清单都不再加载它，删除后无法从这里恢复。\n${target.path}`,
+                    confirmLabel: '确认移除',
+                    cancelLabel: '取消',
+                    danger: true,
+                  });
+                  if (decided) void remove(target);
+                } catch {
+                  setConfirming(target);
+                }
+              })();
+              return;
+            }
+            setConfirming(target);
           },
         }}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={confirming !== null}
         onClose={() => {
           if (!removing) setConfirming(null);
         }}
-        title={`移除技能 ${confirming?.name ?? ''}`}
-        size="sm"
-        primary={{
-          label: '确认移除',
-          busyLabel: '移除中',
-          icon: <TrashIcon size={13} />,
-          busy: removing,
-          onClick: () => {
-            if (confirming !== null) void remove(confirming);
-          },
+        onConfirm={() => {
+          if (confirming !== null) void remove(confirming);
         }}
-        secondary={{
-          label: '取消',
-          disabled: removing,
-          onClick: () => setConfirming(null),
-        }}
-      >
-        <Text size="row" className="block leading-relaxed">
-          移除会删除整个技能目录，Yino 与技能清单都不再加载它，删除后无法从这里恢复。
-        </Text>
-        <Text size="code" mono tone="tertiary" className="block break-all">
-          {confirming?.path ?? ''}
-        </Text>
-        {removeError !== null && (
-          <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={removeError} />
-        )}
-      </Dialog>
+        title={`移除技能 ${confirming?.name ?? ''}？`}
+        description="移除会删除整个技能目录，Yino 与技能清单都不再加载它，删除后无法从这里恢复。"
+        subject={confirming?.path ?? null}
+        tone="danger"
+        icon={<TrashIcon size={16} />}
+        confirmLabel="确认移除"
+        busyLabel="移除中"
+        cancelLabel="取消"
+        busy={removing}
+        error={removeError}
+      />
     </div>
   );
 };

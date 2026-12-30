@@ -1,10 +1,8 @@
 import React from 'react';
 import {
+  CheckIcon,
   PulseIcon,
   SlidersIcon,
-  ViewFilterAllIcon,
-  ViewFilterHiddenIcon,
-  ViewFilterOnlyIcon,
   ViewGroupFlatIcon,
   ViewGroupTreeIcon,
   ViewGroupWorkspaceIcon,
@@ -13,12 +11,11 @@ import {
 } from '../icons';
 import type { GroupMode } from '../sessionGrouping';
 import { IconButton } from './ui/controls';
-import { Dropdown, MenuItem, MenuLabel, MenuSeparator } from './ui/overlays';
+import { Dropdown } from './ui/overlays';
 
 /*
- * 视图选项菜单：分组方式、排序方式、筛选会话三组显式单选。
- * 三组各带一个分组标题，组间以分隔线断开，每个条目都带图标，
- * 当前生效项在条目右侧显示对勾。
+ * 视图选项浮层：2×2 分组磁贴栅格 + 下沉凹槽式排序/归档分段胶囊。
+ * 三组参数均即时生效，非默认态右上角提供「恢复默认」快捷复位。
  */
 
 /** 分组方式（定义并持久化于 `../sessionGrouping`，此处再导出保持导入路径稳定）。 */
@@ -60,6 +57,24 @@ interface ViewOptionsMenuProps {
   closeOnSelect?: boolean;
 }
 
+const GROUP_OPTIONS: Array<{ value: GroupMode; label: string; icon: React.ReactNode }> = [
+  { value: 'workspace', label: '按工作区', icon: <ViewGroupWorkspaceIcon size={14} /> },
+  { value: 'workspaceTree', label: '按工作区树', icon: <ViewGroupTreeIcon size={14} /> },
+  { value: 'status', label: '按状态', icon: <PulseIcon size={14} /> },
+  { value: 'flat', label: '单列表', icon: <ViewGroupFlatIcon size={14} /> },
+];
+
+const ORDER_OPTIONS: Array<{ value: OrderMode; label: string; icon: React.ReactNode }> = [
+  { value: 'updated', label: '最近更新', icon: <ViewOrderUpdatedIcon size={13} /> },
+  { value: 'manual', label: '手动排序', icon: <ViewOrderManualIcon size={13} /> },
+];
+
+const ARCHIVE_OPTIONS: Array<{ value: ArchivedFilter; short: string; label: string }> = [
+  { value: 'hide', short: '未归档', label: '隐藏已归档' },
+  { value: 'show', short: '全部', label: '全部对话（显示已归档）' },
+  { value: 'only', short: '已归档', label: '仅显示已归档' },
+];
+
 export const ViewOptionsMenu: React.FC<ViewOptionsMenuProps> = ({
   groupBy,
   orderBy,
@@ -73,13 +88,23 @@ export const ViewOptionsMenu: React.FC<ViewOptionsMenuProps> = ({
   closeOnSelect = false,
 }) => {
   const showOrder = orderBy !== undefined && onOrderPick !== undefined;
-  const active = highlightActive && (groupBy !== 'workspace' || archivedFilter !== 'hide');
+  const isCustom =
+    groupBy !== 'workspace' || (showOrder && orderBy !== 'updated') || archivedFilter !== 'hide';
+  const active = highlightActive && isCustom;
+
+  const handleReset = () => {
+    onGroupPick('workspace');
+    if (showOrder) onOrderPick('updated');
+    onArchivedPick('hide');
+  };
 
   return (
     <Dropdown
       align="end"
+      panelRole="dialog"
       closeOnSelect={closeOnSelect}
-      menuClassName="min-w-[220px]"
+      surfaceClassName="visible bg-surface rounded-[14px] shadow-menu hairline border-border-hairline popover-up-in"
+      menuClassName="w-[260px] p-3"
       trigger={({ toggle, open }) => (
         <IconButton
           label="视图选项"
@@ -92,80 +117,104 @@ export const ViewOptionsMenu: React.FC<ViewOptionsMenuProps> = ({
         </IconButton>
       )}
     >
-      <MenuLabel>分组方式</MenuLabel>
-      <MenuItem
-        selected={groupBy === 'workspace'}
-        icon={<ViewGroupWorkspaceIcon size={14} />}
-        onSelect={() => onGroupPick('workspace')}
-      >
-        按工作区
-      </MenuItem>
-      <MenuItem
-        selected={groupBy === 'workspaceTree'}
-        icon={<ViewGroupTreeIcon size={14} />}
-        onSelect={() => onGroupPick('workspaceTree')}
-      >
-        按工作区树
-      </MenuItem>
-      <MenuItem
-        selected={groupBy === 'status'}
-        icon={<PulseIcon size={14} />}
-        onSelect={() => onGroupPick('status')}
-      >
-        按状态
-      </MenuItem>
-      <MenuItem
-        selected={groupBy === 'flat'}
-        icon={<ViewGroupFlatIcon size={14} />}
-        onSelect={() => onGroupPick('flat')}
-      >
-        单列表
-      </MenuItem>
+      <div className="flex items-center justify-between pb-2.5">
+        <span className="text-meta font-semibold text-text-primary">视图设置</span>
+        {isCustom && (
+          <button
+            type="button"
+            onClick={handleReset}
+            className="text-micro font-medium text-text-link hover:underline cursor-pointer"
+          >
+            恢复默认
+          </button>
+        )}
+      </div>
+
+      <div>
+        <div className="mb-1.5 text-micro font-medium text-text-tertiary">分组方式</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {GROUP_OPTIONS.map((option) => {
+            const selected = groupBy === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                onClick={() => onGroupPick(option.value)}
+                className={`h-9 px-2.5 rounded-[10px] flex items-center gap-2 text-meta transition-colors duration-100 active:scale-[0.98] cursor-pointer ${
+                  selected
+                    ? 'bg-surface-sunken hairline border-focus/45 text-text-primary font-medium shadow-lift'
+                    : 'bg-transparent hairline border-border-hairline text-text-secondary hover:bg-hover hover:text-text-primary'
+                }`}
+              >
+                <span className={`shrink-0 flex ${selected ? 'text-text-link' : 'text-text-tertiary'}`}>
+                  {option.icon}
+                </span>
+                <span className="truncate">{option.label}</span>
+                {selected && <CheckIcon size={12} className="ml-auto shrink-0 text-text-link" />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {showOrder && (
-        <>
-          <MenuSeparator />
-          <MenuLabel>排序方式</MenuLabel>
-          <MenuItem
-            selected={orderBy === 'manual'}
-            icon={<ViewOrderManualIcon size={14} />}
-            onSelect={() => onOrderPick('manual')}
-          >
-            手动排序
-          </MenuItem>
-          <MenuItem
-            selected={orderBy === 'updated'}
-            icon={<ViewOrderUpdatedIcon size={14} />}
-            onSelect={() => onOrderPick('updated')}
-          >
-            最近更新
-          </MenuItem>
-        </>
+        <div className="mt-3 pt-3 border-t border-border-hairline">
+          <div className="mb-1.5 text-micro font-medium text-text-tertiary">排序方式</div>
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] bg-surface-sunken hairline border-border-hairline">
+            {ORDER_OPTIONS.map((option) => {
+              const selected = orderBy === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selected}
+                  onClick={() => onOrderPick(option.value)}
+                  className={`h-7 px-2 rounded-[7px] flex items-center justify-center gap-1.5 text-meta transition-colors duration-100 cursor-pointer ${
+                    selected
+                      ? 'bg-surface text-text-primary font-medium shadow-lift hairline border-border-hairline'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  <span className={`shrink-0 flex ${selected ? 'text-text-link' : 'text-text-tertiary'}`}>
+                    {option.icon}
+                  </span>
+                  <span className="truncate">{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
 
-      <MenuSeparator />
-      <MenuLabel>筛选会话</MenuLabel>
-      <MenuItem
-        selected={archivedFilter === 'hide'}
-        icon={<ViewFilterHiddenIcon size={14} />}
-        onSelect={() => onArchivedPick('hide')}
-      >
-        隐藏已归档
-      </MenuItem>
-      <MenuItem
-        selected={archivedFilter === 'show'}
-        icon={<ViewFilterAllIcon size={14} />}
-        onSelect={() => onArchivedPick('show')}
-      >
-        全部对话（显示已归档）
-      </MenuItem>
-      <MenuItem
-        selected={archivedFilter === 'only'}
-        icon={<ViewFilterOnlyIcon size={14} />}
-        onSelect={() => onArchivedPick('only')}
-      >
-        仅显示已归档
-      </MenuItem>
+      <div className="mt-3 pt-3 border-t border-border-hairline">
+        <div className="mb-1.5 text-micro font-medium text-text-tertiary">筛选会话</div>
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-surface-sunken hairline border-border-hairline">
+          {ARCHIVE_OPTIONS.map((option) => {
+            const selected = archivedFilter === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                aria-label={option.label}
+                title={option.label}
+                onClick={() => onArchivedPick(option.value)}
+                className={`h-7 px-1.5 rounded-[7px] flex items-center justify-center text-meta transition-colors duration-100 cursor-pointer ${
+                  selected
+                    ? 'bg-surface text-text-primary font-medium shadow-lift hairline border-border-hairline'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                <span className="truncate">{option.short}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </Dropdown>
   );
 };

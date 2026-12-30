@@ -18,6 +18,7 @@ import { dispatchInsertComposerDraft } from '@yino/ui-core/hostBridge';
 import { Button } from '@yino/ui-core/components/ui/controls';
 import { Panel, Text } from '@yino/ui-core/components/ui/surfaces';
 import { triggerHaptic } from '../layout/nativeBridge';
+import { MobileAttachTray } from './MobileAttachTray';
 
 type VoiceTargetProps = NonNullable<InputDockProps['voiceTarget']>;
 
@@ -56,6 +57,12 @@ export interface MobileConversationDockProps {
   questionError: string | null;
   onDismissQuestionError: () => void;
   onPickAttachment: () => void;
+  attachOpen?: boolean;
+  onCloseAttach?: () => void;
+  onPickMedia?: (mode: 'camera' | 'album' | 'file') => void;
+  onStartVoice?: () => void;
+  onClipboardText?: (text: string) => void;
+  onInputFocus?: () => void;
   ensureVoiceSession: NonNullable<VoiceTargetProps['ensureSession']>;
   onVoiceTurn: NonNullable<VoiceTargetProps['onTurn']>;
   onVoiceCaptionSink: (text: string) => void;
@@ -126,6 +133,12 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
   questionError,
   onDismissQuestionError,
   onPickAttachment,
+  attachOpen = false,
+  onCloseAttach,
+  onPickMedia,
+  onStartVoice,
+  onClipboardText,
+  onInputFocus,
   ensureVoiceSession,
   onVoiceTurn,
   onVoiceCaptionSink,
@@ -243,6 +256,9 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
       voiceStopToken={voiceStopToken}
       compact={false}
       onPickAttachment={onPickAttachment}
+      attachOpen={attachOpen}
+      onCloseAttach={onCloseAttach}
+      onInputFocus={onInputFocus}
       externalAttachments={stagedAttachments}
       onRemoveExternalAttachment={onRemoveStagedAttachment}
       onClearExternalAttachments={onClearStagedAttachments}
@@ -277,5 +293,16 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
       questionError={questionError}
       onDismissQuestionError={onDismissQuestionError}
     />
+    {onCloseAttach !== undefined && onPickMedia !== undefined && onStartVoice !== undefined && (
+      <MobileAttachTray
+        open={attachOpen}
+        onClose={onCloseAttach}
+        onCamera={() => onPickMedia('camera')}
+        onAlbum={() => onPickMedia('album')}
+        onFile={() => onPickMedia('file')}
+        onStartVoice={onStartVoice}
+        onClipboardText={onClipboardText}
+      />
+    )}
   </div>
 );

@@ -48,17 +48,6 @@ class Yino < Formula
 
   def install
     bin.install "yino"
-    pkgshare.install "assets/defaults/SOUL.md"
-  end
-
-  def post_install
-    yino_dir = Pathname.new(Dir.home)/".yino"
-    soul_path = yino_dir/"SOUL.md"
-    return if soul_path.exist? || soul_path.symlink?
-
-    yino_dir.mkpath
-    cp pkgshare/"SOUL.md", soul_path
-    soul_path.chmod 0600
   end
 
   def caveats

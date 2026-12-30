@@ -11,14 +11,20 @@ pub const WINDOW_SHADOW_PAD: f64 = 18.0;
 /// 悬浮球与屏幕工作区边缘的视觉呼吸间距（逻辑像素）。
 pub const EDGE_MARGIN: f64 = 6.0;
 
-/// 展开态抽屉固定内容宽度（逻辑像素）。
-pub const EXPANDED_WIDTH: f64 = 396.0;
+/// 展开态抽屉最小内容宽度（逻辑像素）。
+pub const EXPANDED_MIN_WIDTH: f64 = 360.0;
+/// 展开态抽屉默认内容宽度（逻辑像素）。
+pub const EXPANDED_DEFAULT_WIDTH: f64 = 396.0;
+/// 展开态抽屉最大内容宽度（逻辑像素）。
+pub const EXPANDED_MAX_WIDTH: f64 = 760.0;
+/// 展开态抽屉默认内容宽度别名（兼容既有引用）。
+pub const EXPANDED_WIDTH: f64 = EXPANDED_DEFAULT_WIDTH;
 /// 展开态抽屉最小内容高度（逻辑像素，确保空对话也可完整容纳两列模型/推理等级菜单）。
-pub const EXPANDED_MIN_HEIGHT: f64 = 288.0;
+pub const EXPANDED_MIN_HEIGHT: f64 = 300.0;
 /// 展开态抽屉默认内容高度（逻辑像素）。
 pub const EXPANDED_DEFAULT_HEIGHT: f64 = 368.0;
 /// 展开态抽屉最大内容高度（逻辑像素）。
-pub const EXPANDED_MAX_HEIGHT: f64 = 560.0;
+pub const EXPANDED_MAX_HEIGHT: f64 = 860.0;
 
 /// 边缘探头态窗口宽度（逻辑像素，紧贴屏边无阴影外边距）。
 pub const TUCK_PEEK_WIDTH: f64 = 28.0;
@@ -87,8 +93,10 @@ pub enum IslandSurfaceMode {
         /// 请求的消息横幅内容高度（会被夹取到安全范围）。
         content_height: f64,
     },
-    /// 展开态抽屉面板，附带请求的内容高度（逻辑像素）。
+    /// 展开态抽屉面板，附带请求的内容宽度与高度（逻辑像素）。
     Expanded {
+        /// 请求的抽屉内容宽度（为空时使用偏好或默认宽度）。
+        content_width: Option<f64>,
         /// 请求的抽屉内容高度（会被夹取到安全范围）。
         content_height: f64,
     },

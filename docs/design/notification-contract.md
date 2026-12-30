@@ -1,6 +1,6 @@
-# 通知机制接口契约 v1
+# 通知机制接口契约
 
-> 2026-12-05 定稿。三路并行开发的唯一对齐依据；实现可以改内部，契约字段不得擅改。
+> 跨端通知机制的接口与渲染契约，定义领域模型、Wire 协议、HTTP/CLI 入口、图标状态与三端渲染规则。
 
 ## 1. 领域类型（yino-domain）
 
@@ -20,7 +20,7 @@ pub enum NotificationStatus {
 }
 ```
 
-`InteractionRecord` 新增字段（全部 `#[serde(default)]`，序列化时 None 省略）：
+`InteractionRecord` 通知字段（全部 `#[serde(default)]`，序列化时 None 省略）：
 
 | 字段 | 类型 | 约束 |
 |---|---|---|
@@ -35,7 +35,7 @@ pub enum NotificationStatus {
 
 语义：
 
-- `UserInput`：现有行为完全不变；新增字段为 None / true。
+- `UserInput`：普通用户输入，通知扩展字段为 None，`wake` 恒为 `true`。
 - `Notification`：`content` 存 summary；`attachments/model/reasoning_effort` 保持 None。
 - `SystemNotice`：系统提示，不可领取，不进入模型上下文。
 
@@ -43,7 +43,7 @@ pub enum NotificationStatus {
 
 ## 2. wire 协议（yino-protocol）
 
-schema 升为 `yino.wire.v4`。
+Wire 协议版本：`yino.wire.v4`。
 
 ```rust
 WireEventKind::Notification(WireNotificationEvent)
@@ -157,9 +157,9 @@ yino notify dismiss --session <id> --notification <id>
 
 ## 6. 渲染契约
 
-### 桌面（OpenCode 负责）
+### 桌面端
 
-- `@yino/ui-core/conversation/transcript` reducer 新增 `notification` cell：
+- `@yino/ui-core/conversation/transcript` 中的 `NotificationCell` 定义：
 
 ```ts
 type NotificationCell = {
@@ -178,73 +178,28 @@ type NotificationCell = {
 ```
 
 - 同 `correlationKey` 折叠为一条，保留最新状态。
-- 组件名 `NotificationDock`（固定在输入坞上方；折叠一行、展开列出历史）。通知不进正文时间线，因此不提供时间线卡片；共享的状态元数据与图标解析在 `notificationVisual.tsx`。组件必须遵守 `docs/design/ui-constraints.md` 与 `docs/design/workbench-design-system.md`。
+- 组件名 `NotificationDock`，挂在 `PlanDock` 之后、`InputDock` 之前；折叠态只留最新一条，展开态列出全部历史（容器内滚动）。通知不进正文时间线，因此不提供时间线卡片；共享的状态元数据与图标解析在 `notificationVisual.tsx`。组件必须遵守 `docs/design/ui-constraints.md` 与 `docs/design/workbench-design-system.md`。
 - 链接按钮只走系统浏览器打开 http/https 地址；打不开时把地址复制到剪贴板并直说打不开，不允许出现静默无响应。
 
-### TUI（第二轮，等 wire 落地）
+### TUI
 
-`state.cells.transcript` 增加通知行，格式：
+- 输入行上方一行，只显示最新一条与累计条数；点击该行切换展开，展开固定列出最新 3 条，不提供滚动，行尾提示与工具行同源（`点击展开` / `点击收起`）；标签与条目圆点按状态着色。
+- 通知行格式：
 
 ```
 [图标] 标题 · 摘要 · HH:MM · 状态 · [已唤醒/进度]
 ```
 
-### 移动（第二轮）
+### 移动端
 
-复用 `notifications.rs` 前后台分流；前台同会话只更新 cell，后台弹系统通知，深链 `yino://session/<id>?notification=<nid>`。
+- `NotificationDock` 同样挂在 `PlanDock` 之后、`InputDock` 之前。
+- 复用 `notifications.rs` 前后台分流；前台同会话只更新 cell，后台弹系统通知，深链 `yino://session/<id>?notification=<nid>`。
 
-## 7. 并行写集（不得越界）
+## 7. 会话级投递
 
-| 路 | 工具 | 写集 |
-|---|---|---|
-| A | Claude | `crates/yino-domain/src/model/`、`crates/yino-session/src/`、`crates/yino-daemon/src/application/` |
-| B | Codex | `crates/yino-protocol/src/wire/`、`crates/yino-daemon/src/infrastructure/gateway_http*.rs`、`crates/yino-cli/src/notify_commands/` |
-| C | OpenCode | `packages/yino-ui-core/src/conversation/transcript/`、`packages/yino-ui-core/src/components/conversation/`、`crates/yino-desktop/ui/src/components/conversation/` |
-
-规则：
-
-- 只改自己写集内的文件；需要改契约由本人记录在交付说明里，由主 Agent 统一裁决。
-- 各自只跑自己 crate 的定向检查（`cargo check -p <crate>` / `npm run build`），全仓门禁由主 Agent 最后统一跑。
-- 不提交 git，不切分支，不动其他路正在写的文件。
-- 工作区已有未提交改动（见 `git status` 基线），不得回滚或覆盖与本次无关的改动。
-
-## 8. 验收
-
-1. `cargo check --workspace` 通过（整合后）。
-2. passive 通知：落库、发 wire、不创建 turn、不进入 provider messages。
-3. 同 `correlationKey` 连发 10 条，渲染折叠为 1 条，历史可查。
-4. `wake=true` 触发一轮 turn，且能识别为系统通知。
-5. 桌面、TUI 均出现通知 cell，字段与 §6 一致。
-6. `cargo fmt --all --check`、`clippy`、`cargo test`、`python tools/check-architecture.py` 全绿。
-
-## 9. 实现补充（会话级投递，2026-12-05）
-
-第一轮实现只把通知写成 wire 事件，端侧没有订阅路径；本轮补齐为**会话级事实**：
-
-- 订阅：WebSocket 前缀 `session-notifications:<sessionId>`，与 `interaction:`（正文）、
-  `session-turns:`（轮次头）并存。首帧会补齐该会话当前未撤回、未过期的最多 200 条通知；
-  因此重开会话也能看到历史。
-- 事件类型：`notification`（载荷即 §2 的 `WireNotificationEvent`）与
-  `notification.dismissed`（载荷 `{ "notificationId": "..." }`）。
-- 归属：桌面/移动端把通知放进**会话级通知集合**，按 `correlationKey` 折叠并保留最新状态；
-  不放进任何用户轮次，因此自动折叠不会吞掉卡片，跨轮同键也不会重复。
-- 身份：`notificationId` 按会话命名空间隔离（来源键为 `sha256(sessionId:notificationId)`）。
-  同一 id 出现在另一个会话时返回 `invalid_event` 冲突，不再静默覆盖。
-- 文本：标题与摘要允许换行与制表符（构建日志可直接作为摘要）；其余控制字符仍拒绝。
-- 迁移：`inbox` 18 升 19 同时建立领取队列的局部索引
-  `inbox_claimable_recent(received_at_ms, interaction_id) WHERE kind='user_input' AND terminal_kind IS NULL`，
-  通知风暴下领取扫描不退化。
-
-验收补充：同 `correlationKey` 连发 10 条在桌面只保留 1 张卡；撤回帧到达即移除；
-通知不产生任何 turn。
-
-### 9.1 展示位置（2026-12-06）
-
-通知固定展示在输入坞上方，不进入正文时间线：
-
-- 桌面与移动端：`NotificationDock` 挂在 `PlanDock` 之后、`InputDock` 之前；折叠态只留最新一条，
-  展开态列出全部历史（容器内滚动）。
-- TUI：输入行上方一行，只显示最新一条与累计条数；点击该行切换展开，展开固定列出最新 3 条，
-  不提供滚动，行尾提示与工具行同源（`点击展开` / `点击收起`）；标签与条目圆点按状态着色。
-- 三端都读**会话级集合**而不是轮次单元，因此轮次收口折叠不会吞掉通知，跨轮同 `correlationKey`
-  也只保留一条。
+- 订阅：WebSocket 前缀 `session-notifications:<sessionId>`，与 `interaction:`（正文）、`session-turns:`（轮次头）并存。首帧补齐该会话当前未撤回、未过期的最多 200 条通知，重开会话可见历史。
+- 事件类型：`notification`（载荷即 §2 的 `WireNotificationEvent`）与 `notification.dismissed`（载荷 `{ "notificationId": "..." }`）。
+- 归属：桌面/移动端将通知放入**会话级通知集合**，按 `correlationKey` 折叠并保留最新状态；不放入任何用户轮次，轮次收口折叠不会吞掉通知，跨轮同键也不会重复。
+- 身份：`notificationId` 按会话命名空间隔离（来源键为 `sha256(sessionId:notificationId)`）；同一 id 出现在另一个会话时返回 `invalid_event` 冲突。
+- 文本：标题与摘要允许换行与制表符（构建日志可直接作为摘要）；其余控制字符拒绝。
+- 领取索引：`inbox` 维护局部索引 `inbox_claimable_recent(received_at_ms, interaction_id) WHERE kind='user_input' AND terminal_kind IS NULL`，保证通知风暴下领取扫描不退化。

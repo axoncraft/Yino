@@ -213,15 +213,16 @@ export function useDesktopNativeShell(params: UseDesktopNativeShellParams): void
       const first = dirs[0];
       const name = first.split(/[\\/]/).filter(Boolean).pop() ?? first;
       void ipc
-        .desktopConfirmDialog({
+        .confirmDestructiveAction({
           title: '添加工作区',
           message: `是否将「${name}」添加为工作区？`,
+          subject: first,
           confirmLabel: '添加',
           cancelLabel: '取消',
-          kind: 'info',
+          tone: 'info',
         })
         .then(async (confirmed) => {
-          if (!confirmed) return;
+          if (confirmed !== true) return;
           const updated = await ipc.addWorkspace(first);
           callbacksRef.current.onWorkspacesChange(updated);
         })

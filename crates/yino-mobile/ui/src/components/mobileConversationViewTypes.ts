@@ -96,6 +96,6 @@ export interface MobileConversationViewProps {
   onOpenHeroPendingQuestion?: () => void;
   /** 向宿主暴露纯文本提交钩子，供全屏语音通话内「文字插话」直接投递当前会话。 */
   textSubmitHook?: (submit: (text: string) => void) => void;
-  /** 本视图当前是否在前台可见（通话收成微岛并切去其他栏目时为 false，暂停首屏活态微动效）。 */
+  /** 本视图当前是否在前台可见（通话收起为浮窗并切去其他栏目时为 false，暂停首屏活态微动效）。 */
   stageVisible?: boolean;
 }

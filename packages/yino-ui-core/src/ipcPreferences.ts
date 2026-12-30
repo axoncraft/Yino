@@ -5,6 +5,7 @@ import type {
   IslandNotificationSound,
   IslandNotificationTone,
   IslandPreferences,
+  IslandResizeDirection,
   ThemeId,
 } from './types';
 
@@ -36,6 +37,8 @@ export interface IslandRuntimeSyncState {
   sessionTitle: string | null;
   destination: string | null;
   working: boolean;
+  /** 当前跨工作区正在执行的会话总数。 */
+  runningSessionCount?: number;
   workingText: string | null;
   /** 正在执行的工具意图/命令或流式回复实时节选。 */
   workingDetail?: string | null;
@@ -103,6 +106,7 @@ export const islandSetSurface = (params: {
   alert?: boolean;
   tucked?: boolean;
   edgePeek?: boolean;
+  width?: number;
   height?: number;
   focus?: boolean;
 }): Promise<void> => call('island_set_surface', { params });
@@ -183,6 +187,13 @@ export const islandPlayAudioFallback = (params: {
 
 /** 发起灵动岛原生拖拽。 */
 export const islandBeginDrag = (): Promise<void> => call('island_begin_drag');
+
+/** 开始原生 OS 八向拖拽缩放悬浮球抽屉。 */
+export const islandBeginResize = (direction: IslandResizeDirection): Promise<void> =>
+  call('island_begin_resize', { direction });
+
+/** 结束悬浮球抽屉缩放并主动落盘尺寸。 */
+export const islandEndResize = (): Promise<void> => call('island_end_resize');
 
 /** 前端松手时 0ms 主动触发磁吸与落盘。 */
 export const islandEndDrag = (): Promise<void> => call('island_end_drag');

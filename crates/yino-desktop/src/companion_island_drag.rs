@@ -11,11 +11,14 @@ use std::time::{Duration, Instant};
 
 use tauri::{Emitter, Manager, PhysicalPosition, WebviewWindow};
 
+use yino_client_core::island_prefs::DrawerSize;
+
 use crate::companion_floating_platform::position_from_outer;
 use crate::companion_island::{
     ISLAND_PREFS_EVENT, current_surface_mode, monitor_geometry, monitor_id_of, position_window,
     remember_actual_frame,
 };
+use crate::companion_island_platform::WINDOW_SHADOW_PAD;
 
 /// 仅作为前端 `mouseup` 丢失时的兜底收尾静默窗（毫秒），避免拖中短暂停顿被误判松手。
 const DRAG_SETTLE_DELAY_MS: u64 = 450;
@@ -35,6 +38,14 @@ static DRAG_MOVED: AtomicBool = AtomicBool::new(false);
 static DRAG_SETTLE_RUNNING: AtomicBool = AtomicBool::new(false);
 /// 最近一次真实拖拽位移时刻（相对 `EPOCH` 的毫秒数）。
 static LAST_MOVE_MS: AtomicU64 = AtomicU64::new(0);
+/// 用户是否正在原生缩放悬浮球抽屉窗口。
+static RESIZING: AtomicBool = AtomicBool::new(false);
+/// 本次缩放是否收到过至少一次真实尺寸变化事件。
+static RESIZE_CHANGED: AtomicBool = AtomicBool::new(false);
+/// 单实例缩放静默守护任务是否正在运行。
+static RESIZE_SETTLE_RUNNING: AtomicBool = AtomicBool::new(false);
+/// 最近一次真实缩放变化时刻（相对 `EPOCH` 的毫秒数）。
+static LAST_RESIZE_MS: AtomicU64 = AtomicU64::new(0);
 /// 程序化移动屏蔽截止时刻（相对 `EPOCH` 的毫秒数）。
 static PROGRAMMATIC_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -47,9 +58,42 @@ pub(crate) fn is_dragging() -> bool {
     DRAGGING.load(Ordering::Acquire)
 }
 
+pub(crate) fn is_resizing() -> bool {
+    RESIZING.load(Ordering::Acquire)
+}
+
+pub(crate) fn is_interacting() -> bool {
+    is_dragging() || is_resizing()
+}
+
 pub(crate) fn reset_drag_flags() {
     DRAGGING.store(false, Ordering::Release);
     DRAG_MOVED.store(false, Ordering::Release);
+    RESIZING.store(false, Ordering::Release);
+    RESIZE_CHANGED.store(false, Ordering::Release);
+}
+
+pub(crate) fn mark_resize_begin() {
+    PROGRAMMATIC_UNTIL_MS.store(0, Ordering::Release);
+    RESIZE_CHANGED.store(false, Ordering::Release);
+    LAST_RESIZE_MS.store(now_ms(), Ordering::Release);
+    RESIZING.store(true, Ordering::Release);
+}
+
+pub(crate) fn cancel_resize_state() {
+    RESIZING.store(false, Ordering::Release);
+}
+
+pub(crate) fn record_window_resized() {
+    if !RESIZING.load(Ordering::Acquire) {
+        return;
+    }
+    let current = now_ms();
+    if current < PROGRAMMATIC_UNTIL_MS.load(Ordering::Acquire) {
+        return;
+    }
+    RESIZE_CHANGED.store(true, Ordering::Release);
+    LAST_RESIZE_MS.store(current, Ordering::Release);
 }
 
 pub(crate) fn mark_drag_begin() {
@@ -172,6 +216,93 @@ pub(crate) fn finish_drag_now(window: &WebviewWindow) {
     }
 }
 
+/// 启动唯一一个缩放收尾兜底协程：仅在 `mouseup` 未及时到达时收敛落盘。
+pub(crate) fn spawn_resize_settle_watcher(window: WebviewWindow) {
+    if RESIZE_SETTLE_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        struct RunningGuard;
+        impl Drop for RunningGuard {
+            fn drop(&mut self) {
+                RESIZE_SETTLE_RUNNING.store(false, Ordering::Release);
+            }
+        }
+        let _guard = RunningGuard;
+        loop {
+            tokio::time::sleep(Duration::from_millis(DRAG_POLL_STEP_MS)).await;
+            if !RESIZING.load(Ordering::Acquire) {
+                break;
+            }
+            let quiet = now_ms().saturating_sub(LAST_RESIZE_MS.load(Ordering::Acquire));
+            if RESIZE_CHANGED.load(Ordering::Acquire) {
+                if quiet >= DRAG_SETTLE_DELAY_MS {
+                    if RESIZING.swap(false, Ordering::AcqRel) {
+                        commit_resize_bounds(&window);
+                    }
+                    break;
+                }
+            } else if quiet >= DRAG_IDLE_ABORT_MS {
+                RESIZING.store(false, Ordering::Release);
+                break;
+            }
+        }
+    });
+}
+
+/// 持久化原生缩放后的抽屉逻辑内容尺寸与锚点位置。
+pub(crate) fn commit_resize_bounds(window: &WebviewWindow) {
+    let Ok(outer) = window.outer_position() else {
+        return;
+    };
+    let Ok(size) = window.inner_size() else {
+        return;
+    };
+    let monitor = monitor_geometry(window);
+    let logical_x = (f64::from(outer.x) - monitor.phys_origin_x) / monitor.scale;
+    let logical_y = (f64::from(outer.y) - monitor.phys_origin_y) / monitor.scale;
+    let logical_w = f64::from(size.width) / monitor.scale;
+    let logical_h = f64::from(size.height) / monitor.scale;
+    let content_w = (logical_w - WINDOW_SHADOW_PAD * 2.0).round().max(1.0) as u16;
+    let content_h = (logical_h - WINDOW_SHADOW_PAD * 2.0).round().max(1.0) as u16;
+    let drawer_size = DrawerSize {
+        width: content_w,
+        height: content_h,
+    }
+    .clamped();
+    let (pos, needs_clamp) = position_from_outer(
+        logical_x,
+        logical_y,
+        logical_w,
+        logical_h,
+        monitor.logical_work_area(),
+    );
+
+    let runtime = crate::connection::runtime();
+    let mut prefs = runtime.island_preferences();
+    prefs.drawer_size = Some(drawer_size);
+    prefs.assistant_position = Some(pos);
+    let saved = runtime
+        .set_island_preferences(prefs.clone())
+        .unwrap_or(prefs);
+    if needs_clamp {
+        position_window(window, &saved, current_surface_mode(), true);
+    } else {
+        remember_actual_frame(PhysicalPosition::new(outer.x, outer.y), size);
+    }
+    let _ = window.app_handle().emit(ISLAND_PREFS_EVENT, &saved);
+}
+
+/// 前端松手时 0ms 主动持久化缩放尺寸。
+pub(crate) fn finish_resize_now(window: &WebviewWindow) {
+    if RESIZING.swap(false, Ordering::AcqRel) {
+        commit_resize_bounds(window);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +321,22 @@ mod tests {
         assert!(DRAG_MOVED.load(Ordering::Acquire));
         reset_drag_flags();
         assert!(!is_dragging());
+    }
+
+    #[test]
+    fn programmatic_guard_ignores_resize_while_user_resize_records() {
+        reset_drag_flags();
+        mark_resize_begin();
+        assert!(is_resizing());
+        assert!(is_interacting());
+        mark_programmatic_move();
+        record_window_resized();
+        assert!(!RESIZE_CHANGED.load(Ordering::Acquire));
+
+        PROGRAMMATIC_UNTIL_MS.store(0, Ordering::Release);
+        record_window_resized();
+        assert!(RESIZE_CHANGED.load(Ordering::Acquire));
+        reset_drag_flags();
+        assert!(!is_interacting());
     }
 }

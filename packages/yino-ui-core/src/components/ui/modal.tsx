@@ -38,6 +38,10 @@ export interface ModalProps {
   placement?: 'center' | 'upper';
   /** 面板尺寸类名。 */
   panelClassName?: string;
+  /** 显式指定是否为嵌套弹窗（同级 portal 的确认框据此跳过第二层遮罩）。 */
+  nested?: boolean;
+  /** 自定义 z-index 类名，默认 `z-[1000]`。 */
+  zIndexClassName?: string;
   /** 内容。 */
   children: React.ReactNode;
 }
@@ -50,6 +54,8 @@ export const Modal: React.FC<ModalProps> = ({
   variant = 'bar',
   placement = 'center',
   panelClassName = 'w-full max-w-4xl h-[640px]',
+  nested: nestedOverride,
+  zIndexClassName = 'z-[1000]',
   children,
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -99,7 +105,7 @@ export const Modal: React.FC<ModalProps> = ({
    * 再叠一层会让整窗变成近半黑并两次模糊。深度来自 context，只统计祖先，
    * 因此当前弹窗自己的重渲染不会把遮罩摘掉。
    */
-  const nested = depth > 0;
+  const nested = nestedOverride ?? depth > 0;
   const state = lifecycle.state;
 
   const positionClasses =
@@ -113,7 +119,7 @@ export const Modal: React.FC<ModalProps> = ({
         style={{
           height: 'var(--app-viewport-height, 100dvh)',
         }}
-        className={`fixed inset-x-0 top-0 z-[1000] flex ${positionClasses} ${
+        className={`fixed inset-x-0 top-0 ${zIndexClassName} flex ${positionClasses} ${
           state === 'closed' ? 'pointer-events-none' : ''
         }`}
       >

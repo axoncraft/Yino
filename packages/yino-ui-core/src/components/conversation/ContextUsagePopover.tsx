@@ -16,6 +16,27 @@ import { MetricUsageCard, type MetricUsageBarSegment, type MetricUsageRow } from
  * 缓存明细不在这里出现：它是会话累计用量的一部分，收在「累计」那一段的浮层里。
  */
 
+export function contextUsageCardProps(model: ContextUsageModel) {
+  return {
+    icon: <RingIcon size={14} ratio={model.usedRatio} />,
+    title: (
+      <>
+        上下文已用
+        {model.percentText !== null && (
+          <span className="ml-1.5 font-medium text-text-primary tabular-nums">
+            {model.percentText}
+          </span>
+        )}
+        <span className="ml-1.5 text-meta text-text-tertiary">{model.updatedText}</span>
+      </>
+    ),
+    total: model.totalText,
+    bar: barSegments(model),
+    rows: rows(model),
+    fallback: '这份快照没有上下文构成',
+  };
+}
+
 export const ContextUsagePopover: React.FC<{
   model: ContextUsageModel;
   children: React.ReactNode;
@@ -23,27 +44,7 @@ export const ContextUsagePopover: React.FC<{
   <HoverCard
     tone="surface"
     width={SURFACE_CARD_WIDTH}
-    content={
-      <MetricUsageCard
-        icon={<RingIcon size={14} ratio={model.usedRatio} />}
-        title={
-          <>
-            上下文已用
-            {model.percentText !== null && (
-              <span className="ml-1.5 font-medium text-text-primary tabular-nums">
-                {model.percentText}
-              </span>
-            )}
-            {/* 更新时刻与指标条上的次级读数是同一份事实：快照带时间戳，读数才谈得上新旧。 */}
-            <span className="ml-1.5 text-meta text-text-tertiary">{model.updatedText}</span>
-          </>
-        }
-        total={model.totalText}
-        bar={barSegments(model)}
-        rows={rows(model)}
-        fallback="这份快照没有上下文构成"
-      />
-    }
+    content={<MetricUsageCard {...contextUsageCardProps(model)} />}
   >
     {children}
   </HoverCard>

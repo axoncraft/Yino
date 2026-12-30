@@ -20,6 +20,7 @@ export {
   QrCodeIcon,
   InfoCircleIcon,
   ScreenCaptureIcon,
+  KeyboardIcon,
 } from './icons/semantic';
 export * from './icons/nav';
 export * from './icons/actions';

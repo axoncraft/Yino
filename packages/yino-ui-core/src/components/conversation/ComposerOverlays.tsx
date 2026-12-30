@@ -16,6 +16,7 @@ export interface ComposerOverlaysProps {
   onDismissQuestionError?: () => void;
   holdPressing: boolean;
   holdArmed: boolean;
+  holdCancelProgress?: number;
   dictationActive: boolean;
   dictationPhase: VoicePhase;
   dictationPartial: string;
@@ -35,6 +36,7 @@ export const ComposerOverlays: React.FC<ComposerOverlaysProps> = ({
   onDismissQuestionError,
   holdPressing,
   holdArmed,
+  holdCancelProgress = 0,
   dictationActive,
   dictationPhase,
   dictationPartial,
@@ -62,7 +64,7 @@ export const ComposerOverlays: React.FC<ComposerOverlaysProps> = ({
         {questionError}
       </p>
     </Dialog>
-    {/* 微信式按住说话浮层：录音、取消与转写三段状态都落在这张卡片上。 */}
+    {/* 移动端按住说话全屏空间舞台：声学卡、动态取消圆标与底部释放弧。 */}
     {mobile && !compact && (
       <VoiceHoldToTalkLayer
         open={holdPressing || dictationActive || dictationPhase !== 'idle'}
@@ -70,6 +72,7 @@ export const ComposerOverlays: React.FC<ComposerOverlaysProps> = ({
         partial={dictationPartial}
         elapsedMs={dictationElapsedMs}
         cancelArmed={holdArmed}
+        cancelProgress={holdCancelProgress}
         transcribing={!holdPressing && dictationPhase === 'idle' && dictationActive}
         limitMs={dictationLimitMs}
       />

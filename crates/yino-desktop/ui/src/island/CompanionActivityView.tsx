@@ -13,11 +13,13 @@ import type { SelectedOrbSession } from './CompanionSessionBar';
 
 export interface CompanionActivityViewProps {
   active: boolean;
+  fillHeight?: boolean;
   onEnterSession: (target: SelectedOrbSession) => void;
 }
 
 export const CompanionActivityView: React.FC<CompanionActivityViewProps> = ({
   active,
+  fillHeight = false,
   onEnterSession,
 }) => {
   const activities = useCompanionActivities({ active });
@@ -39,7 +41,11 @@ export const CompanionActivityView: React.FC<CompanionActivityViewProps> = ({
   const empty = activities.runningSessions.length === 0;
 
   return (
-    <div className="p-3 max-h-[340px] overflow-y-auto scroll-visible space-y-2.5 select-text">
+    <div
+      className={`p-3 ${
+        fillHeight ? 'flex-1 min-h-0' : 'max-h-[340px]'
+      } overflow-y-auto scroll-visible space-y-2.5 select-text`}
+    >
       <div className="flex items-center justify-between">
         <span className="text-micro font-medium text-text-secondary">正在运行的会话</span>
         <Button variant="ghost" size="sm" onClick={activities.refresh}>

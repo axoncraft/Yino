@@ -8,7 +8,7 @@
 
 1. **纯远程遥控边界**：移动端仅通过网关接口与加密隧道连接已运行的 `yino-daemon`，不在手机内嵌本地执行环境，不引入任何工具审批流（仅支持 `builtin_ask_user_question` 交互式问答卡片）。
 2. **数据一律经网关**：`yino-client-core` 与各客户端壳均不得依赖 `yino-daemon`、`yino-cli`、`yino-session`、`yino-session-runtime`、`yino-domain`、`rusqlite` 或 `yino-persona`。
-3. **核心库与宿主框架解耦**：`crates/yino-client-core` 禁止依赖 `tauri` 或任何桌面/移动原生 GUI 库，确保同一份纯 Rust 核心可同时装配到 `yino-desktop`、未来的 `yino-mobile` 以及原生测试/CLI 工具。
+3. **核心库与宿主框架解耦**：`crates/yino-client-core` 禁止依赖 `tauri` 或任何桌面/移动原生 GUI 库，确保同一份纯 Rust 核心可同时装配到 `yino-desktop`、`yino-mobile` 以及原生测试/CLI 工具。
 
 ---
 
@@ -16,7 +16,7 @@
 
 ### 2.1 四大抽象端口（由宿主在组合根装配）
 
-| 端口 | 职责 | 桌面端实现 | 移动端实现（规划） |
+| 端口 | 职责 | 桌面端实现 | 移动端实现 |
 | :--- | :--- | :--- | :--- |
 | `ClientIdentity` | 注入 `session_channel` 与 `client_name`（决定提交信封渠道与来源） | `desktop` | `app` |
 | `GatewayTransport` | 统一底层 HTTP 与 WebSocket 传输 | `DirectHttpWsTransport` | `DirectHttpWsTransport` / `TunnelTransport` |
@@ -52,17 +52,17 @@
    - 禁止双指缩放、双击放大、长按图片/链接系统呼出菜单、非正文与非输入区右键/长按浏览器菜单；
    - Android `WebView` 关闭边缘拉伸光晕（`OVER_SCROLL_NEVER`）、关闭原生双轴滚动条并固定字号缩放比例（`textZoom = 100`）；
    - 触控设备禁止粘滞悬浮反馈，交互项仅保留按下态微缩与不透明度反馈（动效只使用合成器属性 `transform` 与 `opacity`）。
-2. **原生导航几何、沉浸式聊天与单一顶栏（2026-12 Yino 重构基线）**：
-   - **移动端以沉浸式聊天为主，取消竖屏常驻底栏**：全页共用唯一的 `52px` 顶部应用栏（左侧抽屉/返回按钮、中部可点击会话标题与轻胶囊、右侧语音通话与新建会话），禁止常驻浏览器刷新键与任何双顶栏叠放；
-   - **瘦身侧滑抽屉（80%+ 空间留给会话）**：顶部 `44px` 全宽搜索胶囊 + `56px` 四颗横排功能胶囊（目标 / 自动化 / 记忆 / 用量）+ 中部纯粹工作区折叠与会话列表（去行尾常驻 `...`，改左滑快捷操作与长按原生带图标 BottomSheet）+ 底部 `56px` 单行主机连接状态与设置入口（无伴侣形象行）；
+2. **原生导航几何、沉浸式聊天与单一顶栏**：
+   - **移动端以沉浸式聊天为主，无竖屏常驻底栏**：全页共用唯一的 `52px` 顶部应用栏（左侧抽屉/返回按钮、中部可点击会话标题与轻胶囊、右侧语音通话与新建会话），禁止常驻浏览器刷新键与任何双顶栏叠放；
+   - **瘦身侧滑抽屉（80%+ 空间留给会话）**：顶部 `44px` 全宽搜索胶囊 + `56px` 四颗横排功能胶囊（目标 / 自动化 / 记忆 / 用量）+ 中部纯粹工作区折叠与会话列表（支持左滑快捷操作与长按原生带图标 BottomSheet）+ 底部 `56px` 单行主机连接状态与设置入口；
    - **非聊天页全屏推入与边缘返回**：目标、自动化、记忆、用量、设置与搜索均为单顶栏全屏推入页，支持边缘右滑与 Android 14+ Predictive Back 返回。
 3. **Android 原生系统集成与双主题全栈同步**：
    - 配置 `windowSoftInputMode="adjustResize"` 并接入 `WindowInsetsAnimationCompat` 逐帧同步软键盘与输入坞动画；
-   - **全新双主题全栈同步**：应用内三态主题（素宣 Paper `#FAF8F5` / 曜石 Obsidian `#161614` / 跟随系统）必须同步驱动 `AppCompatDelegate.setDefaultNightMode`、`themes.xml`、`SplashScreen` 底色、`MaterialAlertDialogBuilder` 与原生 BottomSheet 表面色、PDF 阅读器暗色适配、通知强调色（`#0F5C66`）以及系统状态栏/导航栏图标极性；
+   - **双主题全栈同步**：应用内三态主题（素宣 Paper `#FCFCFB` / 曜石 Obsidian `#161614` / 跟随系统）必须同步驱动 `AppCompatDelegate.setDefaultNightMode`、`themes.xml`、`SplashScreen` 底色、`MaterialAlertDialogBuilder` 与原生 BottomSheet 表面色、PDF 阅读器暗色适配、通知强调色（`#1C1B18`）以及系统状态栏/导航栏图标极性；
    - 接入 `OnBackPressedDispatcher`，按「底部表单 -> 导航抽屉 -> 上层推入页 -> 切回对话页 -> `moveTaskToBack` 退至后台」优先级响应系统返回手势与物理返回键；
-   - 补齐 4 级语义化触觉反馈（选态 / 确认 / 告警 / 长按）与标准 Android `AudioFocus`（通话与外放音乐自动避让恢复）；iOS 在 Swift 原生层落地前必须诚实门控并显式返回中文降级说明。
+   - 提供 4 级语义化触觉反馈（选态 / 确认 / 告警 / 长按）与标准 Android `AudioFocus`（通话与外放音乐自动避让恢复）；iOS 平台显式返回中文降级说明。
 4. **移动端阅读与输入人体工学**：
-   - 对话流使用贴合窄屏的全宽边距（`14px`），移除桌面端右侧悬浮刻度条（`MessageRail`），「回到最新」按钮放大为触控友好尺寸；
+   - 对话流使用贴合窄屏的全宽边距（`14px`），不展示桌面端右侧悬浮刻度条（`MessageRail`），「回到最新」按钮采用触控友好尺寸；
    - 移动端正文与代码块行间舒适可读（`15.5px / 1.65`），代码块与宽表支持单手横向惯性滑动并隔离返回手势冲突；
    - 输入框字号取 `16px` 防止 iOS 聚焦自动放大，软键盘按 `Enter` 执行换行（发送按钮或外接键盘 `Cmd/Ctrl + Enter` 提交），主按钮区内置图片选择入口，点击对话流空白处自动收起软键盘。
 
@@ -73,7 +73,7 @@
 1. **共用原生操作底座**：Android 侧统一由 `YinoNativeSheet`（Material 3 `BottomSheetDialog` 与 `MaterialAlertDialogBuilder`）与 `YinoNativePlatform` 门面承接所有短交互操作单、打开方式菜单、单选列表与危险二次确认，避免业务侧重复编写 JNI 与布局。
 2. **附件持久化托管与标准 `ACTION_VIEW`**：
    - 正文附件下载至应用私有持久目录（`app_data_dir/attachments/<hash>/<name>`），按 `(profile_id, normalized_remote_path)` 建立索引并支持存在性自愈、同名覆盖与设置页一键清理；
-   - 点击已下载附件弹出原生 Material 3「选择打开方式」操作单（方案 A）：按类型提供「安装应用」（APK 前置 `canRequestPackageInstalls()` 引导与回前台自动续装）、「在 Yino 中阅读」（内置 `PdfRenderer`）、「在 Yino 中预览」（文本/Markdown），以及通用「其他应用中打开」（标准 `Intent.ACTION_VIEW`，支持系统「设为默认 / 仅一次」并带 `ClipData` 权限透传）、「换其他应用打开」（`createChooser`）、「分享文件」（`ACTION_SEND`）、「保存到系统下载」（导出至 `Download/Yino`）、「重新下载」与「清理本地文件」。
+   - 点击已下载附件弹出原生 Material 3「选择打开方式」操作单：按类型提供「安装应用」（APK 前置 `canRequestPackageInstalls()` 引导与回前台自动续装）、「在 Yino 中阅读」（内置 `PdfRenderer`）、「在 Yino 中预览」（文本/Markdown），以及通用「其他应用中打开」（标准 `Intent.ACTION_VIEW`，支持系统「设为默认 / 仅一次」并带 `ClipData` 权限透传）、「换其他应用打开」（`createChooser`）、「分享文件」（`ACTION_SEND`）、「保存到系统下载」（导出至 `Download/Yino`）、「重新下载」与「清理本地文件」。
 3. **原生媒体、扫码与系统集成**：
    - 拍照、选相册与选文件走官方 `ActivityResultContracts`（`TakePicture` / `PickMultipleVisualMedia` / `OpenMultipleDocuments`）；
    - 二维码扫码走 `YinoQrScannerActivity`（Camera2 + ZXing 离线解码 + 手电筒 + Photo Picker）；

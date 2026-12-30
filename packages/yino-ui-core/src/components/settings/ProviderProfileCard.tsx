@@ -13,7 +13,7 @@ import type { ModelInput, ModelItem, ProviderInput, ProviderItem } from '../../t
 import * as ipc from '../../ipc';
 import { normalizeThinkingOffWire } from '../../thinkingOffWire';
 import { Button, Input, Switch } from '../ui/controls';
-import { Dialog, Select } from '../ui/overlays';
+import { ConfirmDialog, Select } from '../ui/overlays';
 import {
   Banner,
   Chip,
@@ -356,28 +356,19 @@ export const ProviderProfileCard: React.FC<ProviderProfileCardProps> = ({
         </div>
       )}
 
-      <Dialog
+      <ConfirmDialog
         open={confirmRemove}
         onClose={() => setConfirmRemove(false)}
-        title={`移除供应商 ${name}`}
-        size="sm"
-        primary={{
-          label: '确认移除',
-          icon: <TrashIcon size={13} />,
-          busy,
-          onClick: () => void remove(),
-        }}
-        secondary={{
-          label: '取消',
-          icon: <CloseIcon size={13} />,
-          disabled: busy,
-          onClick: () => setConfirmRemove(false),
-        }}
-      >
-        <Text size="row" className="block leading-relaxed">
-          移除后该供应商及其名下模型会一并从配置中删除，此操作不可撤销。
-        </Text>
-      </Dialog>
+        onConfirm={() => void remove()}
+        title={`移除供应商 ${name}？`}
+        description="移除后该供应商及其名下模型会一并从配置中删除，此操作不可撤销。"
+        tone="danger"
+        icon={<TrashIcon size={16} />}
+        confirmLabel="确认移除"
+        busyLabel="移除中"
+        cancelLabel="取消"
+        busy={busy}
+      />
 
       <SecretDialog
         open={secretOpen}

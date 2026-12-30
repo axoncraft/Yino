@@ -4,17 +4,17 @@ use yino_client_core::island_prefs::{FreePosition, MAX_FREE_COORD_PERMILLE};
 
 use crate::companion_island_platform::{
     ALERT_DEFAULT_HEIGHT, ALERT_MAX_HEIGHT, ALERT_MIN_HEIGHT, ALERT_WIDTH, EDGE_MARGIN,
-    EXPANDED_DEFAULT_HEIGHT, EXPANDED_MAX_HEIGHT, EXPANDED_MIN_HEIGHT, EXPANDED_WIDTH,
-    IslandSurfaceMode, IslandWindowFrame, TUCK_PEEK_HEIGHT, TUCK_PEEK_WIDTH, WINDOW_SHADOW_PAD,
-    WorkAreaRect,
+    EXPANDED_DEFAULT_HEIGHT, EXPANDED_DEFAULT_WIDTH, EXPANDED_MAX_HEIGHT, EXPANDED_MAX_WIDTH,
+    EXPANDED_MIN_HEIGHT, EXPANDED_MIN_WIDTH, IslandSurfaceMode, IslandWindowFrame,
+    TUCK_PEEK_HEIGHT, TUCK_PEEK_WIDTH, WINDOW_SHADOW_PAD, WorkAreaRect,
 };
 
-/// 头像悬浮球内容宽度（逻辑像素，容纳头顶气泡与悬停 3 键条的最大宽度）。
-pub const ASSISTANT_ORB_WIDTH: f64 = 188.0;
+/// 头像悬浮球内容宽度（逻辑像素，容纳左侧扇形放射能力球与外侧浮动标签）。
+pub const ASSISTANT_ORB_WIDTH: f64 = 204.0;
 /// 头像悬浮球本体直径（逻辑像素）。
 pub const ASSISTANT_ORB_SIZE: f64 = 48.0;
-/// 头顶轻气泡与悬停操作条预留额外高度（逻辑像素）。
-pub const ASSISTANT_BUBBLE_EXTRA_H: f64 = 96.0;
+/// 头顶轻气泡与扇形放射操作区预留额外高度（逻辑像素）。
+pub const ASSISTANT_BUBBLE_EXTRA_H: f64 = 120.0;
 
 /// 悬浮球默认初始坐标（右下角任务栏上方安全位）。
 #[must_use]
@@ -98,7 +98,17 @@ pub fn compute_assistant_frame(
             };
             (ALERT_WIDTH, h)
         }
-        IslandSurfaceMode::Expanded { content_height } => {
+        IslandSurfaceMode::Expanded {
+            content_width,
+            content_height,
+        } => {
+            let max_w = (work_area.width - EDGE_MARGIN * 2.0 - WINDOW_SHADOW_PAD * 2.0)
+                .clamp(EXPANDED_MIN_WIDTH, EXPANDED_MAX_WIDTH);
+            let w = content_width
+                .filter(|v| v.is_finite())
+                .map_or(EXPANDED_DEFAULT_WIDTH.min(max_w), |v| {
+                    v.clamp(EXPANDED_MIN_WIDTH, max_w)
+                });
             let max_h = (work_area.height - EDGE_MARGIN * 2.0 - WINDOW_SHADOW_PAD * 2.0)
                 .clamp(EXPANDED_MIN_HEIGHT, EXPANDED_MAX_HEIGHT);
             let h = if content_height.is_finite() {
@@ -106,7 +116,7 @@ pub fn compute_assistant_frame(
             } else {
                 EXPANDED_DEFAULT_HEIGHT.min(max_h)
             };
-            (EXPANDED_WIDTH, h)
+            (w, h)
         }
     };
 
@@ -256,6 +266,7 @@ mod tests {
                 area,
                 pos,
                 IslandSurfaceMode::Expanded {
+                    content_width: None,
                     content_height: 360.0,
                 },
             );
@@ -291,5 +302,20 @@ mod tests {
             }
             assert!(peek.y <= tucked.y && peek.y + peek.height >= tucked.y + tucked.height);
         }
+    }
+
+    #[test]
+    fn expanded_custom_drawer_size_clamps_within_work_area() {
+        let area = screen();
+        let frame = compute_assistant_frame(
+            area,
+            default_assistant_position(),
+            IslandSurfaceMode::Expanded {
+                content_width: Some(1_200.0),
+                content_height: 1_400.0,
+            },
+        );
+        assert_eq!(frame.width, EXPANDED_MAX_WIDTH + WINDOW_SHADOW_PAD * 2.0);
+        assert_eq!(frame.height, area.height - 12.0);
     }
 }

@@ -222,7 +222,7 @@ export const RecentRequests: React.FC<{
       />
 
       {/* 表格层 */}
-      <div className="flex-1 min-w-0 px-3.5 py-3 space-y-2">
+      <div className="flex-1 min-w-0 px-3.5 pt-1 pb-3 space-y-2">
         {error !== null && (
           <Banner
             tone="danger"
@@ -278,15 +278,15 @@ export const RecentRequests: React.FC<{
             ))}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse">
+          <div className="overflow-x-auto scroll-visible">
+            <table className="w-full min-w-max border-collapse">
               <thead>
                 <tr className="hairline-b border-border-hairline">
                   {COLUMNS.map((column) => (
                     <th
                       key={column.key}
                       scope="col"
-                      className={`px-3 pb-1.5 ${column.width} ${column.align}`}
+                      className={`px-3 py-2 whitespace-nowrap ${column.width} ${column.align}`}
                     >
                       <Text tone="secondary" size="xs" strong>
                         {column.label}

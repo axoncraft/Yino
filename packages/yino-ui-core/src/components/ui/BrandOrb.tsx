@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { MicrophoneIcon, YinoLogo } from '../../icons';
 import { subscribeLevel } from '../../speech/levelBus';
 import { BRAND_DISPLAY_NAME } from '../../brand';
+import { alignSpinnerPhase } from './surfaces';
 
 export type BrandOrbSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 export type BrandOrbMood =
@@ -25,9 +26,71 @@ export interface BrandOrbProps {
   showStatusDot?: boolean;
   /** 是否正在本地监听唤醒词。 */
   wakeListening?: boolean;
+  /** 是否显示环绕流光彗星轨（会话执行中提示）。 */
+  orbiting?: boolean;
   /** 是否允许声学脉冲环响应 `levelBus`。 */
   animate?: boolean;
   className?: string;
+}
+
+export function OrbOrbitRing({
+  insetClass = '-inset-[4px]',
+  strokeWidth = 2.4,
+  showHalo = true,
+}: {
+  insetClass?: string;
+  strokeWidth?: number;
+  showHalo?: boolean;
+}) {
+  const gradId = useId();
+  return (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute ${insetClass} z-10 flex items-center justify-center`}
+    >
+      {showHalo ? (
+        <span className="orb-orbit-halo pointer-events-none absolute -inset-[2px] rounded-full" />
+      ) : null}
+      <svg
+        ref={alignSpinnerPhase}
+        className="state-spinner pointer-events-none h-full w-full"
+        viewBox="0 0 60 60"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="57" y1="30" x2="30" y2="57" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" style={{ stopColor: 'var(--color-text-link)', stopOpacity: 0 }} />
+            <stop offset="62%" style={{ stopColor: 'var(--color-text-link)', stopOpacity: 0.48 }} />
+            <stop offset="100%" style={{ stopColor: 'var(--color-text-link)', stopOpacity: 1 }} />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="30"
+          cy="30"
+          r="27"
+          fill="none"
+          strokeWidth="1.25"
+          style={{ stroke: 'var(--color-focus-soft)' }}
+        />
+        <circle
+          cx="30"
+          cy="30"
+          r="27"
+          fill="none"
+          stroke={`url(#${gradId})`}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray="42.4 130"
+        />
+        <circle
+          cx="30"
+          cy="57"
+          r={strokeWidth * 0.92}
+          style={{ fill: 'var(--color-text-link)' }}
+        />
+      </svg>
+    </span>
+  );
 }
 
 const SIZE_PX: Record<BrandOrbSize, number> = {
@@ -41,7 +104,7 @@ const SIZE_PX: Record<BrandOrbSize, number> = {
 const DOT_CLASS: Record<BrandOrbMood, string> = {
   idle: 'bg-text-tertiary',
   listening: 'bg-focus',
-  thinking: 'bg-text-primary',
+  thinking: 'bg-text-link',
   speaking: 'bg-ok',
   attention: 'bg-gold',
   offline: 'bg-text-tertiary/60',
@@ -85,6 +148,7 @@ export function BrandOrb({
   levelSource,
   showStatusDot = false,
   wakeListening = false,
+  orbiting = false,
   animate = true,
   className,
 }: BrandOrbProps) {
@@ -157,6 +221,7 @@ export function BrandOrb({
       <span className="relative inline-flex h-full w-full items-center justify-center rounded-full border border-border-strong/70 bg-surface text-text-primary shadow-panel">
         <YinoLogo size={logoPx} />
       </span>
+      {orbiting && animate ? <OrbOrbitRing insetClass="-inset-[3px]" strokeWidth={2.6} /> : null}
       {wakeListening ? (
         <span
           aria-hidden="true"

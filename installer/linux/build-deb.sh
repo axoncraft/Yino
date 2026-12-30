@@ -52,14 +52,11 @@ if [ ! -f "${BINARY}" ] || [ ! -f "${LAUNCHER}" ]; then
     exit 1
 fi
 INSTALL_ROOT="${DEB_DIR}/usr/share/yino"
-DEFAULTS_DIR="${INSTALL_ROOT}/defaults"
 RELEASE_NAME="${VERSION}"
-mkdir -p "${INSTALL_ROOT}/versions/${RELEASE_NAME}" "${INSTALL_ROOT}/launcher" "${DEFAULTS_DIR}"
+mkdir -p "${INSTALL_ROOT}/versions/${RELEASE_NAME}" "${INSTALL_ROOT}/launcher"
 cp "${BINARY}" "${INSTALL_ROOT}/versions/${RELEASE_NAME}/yino"
 cp "${LAUNCHER}" "${INSTALL_ROOT}/launcher/yino-launcher"
-cp "${ROOT_DIR}/assets/defaults/SOUL.md" "${DEFAULTS_DIR}/SOUL.md"
 chmod 755 "${INSTALL_ROOT}/versions/${RELEASE_NAME}/yino" "${INSTALL_ROOT}/launcher/yino-launcher"
-chmod 644 "${DEFAULTS_DIR}/SOUL.md"
 
 # ── 替换 control 文件中的占位符 ───────────────
 sed -i "s/__VERSION__/${VERSION}/g" "${DEB_DIR}/DEBIAN/control"

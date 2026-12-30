@@ -368,6 +368,16 @@ def check_ui_contract() -> int:
             if ratio < 4.5:
                 print(f"      通话挂断键白字: {ratio}:1 (要求 >= 4.5) [FAILED]")
                 gate.failed = True
+        danger_solid = tokens.get("--color-danger-solid", "")
+        danger_fg = tokens.get("--color-danger-foreground", "#FAF8F5")
+        if not danger_solid:
+            print("      [FAILED] 缺少 --color-danger-solid")
+            gate.failed = True
+        else:
+            ratio = contrast_ratio(danger_solid, danger_fg)
+            if ratio < 4.5:
+                print(f"      危险确认主按钮文字(--color-danger-foreground): {ratio}:1 (要求 >= 4.5) [FAILED]")
+                gate.failed = True
     print(f"   共校验 {len(themes)} 套主题，逐主题通过则本条通过")
 
     print("7. Checking zero third-party design-system brand wording in desktop sources...")

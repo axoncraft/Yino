@@ -32,8 +32,7 @@ import { useSettledValue } from '@yino/ui-core/components/conversation/conversat
 import { useExpiringNotice } from '@yino/ui-core/components/conversation/composerNotice';
 import { Banner } from '@yino/ui-core/components/ui/surfaces';
 import { AlertCircleIcon } from '@yino/ui-core/icons';
-import { isMobileNativeHost, mobileShowActionSheet } from '@yino/ui-core/ipcMobileNative';
-import * as ipc from '@yino/ui-core/ipc';
+import { isMobileNativeHost } from '@yino/ui-core/ipcMobileNative';
 import { useScreenWakeLock } from './useScreenWakeLock';
 import { triggerHaptic } from '../layout/nativeBridge';
 import { MobileMetricsBar } from './MobileMetricsBar';
@@ -519,41 +518,33 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
               questionError={conversation.questionError}
               onDismissQuestionError={conversation.dismissQuestionError}
               onPickAttachment={() => {
+                triggerHaptic('selection');
+                attachmentsState.setAttachSheetOpen((open) => {
+                  const next = !open;
+                  if (next && document.activeElement instanceof HTMLElement) {
+                    document.activeElement.blur();
+                  }
+                  return next;
+                });
+              }}
+              attachOpen={attachmentsState.attachSheetOpen}
+              onCloseAttach={() => attachmentsState.setAttachSheetOpen(false)}
+              onInputFocus={() => attachmentsState.setAttachSheetOpen(false)}
+              onPickMedia={(mode) => {
                 if (isMobileNativeHost()) {
-                  void mobileShowActionSheet({
-                    title: '添加附件',
-                    cancelLabel: '取消',
-                    items: [
-                      { id: 'camera', label: '相机', subtitle: '拍摄照片并添加' },
-                      { id: 'album', label: '相册', subtitle: '使用系统照片选择器' },
-                      { id: 'file', label: '文件', subtitle: '使用系统文件选择器' },
-                      ...(onClipboardShareText !== undefined
-                        ? [{ id: 'clipboard', label: '剪贴板', subtitle: '读取当前剪贴板文本' }]
-                        : []),
-                      { id: 'call', label: '打电话', subtitle: '开始连续语音对话' },
-                    ],
-                  })
-                    .then(async (choice) => {
-                      if (choice === 'camera' || choice === 'album' || choice === 'file') {
-                        await attachmentsState.pickNative(choice);
-                      } else if (choice === 'clipboard') {
-                        const raw = await ipc.clipboardReadText().catch(() => '');
-                        const trimmed = raw.trim();
-                        if (trimmed.length > 0) {
-                          onClipboardShareText?.(trimmed);
-                        }
-                      } else if (choice === 'call') {
-                        onStartCall?.();
-                        startVoice();
-                      }
-                    })
-                    .catch(() => {
-                      attachmentsState.setAttachSheetOpen(true);
-                    });
+                  void attachmentsState.pickNative(mode);
                   return;
                 }
-                attachmentsState.setAttachSheetOpen(true);
+                if (mode === 'camera') attachmentsState.cameraInputRef.current?.click();
+                else if (mode === 'album') attachmentsState.fileInputRef.current?.click();
+                else attachmentsState.docInputRef.current?.click();
               }}
+              onStartVoice={() => {
+                attachmentsState.setAttachSheetOpen(false);
+                onStartCall?.();
+                startVoice();
+              }}
+              onClipboardText={onClipboardShareText}
               ensureVoiceSession={ensureVoiceSession}
               onVoiceTurn={(interactionId, utterance, targetSessionId) => {
                 commitCallLine('user', utterance);
@@ -577,13 +568,6 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
           fileInputRef={attachmentsState.fileInputRef}
           docInputRef={attachmentsState.docInputRef}
           onFilesSelected={(event) => void attachmentsState.handleFilesSelected(event)}
-          attachSheetOpen={attachmentsState.attachSheetOpen}
-          onCloseAttachSheet={() => attachmentsState.setAttachSheetOpen(false)}
-          onStartVoice={() => {
-            onStartCall?.();
-            startVoice();
-          }}
-          onClipboardText={onClipboardShareText}
           previewAddress={previewAddress}
           onSelectPreviewAddress={(nextAddress) => setPreviewAddress(nextAddress)}
           onClosePreview={() => setPreviewAddress(null)}

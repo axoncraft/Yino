@@ -132,3 +132,17 @@ export const CornerDownLeftIcon: React.FC<IconProps> = ({ size = 14, className =
     <path d="M13 3V7C13 8.65685 11.6569 10 10 10H3" stroke="currentColor" />
   </svg>
 );
+
+export const PaperclipIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className} {...props}>
+    <path d="M12.9 7.6L7.4 13.1C5.9 14.6 3.4 14.6 1.9 13.1C0.4 11.6 0.4 9.1 1.9 7.6L8.2 1.3C9.2 0.3 10.8 0.3 11.8 1.3C12.8 2.3 12.8 3.9 11.8 4.9L5.5 11.2C5.0 11.7 4.2 11.7 3.7 11.2C3.2 10.7 3.2 9.9 3.7 9.4L9.2 3.9" />
+  </svg>
+);
+
+export const LogOutIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className} {...props}>
+    <path d="M6.2 13.5H3.5C2.7 13.5 2 12.8 2 12V4C2 3.2 2.7 2.5 3.5 2.5H6.2" />
+    <path d="M10.8 11L13.8 8L10.8 5" />
+    <path d="M13.5 8H6" />
+  </svg>
+);

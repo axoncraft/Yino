@@ -5,7 +5,7 @@ import type { VoiceDockControls } from '@yino/ui-core/components/conversation/us
  * 移动端通话控制态与静音/计时轻仓库。
  *
  * 与 callStream 独立分仓：保持 callStream 既有 `{ lines, draft, phase }` 契约不变，
- * 让通话页与 App 内随身微岛直接订阅静音状态、开播时刻与真实语音控制句柄，
+ * 让通话页与应用内浮窗直接订阅静音状态、开播时刻与真实语音控制句柄，
  * 避免切换静音或最小化通话时重渲染整棵工作台树。
  */
 
@@ -61,7 +61,7 @@ export function setCallStarting(starting: boolean): void {
   emit({ ...snapshot, starting });
 }
 
-/** 标记本通语音开始（仅在尚未记录开播时刻时写入，收成微岛再还原不重置计时）。 */
+/** 标记本通语音开始（仅在尚未记录开播时刻时写入，收起为浮窗再还原不重置计时）。 */
 export function markCallStarted(nowMs: number = Date.now()): void {
   if (snapshot.startedAtMs !== null) return;
   emit({ ...snapshot, startedAtMs: nowMs });

@@ -14,6 +14,8 @@ import { ComposerOverlays } from './ComposerOverlays';
 import { composerOptionId } from './ComposerCandidates';
 import { ComposerActionBar } from './ComposerActionBar';
 import { ComposerTextArea } from './ComposerTextArea';
+import { MobileVoiceHoldBar } from './MobileVoiceHoldBar';
+import { useMobileVoiceInputMode } from './useMobileVoiceInputMode';
 import { ComposerVoiceBar, ComposerVoiceLayer } from './ComposerVoiceLayer';
 import { VoiceHoldProgress } from './VoiceHoldProgress';
 import { useComposerVoice } from './useComposerVoice';
@@ -58,6 +60,9 @@ export const InputDock: React.FC<InputDockProps> = ({
   voiceCaptionSink,
   voicePhaseSink, voiceMutedSink, voiceStartingSink, voiceControlsSink,
   onHoldHaptic,
+  attachOpen = false,
+  onCloseAttach,
+  onInputFocus,
   enabled,
   busy,
   compact = false,
@@ -230,6 +235,13 @@ export const InputDock: React.FC<InputDockProps> = ({
     onHaptic: onHoldHaptic
       ? (s) => onHoldHaptic(s === 'start' ? 'long_press' : s === 'finish' ? 'confirm' : 'selection')
       : undefined,
+  });
+  const voiceInputMode = useMobileVoiceInputMode({
+    mobile: mobile && !compact,
+    text,
+    dictationActive: dictation.active || dictation.phase !== 'idle',
+    areaRef,
+    onCloseAttach,
   });
   /** 本机指令（`/mcp`）的执行态、回执与清单：按下即转圈，结束换回执与清单。 */
   const command = useComposerCommandRun(onRunCommand, notify);
@@ -514,7 +526,7 @@ export const InputDock: React.FC<InputDockProps> = ({
                       ? 'border-ok/50'
                       : voice.phase === 'thinking' || voice.phase === 'interrupted'
                         ? 'border-border-strong'
-                        : 'border-focus/55'
+                        : 'border-focus/28'
                   }`}
                 />
               )}
@@ -541,7 +553,7 @@ export const InputDock: React.FC<InputDockProps> = ({
                     closing={voice.phase !== 'idle'}
                   />
                 )}
-                {/* 语音声学舞台长在坞内：移动端改由全屏通话舞台与随身微岛承接，不叠加桌面条。 */}
+                {/* 语音声学舞台长在坞内：移动端改由全屏通话舞台与应用内浮窗承接，不叠加桌面条。 */}
                 {!compact && !mobile && <ComposerVoiceBar voice={voice} />}
                 {!compact && (links.links.length > 0 || allAttachments.length > 0) && (
                   <ComposerTray
@@ -564,6 +576,23 @@ export const InputDock: React.FC<InputDockProps> = ({
                   />
                 )}
 
+                {mobile && !compact && voiceInputMode.mode === 'voice' ? (
+                  <MobileVoiceHoldBar
+                    enabled={enabled}
+                    voiceAvailable={dictation.available && voice.phase === 'idle'}
+                    voicePhase={dictation.phase}
+                    showStop={showStop}
+                    attachOpen={attachOpen}
+                    holdToTalk={{ pressing: hold.pressing, armed: hold.armed, handlers: hold.handlers }}
+                    onEnterTextMode={voiceInputMode.enterTextMode}
+                    onPickAttachment={() => {
+                      if (onPickAttachmentProp !== undefined) { onPickAttachmentProp(); return; }
+                      setLocalError(null); pick();
+                    }}
+                    onInterrupt={onInterrupt}
+                  />
+                ) : (
+                  <>
                 <ComposerTextArea
                   areaRef={areaRef}
                   text={text}
@@ -582,77 +611,37 @@ export const InputDock: React.FC<InputDockProps> = ({
                     if (handlePaste(event) || compact) return;
                     const area = event.currentTarget;
                     const pasted = event.clipboardData.getData('text');
-                    if (
-                      links.paste(pasted, {
-                        start: area.selectionStart,
-                        end: area.selectionEnd,
-                      })
-                    ) {
+                    if (links.paste(pasted, { start: area.selectionStart, end: area.selectionEnd })) {
                       event.preventDefault();
                     }
                   }}
-                  onCompositionStart={() => {
-                    setComposing(true);
-                    editing.onCompositionStart();
-                  }}
-                  onCompositionEnd={(event) => {
-                    setComposing(false);
-                    editing.onCompositionEnd(event);
-                  }}
-                  onKeyDown={onKeyDown}
-                  onContextMenu={
-                    mobile ? undefined : (event) => menu.open(event, editing.buildMenu())
-                  }
-                  ariaExpanded={openCandidates !== null}
-                  ariaControls={openCandidates?.listId}
-                  ariaActiveDescendant={
-                    openCandidates === null
-                      ? undefined
-                      : composerOptionId(openCandidates.listId, openCandidates.index)
-                  }
+                  onCompositionStart={() => { setComposing(true); editing.onCompositionStart(); }}
+                  onCompositionEnd={(event) => { setComposing(false); editing.onCompositionEnd(event); }}
+                  onKeyDown={onKeyDown} onFocus={onInputFocus}
+                  onContextMenu={mobile ? undefined : (event) => menu.open(event, editing.buildMenu())}
+                  ariaExpanded={openCandidates !== null} ariaControls={openCandidates?.listId}
+                  ariaActiveDescendant={openCandidates === null ? undefined : composerOptionId(openCandidates.listId, openCandidates.index)}
                 />
-
                 <ComposerActionBar
-                  compact={compact}
-                  mobile={mobile}
-                  enabled={enabled}
-                  readOnly={readOnly}
-                  hintVisible={mobile ? false : hintVisible}
-                  hintText={hint ?? DOCK.KEYBOARD_HINT}
-                  model={model}
-                  models={models}
-                  effort={effort}
-                  configBusy={configBusy}
-                  configLocked={configLocked}
-                  showStop={showStop}
-                  sendable={sendable}
-                  busy={busy}
-                  commandRunning={command.running !== null}
-                  hasContent={hasContent}
-                  working={working !== null}
-                  voiceAvailable={voice.available}
-                  voicePhase={voice.phase}
-                  voiceHolding={voice.holdProgress > 0}
-                  onToggleVoice={voice.toggle}
-                  holdToTalk={
-                    mobile && !compact
-                      ? { pressing: hold.pressing, armed: hold.armed, handlers: hold.handlers }
-                      : undefined
-                  }
+                  compact={compact} mobile={mobile} enabled={enabled} readOnly={readOnly}
+                  hintVisible={mobile ? false : hintVisible} hintText={hint ?? DOCK.KEYBOARD_HINT}
+                  model={model} models={models} effort={effort}
+                  configBusy={configBusy} configLocked={configLocked}
+                  showStop={showStop} sendable={sendable} busy={busy}
+                  commandRunning={command.running !== null} hasContent={hasContent} working={working !== null}
+                  voiceAvailable={voice.available} voicePhase={voice.phase} voiceHolding={voice.holdProgress > 0}
+                  onToggleVoice={voice.toggle} attachOpen={attachOpen} onEnterVoiceMode={voiceInputMode.enterVoiceMode}
+                  holdToTalk={mobile && !compact ? { pressing: hold.pressing, armed: hold.armed, handlers: hold.handlers } : undefined}
                   onPickAttachment={() => {
-                    if (onPickAttachmentProp !== undefined) {
-                      onPickAttachmentProp();
-                      return;
-                    }
-                    setLocalError(null);
-                    pick();
+                    if (onPickAttachmentProp !== undefined) { onPickAttachmentProp(); return; }
+                    setLocalError(null); pick();
                   }}
                   onCaptureScreen={!compact && !mobile ? captureScreen : undefined}
-                  onModelChange={onModelChange}
-                  onReasoningEffortChange={onReasoningEffortChange}
-                  onInterrupt={onInterrupt}
-                  onSubmit={submit}
+                  onModelChange={onModelChange} onReasoningEffortChange={onReasoningEffortChange}
+                  onInterrupt={onInterrupt} onSubmit={submit}
                 />
+                  </>
+                )}
               </div>
             </div>
             {/*
@@ -682,6 +671,7 @@ export const InputDock: React.FC<InputDockProps> = ({
         onDismissQuestionError={onDismissQuestionError}
         holdPressing={hold.pressing}
         holdArmed={hold.armed}
+        holdCancelProgress={hold.cancelProgress}
         dictationActive={dictation.active}
         dictationPhase={dictation.phase}
         dictationPartial={dictation.partial}

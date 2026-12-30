@@ -36,7 +36,7 @@ export const PhoneHandsetIcon: React.FC<{ size?: number }> = ({ size = 22 }) => 
 
 export interface MobileIncomingCallProps {
   open: boolean;
-  /** 是否收成顶部随身微岛（保持语音与状态守护，仅隐藏全屏层）。 */
+  /** 是否收起为顶部浮窗（保持语音与状态守护，仅隐藏全屏层）。 */
   minimized?: boolean;
   /** 矮屏横屏态：左右分栏避免字幕被压缩。 */
   shortViewport?: boolean;
@@ -44,7 +44,7 @@ export interface MobileIncomingCallProps {
   personaName?: string;
   /** 用户称呼。 */
   userName?: string;
-  /** 收成顶部随身微岛，不断开通话。 */
+  /** 收起为顶部浮窗，不断开通话。 */
   onMinimize?: () => void;
   /** 通话中补发一句文字消息到当前会话。 */
   onSubmitText?: (text: string) => void;
@@ -231,8 +231,8 @@ const CallControlBar: React.FC<{
 /**
  * 移动端 L2 活态语音通话页：
  *
- * - 支持全屏舞台与顶部「App 内随身微岛」双向无缝切换，切微岛不断开语音且计时连续；
- * - 顶部提供收成微岛键、「与 xx 通话中」与连续计时；
+ * - 支持全屏舞台与顶部「应用内浮窗」双向无缝切换，切浮窗不断开语音且计时连续；
+ * - 顶部提供收起为浮窗键、「与 xx 通话中」与连续计时；
  * - 中部常驻 L2 活态头像（自然眨眼 + 实时口型同步）+ 自上而下流式字幕气泡；
  * - 底部提供实时声波胶囊、真实静音/打断/文字插话控制键与挂断键。
  */
@@ -339,7 +339,7 @@ export const MobileIncomingCall: React.FC<MobileIncomingCallProps> = ({
 
   return (
     <>
-      {/* 固定树位挂载守护器：收成微岛与还原全屏切换期间不卸载，保持 seenEngagedRef 连续。 */}
+      {/* 固定树位挂载守护器：收起为浮窗与还原全屏切换期间不卸载，保持 seenEngagedRef 连续。 */}
       <CallPhaseGuard onClosed={onHangup} />
       {!minimized && (
         <div
@@ -371,7 +371,7 @@ export const MobileIncomingCall: React.FC<MobileIncomingCallProps> = ({
               {onMinimize !== undefined ? (
                 <button
                   type="button"
-                  aria-label="收成微岛"
+                  aria-label="收起为浮窗"
                   className="mobile-pressable inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface/85 hairline border-border text-text-secondary yino-touch-target"
                   onClick={handleMinimizeClick}
                 >
@@ -406,12 +406,12 @@ export const MobileIncomingCall: React.FC<MobileIncomingCallProps> = ({
             {onMinimize !== undefined ? (
               <button
                 type="button"
-                aria-label="收成顶部微岛"
+                aria-label="收起为浮窗"
                 className="mobile-pressable inline-flex h-11 items-center gap-1 rounded-full bg-surface/85 hairline border-border px-3 text-[12px] font-medium text-text-secondary shadow-card"
                 onClick={handleMinimizeClick}
               >
                 <ChevronDownIcon size={15} />
-                <span>微岛</span>
+                <span>浮窗</span>
               </button>
             ) : (
               <span className="w-11 shrink-0" />

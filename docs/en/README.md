@@ -27,7 +27,7 @@ This index covers **product documentation**: what you can see, operate, and conf
 
 ## 1. Available in English
 
-- [System Overview](./overview.md) — product positioning, four forms, request lifecycle, and capability boundaries
+- [System Overview](./overview.md) — product positioning, five forms, request lifecycle, and capability boundaries
 - [Core Concepts](./concepts.md) — sessions, turns, interactions, background work, and workspaces
 - [Quick Start](./quickstart.md) — installation, setup wizard, and first task
 - [CLI Reference](./cli.md) — commands, arguments, and headless automation

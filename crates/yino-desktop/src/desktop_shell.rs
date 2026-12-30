@@ -7,7 +7,9 @@ use std::sync::{Mutex, OnceLock};
 
 use yino_client_core::notifications::{NotificationState, notification_copy};
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use tauri::image::Image;
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use tauri::menu::{IconMenuItem, IsMenuItem, Menu, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -17,15 +19,21 @@ use tauri_plugin_notification::NotificationExt;
 use crate::conversation::wire::StreamEvent;
 use crate::release_channel::UpdateCheckDto;
 
-/// 托盘菜单项标识。
+/// 托盘菜单项标识（Linux 原生菜单使用）。
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const MENU_SHOW: &str = "tray-show";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const MENU_TOGGLE_ISLAND: &str = "tray-toggle-island";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const MENU_TOGGLE_DND: &str = "tray-toggle-dnd";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const MENU_CHECK_UPDATE: &str = "tray-check-update";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const MENU_QUIT: &str = "tray-quit";
 /// 托盘标识：主题切换后要靠它取回托盘换菜单。
 const TRAY_ID: &str = "yino-tray";
 /// 托盘菜单图形的像素边长：2 倍图，由各平台按显示缩放自行取样。
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
 const TRAY_ICON_SIZE: u32 = 32;
 
 /*
@@ -37,6 +45,7 @@ const TRAY_ICON_SIZE: u32 = 32;
  * 深色菜单上深墨图标会整片消失，因此按菜单底色分两套：
  * 浅色菜单用深墨，深色菜单用浅墨，运行期按窗口主题选一套，主题变化时重建菜单。
  */
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
 struct TrayIcons {
     show: &'static [u8],
     update: &'static [u8],
@@ -44,6 +53,7 @@ struct TrayIcons {
 }
 
 /// 浅色菜单用的一套（深墨）。
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
 static TRAY_ICONS_ON_LIGHT: TrayIcons = TrayIcons {
     show: include_bytes!("../icons/tray/show-on-light.rgba"),
     update: include_bytes!("../icons/tray/update-on-light.rgba"),
@@ -51,6 +61,7 @@ static TRAY_ICONS_ON_LIGHT: TrayIcons = TrayIcons {
 };
 
 /// 深色菜单用的一套（浅墨）。
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
 static TRAY_ICONS_ON_DARK: TrayIcons = TrayIcons {
     show: include_bytes!("../icons/tray/show-on-dark.rgba"),
     update: include_bytes!("../icons/tray/update-on-dark.rgba"),
@@ -58,6 +69,7 @@ static TRAY_ICONS_ON_DARK: TrayIcons = TrayIcons {
 };
 
 /// 主题到图标集：未知主题一律按浅色菜单处理，避免深色墨画在深色底上。
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
 fn icons_for_theme(theme: &tauri::Theme) -> &'static TrayIcons {
     match theme {
         tauri::Theme::Dark => &TRAY_ICONS_ON_DARK,
@@ -99,45 +111,65 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             }
         });
     }
-    // 原生菜单跟随系统主题，因此首屏就按当前主题取墨色。
-    let theme = app
-        .get_webview_window(MAIN_WINDOW)
-        .and_then(|window| window.theme().ok())
-        .unwrap_or(tauri::Theme::Light);
-    let menu = build_tray_menu(app, icons_for_theme(&theme))?;
-
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Yino")
-        .menu(&menu)
-        // Windows 与 Linux 的托盘习惯是左键回窗口、右键出菜单；
-        // macOS 的状态栏习惯相反，左键就应当展开菜单，因此按平台取默认语义。
-        .show_menu_on_left_click(cfg!(target_os = "macos"))
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            MENU_QUIT => app.exit(0),
-            MENU_SHOW => show_main_window(app),
-            MENU_TOGGLE_ISLAND => crate::companion_island::toggle_from_tray(app),
-            MENU_TOGGLE_DND => crate::companion_island::toggle_dnd_from_tray(app),
-            MENU_CHECK_UPDATE => check_updates_from_tray(app),
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
-            if cfg!(target_os = "macos") {
-                return;
-            }
-            // 左键单击回到窗口，右键留给菜单。
             if let TrayIconEvent::Click {
-                button: MouseButton::Left,
+                button,
                 button_state: MouseButtonState::Up,
+                position,
                 ..
             } = event
             {
-                show_main_window(tray.app_handle());
+                let app = tray.app_handle();
+                if cfg!(target_os = "macos") {
+                    crate::tray_menu::toggle_at(app, position);
+                } else if button == MouseButton::Left {
+                    crate::tray_menu::hide(app);
+                    show_main_window(app);
+                } else if button == MouseButton::Right {
+                    crate::tray_menu::toggle_at(app, position);
+                }
             }
         });
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut builder = {
+        let theme = app
+            .get_webview_window(MAIN_WINDOW)
+            .and_then(|window| window.theme().ok())
+            .unwrap_or(tauri::Theme::Light);
+        let menu = build_tray_menu(app, icons_for_theme(&theme))?;
+        TrayIconBuilder::with_id(TRAY_ID)
+            .tooltip("Yino")
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_menu_event(|app, event| match event.id().as_ref() {
+                MENU_QUIT => app.exit(0),
+                MENU_SHOW => show_main_window(app),
+                MENU_TOGGLE_ISLAND => crate::companion_island::toggle_from_tray(app),
+                MENU_TOGGLE_DND => crate::companion_island::toggle_dnd_from_tray(app),
+                MENU_CHECK_UPDATE => check_updates_from_tray(app),
+                _ => {}
+            })
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    show_main_window(tray.app_handle());
+                }
+            })
+    };
     if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
     }
     builder.build(app)?;
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    crate::tray_menu::prewarm(app);
 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let handle = window.clone();
@@ -161,7 +193,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             }
             // 系统主题切换后原生菜单会换底色，图标墨色必须跟着换；跟随系统时同步通知前端。
             WindowEvent::ThemeChanged(theme) => {
+                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
                 apply_tray_menu(handle.app_handle(), icons_for_theme(theme));
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                crate::tray_menu::sync_theme(handle.app_handle());
                 if crate::window_effects::stored_theme_preference()
                     == crate::desktop_preferences::THEME_SYSTEM
                 {
@@ -212,6 +247,7 @@ fn configure_window_chrome(window: &tauri::WebviewWindow) {
 ///
 /// 分组与既有工作台产品的托盘一致。菜单项一律带图标：
 /// 纯文字条目在托盘这种小尺寸菜单里辨识成本更高。
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn build_tray_menu(app: &AppHandle, icons: &'static TrayIcons) -> tauri::Result<Menu<tauri::Wry>> {
     let show = tray_item(app, MENU_SHOW, "显示主界面", icons.show)?;
     let check_update = tray_item(app, MENU_CHECK_UPDATE, "检查更新", icons.update)?;
@@ -243,6 +279,7 @@ fn build_tray_menu(app: &AppHandle, icons: &'static TrayIcons) -> tauri::Result<
 }
 
 /// 按给定墨色重建并替换托盘菜单：首次安装与主题切换共用这一条路径。
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn apply_tray_menu(app: &AppHandle, icons: &'static TrayIcons) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
@@ -258,6 +295,7 @@ fn apply_tray_menu(app: &AppHandle, icons: &'static TrayIcons) {
 }
 
 /// 托盘菜单项：图形由 `icons/tray` 的原始 RGBA 直接给出，尺寸由常量钉死。
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn tray_item(
     app: &AppHandle,
     id: &str,

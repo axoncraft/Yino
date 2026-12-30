@@ -18,6 +18,47 @@ pub const MIN_FREE_COORD_PERMILLE: u16 = 0;
 /// 自由摆放坐标万分比上限（100%，完整贴合工作区边界）。
 pub const MAX_FREE_COORD_PERMILLE: u16 = 10_000;
 
+/// 展开态抽屉自定义内容最小宽度（逻辑像素）。
+pub const MIN_DRAWER_WIDTH: u16 = 360;
+/// 展开态抽屉自定义内容最大宽度（逻辑像素）。
+pub const MAX_DRAWER_WIDTH: u16 = 760;
+/// 展开态抽屉自定义内容最小高度（逻辑像素）。
+pub const MIN_DRAWER_HEIGHT: u16 = 300;
+/// 展开态抽屉自定义内容最大高度（逻辑像素）。
+pub const MAX_DRAWER_HEIGHT: u16 = 860;
+
+/// 展开态抽屉持久化尺寸（逻辑内容像素，不含透明阴影安全边距）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawerSize {
+    /// 内容区宽度（逻辑像素）。
+    pub width: u16,
+    /// 内容区高度（逻辑像素）。
+    pub height: u16,
+}
+
+impl DrawerSize {
+    /// 夹取尺寸到安全区间。
+    #[must_use]
+    pub const fn clamped(self) -> Self {
+        let width = if self.width < MIN_DRAWER_WIDTH {
+            MIN_DRAWER_WIDTH
+        } else if self.width > MAX_DRAWER_WIDTH {
+            MAX_DRAWER_WIDTH
+        } else {
+            self.width
+        };
+        let height = if self.height < MIN_DRAWER_HEIGHT {
+            MIN_DRAWER_HEIGHT
+        } else if self.height > MAX_DRAWER_HEIGHT {
+            MAX_DRAWER_HEIGHT
+        } else {
+            self.height
+        };
+        Self { width, height }
+    }
+}
+
 /// 浮窗专属全局唤出热键预设档。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -130,6 +171,8 @@ pub struct IslandPreferences {
     pub monitor_id: Option<String>,
     /// 悬浮球自由坐标（隐式记忆）。
     pub assistant_position: Option<FreePosition>,
+    /// 展开态抽屉自定义内容尺寸（隐式记忆）。
+    pub drawer_size: Option<DrawerSize>,
     /// 抽屉顶栏图钉态（隐式记忆，钉住后失焦不自动收起）。
     pub drawer_pinned: bool,
     /// 临时勿扰截止时间戳（毫秒，隐式记忆）。
@@ -148,6 +191,7 @@ impl Default for IslandPreferences {
             auto_sleep: false,
             monitor_id: None,
             assistant_position: None,
+            drawer_size: None,
             drawer_pinned: false,
             dnd_until_ms: None,
         }
@@ -164,6 +208,7 @@ impl IslandPreferences {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
         self.assistant_position = self.assistant_position.map(FreePosition::clamped);
+        self.drawer_size = self.drawer_size.map(DrawerSize::clamped);
         self
     }
 }
@@ -279,5 +324,23 @@ mod tests {
             Some("alt+shift+space")
         );
         assert_eq!(QuickShortcutPreset::Off.as_accelerator(), None);
+    }
+
+    #[test]
+    fn drawer_size_clamps_bounds_and_defaults_to_none() {
+        let clamped = DrawerSize {
+            width: 120,
+            height: 2_000,
+        }
+        .clamped();
+        assert_eq!(
+            clamped,
+            DrawerSize {
+                width: MIN_DRAWER_WIDTH,
+                height: MAX_DRAWER_HEIGHT,
+            }
+        );
+        let parsed: IslandPreferences = serde_json::from_str("{}").expect("空对象应按默认反序列化");
+        assert_eq!(parsed.drawer_size, None);
     }
 }

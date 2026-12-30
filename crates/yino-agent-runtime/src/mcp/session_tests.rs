@@ -138,3 +138,22 @@ fn pwsh_available() -> bool {
             .is_some_and(|major| major >= 7)
     })
 }
+
+// 编译期契约：发现期总预算必须覆盖 initialize + tools/list 两段独立预算之和，
+// 否则满足单阶段预算的慢启动 server 仍会被整体握手超时提前掐断；
+// 冷启动开销集中在 initialize，其预算不应低于 tools/list 与业务响应。
+const _: () = {
+    assert!(
+        crate::runtime_limits::MCP_STDIO_HANDSHAKE_TIMEOUT_SECS
+            >= crate::runtime_limits::MCP_INITIALIZE_TIMEOUT_SECS
+                + crate::runtime_limits::MCP_TOOLS_LIST_TIMEOUT_SECS
+    );
+    assert!(
+        crate::runtime_limits::MCP_INITIALIZE_TIMEOUT_SECS
+            >= crate::runtime_limits::MCP_TOOLS_LIST_TIMEOUT_SECS
+    );
+    assert!(
+        crate::runtime_limits::MCP_STDIO_RESPONSE_TIMEOUT_SECS
+            >= crate::runtime_limits::MCP_TOOLS_LIST_TIMEOUT_SECS
+    );
+};

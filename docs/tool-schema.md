@@ -25,9 +25,9 @@
 
 `builtin.memory_search`、`builtin.memory_write` 与 `builtin.memory_read` 都声明必填 `intent`（写法与长度同 `builtin.shell_command.intent`）：桌面端与 TUI 的折叠态只显示这一句话，其余参数留在展开态。
 
-- `builtin.memory_search`（schema v5）必填 `query` 与 `intent`；可选 `limit`（正整数或 null，默认 5）、`since_ms` / `until_ms`（成对出现的毫秒时间戳闭区间；未传时自动从 `query` 相对时间词推断）、`max_tokens`（整数，最小 64；传入时按 token 预算装箱并在预算内优先保底强锚点卡）、`modality`（枚举 `text|image|audio|video|document`）、`memory_kinds`（至少 1 项且去重的类型枚举数组）。返回 `hits` 每项含 `memoryId`、`uri`、`scoreBasisPoints`、`textRank`、`vectorRank`、`memoryKind`、`scope`、`title`、`triggerCue`、`antiPattern`、`palaceAnchor`、`disputed`、`upstreamDisputed`、`graphEdgeCount`、`modality`、`palaceLoci`、`summary`、`contentRef`，以及顶层 `embeddingStatus`、`embeddingReason`、`truncated`。
-- `builtin.memory_read`（schema v2）用于 L2 全文与关联图谱借阅：必填 `intent`，`uris`（1~10 项非空去重数组，取自 `memory_search` 返回的 `uri` 或上次 `memory_read` 的 `relatedNeighbors[].targetUri`）与 `memory_ids`（单个或 1~10 项去重数组）合计单次最多 10 张且至少提供一个；返回对应卡片的完整 `summary`、`evidence`、`body`（单卡上限 32K 字符）、`disputed`、`upstreamDisputed`、`supersededByUri`、`graphEdgeCount` 与 1 跳 `relatedNeighbors`（`edgeType`、`targetUri`、`summary`），并异步记录 `Cited` 与同次共读的共激活。先用 `memory_search` 定位摘要，再用 `memory_read` 批量读取关联卡片并按需沿 `targetUri` 多跳展开。
-- `builtin.memory_write`（schema v12）必填 `kind`、`summary`、`evidence`、`title`、`trigger_cue`、`intent`；可选 `anti_pattern`（反模式与禁用做法，字符串最长 120 字）、`supersedes_memory_ids`（替代同类型同作用域旧卡 ID，自动级联重定向下游 `depends_on` / `caused_by` 引用）、`revise_in_place`（布尔值，原地修订 `supersedes_memory_ids` 首位目标卡）、`palace_anchor`（强锚点，纳入 Workspace L0 `<workspace-memory-context>` 稳定快照）、`palace_loci`（去重非空数组，巡检路线锚点）、`modality`（枚举 `text|image|audio|video|document`）、`depends_on` / `caused_by` / `derived_from` / `context_uris`（去重非空 URI 数组，建立图谱联结）、`tags`（最多 10 个去重非空字符串数组，每个不超过 32 字符）、`body`（补充正文，供 `memory_read` 读取）。`summary` 超过 160 tokens 直接拒写并回报实际 token 数，细节写 `body`。写前执行敏感凭据拦截（`SecretRejected`）、近似重复查重（达到 85% 拒写并返回 `similarityBp` 与旧卡 `memoryId`，60% 到 85% 返回 `similarExisting`）、反模式冲突检查（达到 60% 且共享至少 4 个词元拒写并返回 `antiPatternBp`）以及极性矛盾检测（命中时提示改用 `supersedes_memory_ids` 或 `revise_in_place`）。写入会先生成独立 Markdown 文件落盘，返回回执时即可被 `memory_search` 命中；语义向量在后台异步计算（回执 `embeddingStatus` 为 `queued` / `disabled` / `ready`）。
+- `builtin.memory_search` 必填 `query` 与 `intent`；可选 `limit`（正整数或 null，默认 5）、`since_ms` / `until_ms`（成对出现的毫秒时间戳闭区间；未传时自动从 `query` 相对时间词推断）、`max_tokens`（整数，最小 64；传入时按 token 预算装箱并在预算内优先保底强锚点卡）、`modality`（枚举 `text|image|audio|video|document`）、`memory_kinds`（至少 1 项且去重的类型枚举数组）。返回 `hits` 每项含 `memoryId`、`uri`、`scoreBasisPoints`、`textRank`、`vectorRank`、`memoryKind`、`scope`、`title`、`triggerCue`、`antiPattern`、`palaceAnchor`、`disputed`、`upstreamDisputed`、`graphEdgeCount`、`modality`、`palaceLoci`、`summary`、`contentRef`，以及顶层 `embeddingStatus`、`embeddingReason`、`truncated`。
+- `builtin.memory_read` 用于 L2 全文与关联图谱借阅：必填 `intent`，`uris`（1~10 项非空去重数组，取自 `memory_search` 返回的 `uri` 或上次 `memory_read` 的 `relatedNeighbors[].targetUri`）与 `memory_ids`（单个或 1~10 项去重数组）合计单次最多 10 张且至少提供一个；返回对应卡片的完整 `summary`、`evidence`、`body`（单卡上限 32K 字符）、`disputed`、`upstreamDisputed`、`supersededByUri`、`graphEdgeCount` 与 1 跳 `relatedNeighbors`（`edgeType`、`targetUri`、`summary`），并异步记录 `Cited` 与同次共读的共激活。先用 `memory_search` 定位摘要，再用 `memory_read` 批量读取关联卡片并按需沿 `targetUri` 多跳展开。
+- `builtin.memory_write` 必填 `kind`、`summary`、`evidence`、`title`、`trigger_cue`、`intent`；可选 `anti_pattern`（反模式与禁用做法，字符串最长 120 字）、`supersedes_memory_ids`（替代同类型同作用域旧卡 ID，自动级联重定向下游 `depends_on` / `caused_by` 引用）、`revise_in_place`（布尔值，原地修订 `supersedes_memory_ids` 首位目标卡）、`palace_anchor`（强锚点，纳入 Workspace L0 `<workspace-memory-context>` 稳定快照）、`palace_loci`（去重非空数组，巡检路线锚点）、`modality`（枚举 `text|image|audio|video|document`）、`depends_on` / `caused_by` / `derived_from` / `context_uris`（去重非空 URI 数组，建立图谱联结）、`tags`（最多 10 个去重非空字符串数组，每个不超过 32 字符）、`body`（补充正文，供 `memory_read` 读取）。`summary` 超过 160 tokens 直接拒写并回报实际 token 数，细节写 `body`。写前执行敏感凭据拦截（`SecretRejected`）、近似重复查重（达到 85% 拒写并返回 `similarityBp` 与旧卡 `memoryId`，60% 到 85% 返回 `similarExisting`）、反模式冲突检查（达到 60% 且共享至少 4 个词元拒写并返回 `antiPatternBp`）以及极性矛盾检测（命中时提示改用 `supersedes_memory_ids` 或 `revise_in_place`）。写入会先生成独立 Markdown 文件落盘，返回回执时即可被 `memory_search` 命中；语义向量在后台异步计算（回执 `embeddingStatus` 为 `queued` / `disabled` / `ready`）。
 
 桌面端与移动端记忆管理 Gateway 使用 `/api/v1/memory`：列表 `memoryKind` 可选（缺省或 `all` 表示全部 5 类，也可用 `kind` 别名），并支持 `scope`、`status`（`active`/`archived`/`all`）、`q`（非空时按关键词与向量混合检索，直接返回上限内结果且 `nextCursor` 为 null）、`limit`（默认 50、上限 100）、`cursorUpdatedAtMs`、`cursorMemoryId`；统计使用 `/stats`（同样接受 `scope`、`status`，返回 `totalRecords`、`activeRecords`、`archivedRecords`、`supersededRecords` 与 `memoryKindCounts`）；实际存在的 scope 列表使用 `/scopes`；详情使用 `/{memoryId}`（返回 `record`、`body` 与 `lineage`）；创建使用 `POST /memory`；修改使用 `POST /memory/{memoryId}`（默认 `supersedesMemoryIds` / 路径 ID 形成替代关系，传 `reviseInPlace: true` 或 `mode: "revise"` 则原地修订该条，保持 `memoryId` 不变）；遗忘使用 `POST /memory/{memoryId}/forget`（移入 `.trash/` 回收目录）；物理删除使用 `DELETE /memory/{memoryId}`。
 
@@ -37,7 +37,7 @@
 
 写请求体的 `memoryKind`、`summary`、`evidence` 必填。`experience`、`knowledge`、`procedure` 属于 Workspace 记忆，新建时必须额外提供 `workspacePath`（文件夹绝对路径，修订或替代已有卡片时自动继承原卡作用域）；`profile`、`preference` 属于 Personal 记忆，不提供 `workspacePath`。请求体可以是单条对象、对象数组或 `{"records": [...]}` 包装体；批量写入先整批校验再落盘，任一条非法都不产生半批记录。客户端提交 `userRef`、`namespaceRef` 等身份字段会被忽略或拒绝，Personal 归属一律由 Gateway 当前 owner 决定。
 
-记忆以 Markdown 文件为唯一权威来源，索引损坏会在下次检索时自动重建，不再产生 `legacyRecordTables` 或存储投影修复告警。
+记忆以 Markdown 文件为唯一权威来源，索引损坏会在下次检索时自动重建。
 
 ## 计划更新
 
@@ -226,7 +226,7 @@ Goal 工具不设审批等待状态：`GoalToolCommand` 只包含 create / list 
 
 ## MCP 工具直调
 
-MCP 工具由 Provider 直接暴露并按完整名称调用；不再注册 `builtin.use_tool` 代理工具。
+MCP 工具由 Provider 直接暴露并按完整名称调用，不经代理工具转发。
 
 - 模型使用搜索结果中的完整 `qualified_name` 直接发起工具调用。
 - `input` 必须严格匹配该工具自身的 `input_schema`；Freeform 工具按其声明的文本字段传递。
@@ -265,7 +265,7 @@ Skill 可以在 frontmatter 中声明禁止模型调用；此类 Skill 由该工
 
 ## 记忆窗口工具（notes / history）
 
-`builtin.notes_*` 五件套（`notes_write_file` / `notes_append_to_file` / `notes_read_file` / `notes_list_files_by_prefix` / `notes_search_contents`）与 `builtin.history_*` 四件套（`history_list_windows` / `history_list_items` / `history_read_item` / `history_search_contents`）的 JSON Schema 逐字段对齐 Codex `history-notes` 扩展。正整数约束字段（`limit`、`max_results`、`max_chars_per_item`、`limit_chars`、`max_matches_per_file`、`max_files`）统一声明 `minimum: 1`；`offset_chars` 为 `minimum: 0`；`read_file` 的 `start_line` / `stop_line` 为 1-based 且负值从文件末尾回数；`role` 只接受 `user`、`assistant`、`tool`、`system`、`developer`。九件套均拒绝未知字段。
+`builtin.notes_*` 五件套（`notes_write_file` / `notes_append_to_file` / `notes_read_file` / `notes_list_files_by_prefix` / `notes_search_contents`）与 `builtin.history_*` 四件套（`history_list_windows` / `history_list_items` / `history_read_item` / `history_search_contents`）具有统一的 JSON Schema 约束：正整数约束字段（`limit`、`max_results`、`max_chars_per_item`、`limit_chars`、`max_matches_per_file`、`max_files`）统一声明 `minimum: 1`；`offset_chars` 为 `minimum: 0`；`read_file` 的 `start_line` / `stop_line` 为 1-based 且负值从文件末尾回数；`role` 只接受 `user`、`assistant`、`tool`、`system`、`developer`。九件套均拒绝未知字段。
 
 便签写入路径是会话便签目录内的相对虚拟路径：空组件、`.`、`..`、绝对路径与反斜杠一律拒绝，不做 shell 展开（`~` 按字面量处理）；`write_file` 整文件替换、`append_to_file` 原样追加，单文件不得超过 1,000,000 UTF-8 字节，接近上限时新建文件。读取、列表与检索都立即反映已成功的写入。`history_read_item` 必须同时提供 `item_id` 与 `window_id`，且 ID 必须原样使用历史工具返回值；未知窗口的列表与检索返回空结果。非 assistant 的 provider 可见条目正文尾部带 `[id: <window_id>:<ordinal>]` 标记，可原样记入便签作为后续回读引用；该标记不进入 system / developer 稳定前缀。
 
@@ -289,7 +289,7 @@ PathDiff 的 `*** Update File:` 块中，上下文行必须以空格开头，删
 
 Hashline 头的 apply_patch 噪声剥离：方括号头里混入 `***`、`Update File:` / `Add File:` / `Delete File:` / `Move to:` 等关键字时（例如 `[*** Update File:src/a.ts#1A2B3C]`），输入规范化阶段会剥离噪声并重写为 `[src/a.ts#1A2B3C]`。该修复是保守的：只有在方括号内确实剥离出噪声关键字块且剥离后仍有内容时才改写，其余（例如 `[Update total: 3]`）原样保留交给解析器硬失败。
 
-流式只读预览：编辑载荷在 provider 流式生成期间即被投影为只读 diff 快照。PathDiff 走补信封解析；Hashline 正文只携带新内容，因此预览会按**当前工作区文件内容**渲染真实前后对比（与 omp 的 `applyPartialTo(text, …)` 同思路）。预览全程只读且容错：目标文件缺失、section 标签陈旧、操作尚未写完时对应文件被跳过，不发出任何事件；读取被限制在工作区内（拒绝绝对路径与父目录跳转，只接受一般名称组件）。
+流式只读预览：编辑载荷在 provider 流式生成期间即被投影为只读 diff 快照。PathDiff 走补信封解析；Hashline 正文只携带新内容，因此预览会按**当前工作区文件内容**渲染真实前后对比。预览全程只读且容错：目标文件缺失、section 标签陈旧、操作尚未写完时对应文件被跳过，不发出任何事件；读取被限制在工作区内（拒绝绝对路径与父目录跳转，只接受一般名称组件）。
 
 `read_file` 支持单文件 `path`（可选 `offset`、`limit`、`filter_level`）与批量 `files` 数组（1 到 8 项，与 `path` 同时给出时以 `path` 为准、不报错，适合单轮合并读取多个文本/文档切片；图片仍仅限单文件 `path` 模式；批量 `files` 共享内联返回预算，超过总预算时优先保留小文件完整内容并在大文件的换行边界截断，同时通过回执与 `page.nextOffset` 标明续读起始行）。除纯 UTF-8 文本外，已支持 Notebook、PDF、Word、Excel、PowerPoint、压缩包安全清单，以及 **SQLite 数据库文件**。SQLite 以只读方式打开，投影「对象清单 + schema + 每表有界数据行」（对象数、行数、列数与单元格长度均有界，输出再经统一上限收敛），**绝不创建、修改或写入目标文件**。所有派生文档都不产生 Hashline 快照与 seenLines，因此不能直接参与 Hashline 编辑。
 
@@ -351,7 +351,7 @@ Shell 输出有**两层独立的上限**，失败表现完全不同，不要把�
 
 模型可见的工具结果与界面收到的事件读的是**同一份**裁剪结果：一次大搜索结果因此只产生有界事件，不会把订阅流撑爆，也不需要传输层另设限制。预算是固定值，不随上下文窗口放大。
 
-Yino 会为每次执行注入模型友好的环境变量：非 TTY 场景注入 `PAGER=cat`、`GIT_PAGER=cat`、`NO_COLOR=1`、`TERM=dumb`；TTY 场景保留 `TERM` 以维持交互式终端能力，但仍注入两个分页器变量。分页器在缺少交互输入时会一直等待，是 `git log`、`man` 等命令挂起的直接成因；该注入覆盖「工具自行按 TTY 决定是否分页」这一类。非交互保障由这组结构化手段共同提供：注入的分页器与色彩变量、无 profile 的 `-NonInteractive` shell 形态、会话的 `timeout_ms` 截止时间与空闲回收、以及 `tty: true` 的独立 PTY 通道；运行时**不对命令文本作词表式判定**：`less`/`more`/`vim`/`ssh`、`docker -it` 之类的写法按普通命令原样执行，不再被预检拒绝。cwd 位于 WSL UNC 路径时，命令由 `wsl.exe` 承载，变量同时经 `WSLENV` 声明后才对 Linux 侧可见。
+Yino 会为每次执行注入模型友好的环境变量：非 TTY 场景注入 `PAGER=cat`、`GIT_PAGER=cat`、`NO_COLOR=1`、`TERM=dumb`；TTY 场景保留 `TERM` 以维持交互式终端能力，但仍注入两个分页器变量。分页器在缺少交互输入时会一直等待，是 `git log`、`man` 等命令挂起的直接成因；该注入覆盖「工具自行按 TTY 决定是否分页」这一类。非交互保障由这组结构化手段共同提供：注入的分页器与色彩变量、无 profile 的 `-NonInteractive` shell 形态、会话的 `timeout_ms` 截止时间与空闲回收、以及 `tty: true` 的独立 PTY 通道；运行时**不对命令文本作词表式判定**：`less`/`more`/`vim`/`ssh`、`docker -it` 之类的写法按普通命令原样执行。cwd 位于 WSL UNC 路径时，命令由 `wsl.exe` 承载，变量同时经 `WSLENV` 声明后才对 Linux 侧可见。
 
 ```json
 {"command":"git status --short"}

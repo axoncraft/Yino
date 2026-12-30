@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
-import { AlertCircleIcon } from '../../icons';
+import { TrashIcon } from '../../icons';
+import { isDesktopHost } from '../../backend';
 import type { MemoryRecord } from '../../memoryTypes';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Dialog } from '../ui/overlays';
-import { Banner } from '../ui/surfaces';
 import { MemoryDetailActions, MemoryDetailContent, type MemoryDetailRenderProps } from './MemoryDetailContent';
 import { actionLabels, memoryTitle, type RegisterBack } from './memoryModel';
 
@@ -25,15 +26,18 @@ export const MemoryConfirmation: React.FC<Confirmation & {
   onConfirm: () => void;
   registerBack?: RegisterBack;
 }> = ({ record, action, busy, error, onClose, onConfirm, registerBack }) => {
-  const [fallbackOpen, setFallbackOpen] = React.useState(false);
+  const hasTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  const useMobileNative = !isDesktopHost() && hasTauri;
+  const [fallbackOpen, setFallbackOpen] = React.useState(!useMobileNative);
   useEffect(() => {
+    if (!useMobileNative) return undefined;
     let cancelled = false;
-    void import('../../ipcDesktopNative').then(async ({ confirmDestructiveAction }) => {
+    void import('../../ipcMobileNative').then(async ({ mobileShowConfirmDialog }) => {
       const desc =
         action === 'forget'
           ? '移入回收站，立即退出列表、搜索和对话召回。'
           : '将从磁盘永久删除这条记忆，不经过回收站，操作不可恢复。';
-      const decided = await confirmDestructiveAction({
+      const decided = await mobileShowConfirmDialog({
         title: `确认${actionLabels[action]}这条记忆？`,
         message: `${memoryTitle(record)}\n${record.relativePath ? `${record.relativePath}\n` : ''}${desc}`,
         confirmLabel: actionLabels[action],
@@ -41,16 +45,15 @@ export const MemoryConfirmation: React.FC<Confirmation & {
         danger: true,
       });
       if (cancelled) return;
-      if (decided === true) onConfirm();
-      else if (decided === false) onClose();
-      else setFallbackOpen(true);
+      if (decided) onConfirm();
+      else onClose();
     }).catch(() => {
       if (!cancelled) setFallbackOpen(true);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [useMobileNative]);
   useEffect(() => {
     if (error !== null && error.length > 0) {
       setFallbackOpen(true);
@@ -62,16 +65,24 @@ export const MemoryConfirmation: React.FC<Confirmation & {
   }), [registerBack, busy, onClose]);
   if (!fallbackOpen) return null;
   return (
-    <Dialog open size="sm" title={`确认${actionLabels[action]}这条记忆？`}
+    <ConfirmDialog
+      open
+      title={`确认${actionLabels[action]}这条记忆？`}
+      description={
+        action === 'forget'
+          ? '移入回收站，立即退出列表、搜索和对话召回。'
+          : '将从磁盘永久删除这条记忆，不经过回收站，操作不可恢复。'
+      }
+      subject={record.relativePath ? `${memoryTitle(record)}\n${record.relativePath}` : memoryTitle(record)}
+      tone="danger"
+      icon={<TrashIcon size={16} />}
+      confirmLabel={actionLabels[action]}
+      busyLabel="处理中"
+      cancelLabel="取消"
+      busy={busy}
+      error={error}
       onClose={() => { if (!busy) onClose(); }}
-      primary={{ label: '取消', disabled: busy, onClick: onClose }}
-      secondary={{ label: actionLabels[action], busy, busyLabel: '处理中', danger: true, onClick: onConfirm }}>
-      <div className="space-y-2 text-row [overflow-wrap:anywhere]">
-        <p className="font-semibold">{memoryTitle(record)}</p>
-        {record.relativePath && <p className="text-xs text-text-tertiary">{record.relativePath}</p>}
-        <p>{action === 'forget' ? '移入回收站，立即退出列表、搜索和对话召回。' : '将从磁盘永久删除这条记忆，不经过回收站，操作不可恢复。'}</p>
-        {error && <Banner tone="danger" icon={<AlertCircleIcon size={16} />} title={error} />}
-      </div>
-    </Dialog>
+      onConfirm={onConfirm}
+    />
   );
 };

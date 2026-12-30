@@ -236,7 +236,7 @@ Linux/macOS 安装器会将 `$HOME/.yino/bin`（或自定义 `YINO_INSTALL_DIR`�
 
 **现场处置**：执行 `yino daemon restart` 恢复。服务重启后会自动接管被中断的工作：能续的继续，状态不可判定的显式标成「状态未知」，不会重复执行已经产生外部副作用的操作。
 
-当前版本在续租遇到存储抖动时会持续重试，只有确实失去宿主代际才停止后台工作，因此这类停摆不再由短时写入高峰诱发。
+Daemon 在续租遇到短时存储抖动时会自动持续重试，仅在确实失去宿主代际时才停止后台工作。
 
 ### 工具调用被禁止
 
@@ -344,7 +344,7 @@ Linux/macOS 安装器会将 `$HOME/.yino/bin`（或自定义 `YINO_INSTALL_DIR`�
 ### 会话上下文超限或窗口投影缺失
 
 - 累积对话达到预算时，运行时在发送前通过统一换窗事务收敛上下文；保存便签、replacement 校验或提交失败时立即阻断，不继续发送旧历史。
-- “会话已换窗但活动窗口投影缺失”不再阻断会话：不读取归档分片、不加载任何旧轮次，直接按空历史开启当前窗口，并补写空窗口投影使后续恢复回到正常路径。原始 rollout、便签和归档仍然保留，不删除配置，也不通过自动拼接归档历史绕过错误。
+- 会话已换窗但活动窗口投影缺失时不会阻断会话：不读取归档分片、不加载历史轮次，直接按空历史开启当前窗口，并补写空窗口投影使后续恢复回到正常路径。原始 rollout、便签和归档仍然保留，不删除配置，也不通过自动拼接归档历史绕过错误。
 - 当前输入与必需动态上下文本身超过模型预算时，换窗仍不能容纳。减少本轮输入或选择上下文容量足够的模型；不要静默截断内容。
 - Provider 返回上下文超限时直接返回错误，不自动重写历史或重放请求。运行时规范见 [内置工具与上下文契约](./tool-schema.md)。
 
@@ -400,7 +400,7 @@ provider_raw_exchange_failed protocol=anthropic ... provider_event_type=Some("re
 
 该记录仅在请求、流读取或聚合失败时生成，适用于 OpenAI Responses、Chat Completions 和 Anthropic Messages。`provider_event_type` 是触发失败的 Provider 终态事件类型（如 `response.failed`、`response.incomplete`），非事件类失败为 `None`；同一请求的归因还记录在 `agent_run_send_provider_request 返回 Error` 的 `failure_kind`、`request_id` 与 `elapsed_ms` 上。若响应已经收到协议终止事件，但 tool-call 参数是空 JSON、非法 JSON 或缺少必填字段，Yino 不会执行该调用，也不会把整轮升级为配置错误；它会生成 Forbidden 工具回执，把失败结果交回模型继续修正。只有缺少 tool-call ID/名称、重复 ID 或无法解析协议边界时才进入 `provider_tool_call_incomplete` RuntimeFailure。日志中的 `request_body` 与 `response_tail` 均为有界内容，请求体与响应体各自最多保留 8 KiB，超出部分在中间省略并标注省略字节数；内容可能包含用户输入或模型输出，提交 Issue 前必须先脱敏；鉴权 header 不会记录。
 
-Provider 只回一句「无法继续转发上游流」而不给错误码时，Yino 按消息归因成稳定错误码 `upstream_stream_aborted` 并判为上游侧失败，不再写成无法归因的 `unknown`；同渠道最多再试一次，其余预算留给换渠道。
+Provider 仅返回「无法继续转发上游流」且无错误码时，Yino 会归因成稳定错误码 `upstream_stream_aborted` 并判为上游侧失败；同渠道最多重试一次，其余预算交由后续渠道。
 
 如果 Provider 返回 `HTTP 400`，且错误同时包含 `REQUEST_BODY_INVALID` 与 `Invalid tool use format.`，通常表示当前渠道无法接受本轮工具历史格式。即使本轮已经产生可见输出，Agent Runtime 也会将该渠道标记为失败并切换到渠道链中的下一个渠道；这不是同一渠道的无限重试。
 

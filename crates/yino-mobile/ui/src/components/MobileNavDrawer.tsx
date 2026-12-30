@@ -23,6 +23,7 @@ import {
   ChecklistIcon,
   ClockIcon,
   CloseIcon,
+  CopyIcon,
   MemoryBookIcon,
   EditIcon,
   IconCompose,
@@ -506,6 +507,37 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
             >
               <EditIcon size={14} />
               重命名
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant="outline"
+              size="md"
+              className="min-h-[48px] mobile-pressable"
+              onClick={() => {
+                if (actionTarget === null) return;
+                triggerHaptic('confirm');
+                void ipc.clipboardWriteText(actionTarget.session.title).catch(() => undefined);
+                setActionTarget(null);
+              }}
+            >
+              <CopyIcon size={14} />
+              复制会话名称
+            </Button>
+            <Button
+              variant="outline"
+              size="md"
+              className="min-h-[48px] mobile-pressable"
+              disabled={!actionTarget?.session.id}
+              onClick={() => {
+                if (actionTarget === null || !actionTarget.session.id) return;
+                triggerHaptic('confirm');
+                void ipc.clipboardWriteText(actionTarget.session.id).catch(() => undefined);
+                setActionTarget(null);
+              }}
+            >
+              <CopyIcon size={14} />
+              复制会话 ID
             </Button>
           </div>
           <Button

@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/axoncraft/Yino/master/scripts/insta
 1. 部署不可变二进制版本树至 `~/.yino/bin`；
 2. 配置稳定 Launcher 并加入系统 PATH；
 3. 安装并自动启动当前用户级 Daemon 守护进程服务（Windows 注册任务计划 `YinoDaemon`，支持开机常驻与崩溃自愈）；
-4. 初始化默认配置文件与 Soul 人格文件（已存在时不覆盖用户配置）。
+4. 初始化默认配置文件（已存在时不覆盖用户配置）。
 
 ### 从源码构建安装
 
@@ -53,8 +53,6 @@ yino --version
 # 只装桌面端：不注册 Daemon、不写 config.toml、不启动后台服务
 .\scripts\install-from-source.ps1 -Components desktop
 ```
-
-`-BinariesOnly` 已移除，请改用 `-Components backend`（它原本的语义是「跳过提权与服务注册，但仍然启动 Daemon 并断言运行」，与只装一侧并不等价）。
 
 稳定 launcher 与 `current.json` 在任何组件组合下都会安装：它们是桌面入口与版本切换的硬前置。
 

@@ -399,7 +399,7 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
    * 运行态事实上报（在跑、子代理与作业计数、待答标记与停止入口）收在
    * `useRuntimeFactsReport` 里：外壳只读那一份，渲染层不在每帧各算一遍。
    */
-  const { openSubagentSession, sessionGoals } = useRuntimeFactsReport({
+  const { openSubagentSession, sessionGoals, liveJobIds } = useRuntimeFactsReport({
     conversation,
     selection,
     onSelectSession,
@@ -459,8 +459,6 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
       <div className="flex-1 min-w-0 flex h-full overflow-clip">
         <main className="flex-1 min-w-0 flex flex-col h-full overflow-clip bg-canvas">
           <ConversationHeader
-        sessionTitle={selection?.title}
-        workspaceName={workspace?.name ?? null}
             {...headerMetrics}
             hasPendingQuestion={Boolean(conversation.activeQuestion)}
             avoidWindowControls={!rail.layout.expanded}
@@ -470,6 +468,7 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                 jobs={runtimeFacts.jobs}
                 sessionId={selection?.sessionId ?? null}
                 working={conversation.working}
+                liveJobIds={liveJobIds}
                 onOpenSubagent={openSubagentSession}
                 goals={sessionGoals}
                 onOpenGoal={(goal) => {

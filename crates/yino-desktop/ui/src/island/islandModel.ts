@@ -36,6 +36,7 @@ export const EMPTY_ISLAND_SYNC_STATE: IslandRuntimeSyncState = {
   sessionTitle: null,
   destination: null,
   working: false,
+  runningSessionCount: 0,
   workingText: null,
   workingDetail: null,
   workingStartedAtMs: null,
@@ -152,12 +153,19 @@ export function formatIslandFileTooLarge(name: string): string {
 /** 按语音相位、待确认问题、运行态与连接健康推导品牌球表达相位。 */
 export function deriveIslandMood(
   voicePhase: VoicePhase,
-  syncState: Pick<IslandRuntimeSyncState, 'pendingQuestion' | 'working' | 'gatewayAvailable'>,
+  syncState: Pick<IslandRuntimeSyncState, 'pendingQuestion' | 'working' | 'runningSessionCount' | 'gatewayAvailable'>,
 ): BrandOrbMood {
   if (voicePhase === 'speaking') return 'speaking';
   if (voicePhase === 'listening') return 'listening';
   if (voicePhase === 'interrupted' || syncState.pendingQuestion !== null) return 'attention';
-  if (syncState.working || voicePhase === 'thinking' || voicePhase === 'arming') return 'thinking';
+  if (
+    syncState.working ||
+    (syncState.runningSessionCount ?? 0) > 0 ||
+    voicePhase === 'thinking' ||
+    voicePhase === 'arming'
+  ) {
+    return 'thinking';
+  }
   return syncState.gatewayAvailable ? 'idle' : 'offline';
 }
 

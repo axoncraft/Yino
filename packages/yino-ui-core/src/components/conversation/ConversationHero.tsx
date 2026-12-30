@@ -25,18 +25,13 @@ export interface ConversationHeroProps {
 }
 
 export const ConversationHero: React.FC<ConversationHeroProps> = ({
-  workspaceName = null,
   pendingQuestionCount = 0,
   onQuickPrompt,
   onOpenPendingQuestion,
   busy = false,
   interactive = true,
 }) => {
-  const cleanWorkspace = (workspaceName ?? '').trim();
-  const subline =
-    cleanWorkspace.length > 0
-      ? `${cleanWorkspace} 已就位，随时可以开始。`
-      : '融入你的工作区与工作节奏，在每一次交互中持续深化认知的专属助理。';
+  const subline = `${BRAND_DISPLAY_NAME} 已就位，随时可以开始`;
 
   const pendingAction =
     pendingQuestionCount > 0 && onOpenPendingQuestion !== undefined ? (

@@ -236,18 +236,22 @@ export function useCompanionIslandBridge({
     } | null = null;
     let pendingSessionId: string | null = null;
     let pendingSessionCount = 0;
+    let runningSessionCount = 0;
 
     for (const workspace of workspaces) {
       for (const session of workspace.sessions) {
         if (session.archived || session.draft) continue;
-        if (runningSession === null && session.running) {
-          runningSession = {
-            workspaceId: workspace.id,
-            workspaceName: workspace.name,
-            sessionId: session.id,
-            title: session.title,
-            destination: session.destination,
-          };
+        if (session.running) {
+          runningSessionCount += 1;
+          if (runningSession === null) {
+            runningSession = {
+              workspaceId: workspace.id,
+              workspaceName: workspace.name,
+              sessionId: session.id,
+              title: session.title,
+              destination: session.destination,
+            };
+          }
         }
         const pendingCount = session.pending_question_count ?? 0;
         if (pendingSessionId === null && pendingCount > 0) {
@@ -256,7 +260,7 @@ export function useCompanionIslandBridge({
         }
       }
     }
-    return { runningSession, pendingSessionId, pendingSessionCount };
+    return { runningSession, runningSessionCount, pendingSessionId, pendingSessionCount };
   }, [workspaces]);
 
   // 仅提取参与灵动岛投影的原始标量，避免无关运行时字段变动反复触发同步与 HTTP 提问对账。
@@ -269,6 +273,7 @@ export function useCompanionIslandBridge({
   const selectedSessionId = selection?.draft === true ? null : (selection?.sessionId ?? null);
   const bgRun = selectedSessionId === null ? workspaceSignals.runningSession : null;
   const effectiveWorking = selectedWorking || bgRun !== null;
+  const totalRunningCount = Math.max(workspaceSignals.runningSessionCount, selectedWorking ? 1 : 0);
   const effectiveWorkingText = selectedWorking
     ? rtTurnRunning
       ? '准备中'
@@ -345,6 +350,7 @@ export function useCompanionIslandBridge({
           bgRun?.destination ??
           null,
         working: effectiveWorking,
+        runningSessionCount: totalRunningCount,
         workingText: effectiveWorkingText,
         workingDetail: null,
         workingPrimary: null,
@@ -393,6 +399,7 @@ export function useCompanionIslandBridge({
     bgRun?.workspaceName,
     effectiveWorking,
     effectiveWorkingText,
+    totalRunningCount,
     health?.available,
     islandActive,
     mainFocused,
@@ -422,6 +429,9 @@ export function useCompanionIslandBridge({
       const merged: IslandRuntimeSyncState = matched
         ? {
             ...base,
+            runningSessionCount: live.working
+              ? Math.max(base.runningSessionCount ?? 0, 1)
+              : base.runningSessionCount,
             workingText: live.working && live.stage ? live.stage : base.workingText,
             workingDetail: live.working ? live.detail : null,
             workingPrimary: live.working ? (live.workingPrimary ?? live.stage ?? base.workingText) : null,

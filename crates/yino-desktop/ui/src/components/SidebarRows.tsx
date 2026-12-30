@@ -5,24 +5,21 @@ import {
   AlertCircleIcon,
   ArchiveIcon,
   ChevronRightIcon,
-  EditIcon,
   FolderIcon,
   GlobeIcon,
   IconNewChat,
-  MoreIcon,
   PinFillIcon,
   PinIcon,
   SpinnerIcon,
-  TrashIcon,
 } from '@yino/ui-core/icons';
 import type { SessionItem, WorkspaceItem } from '@yino/ui-core/types';
 import type { SessionStatusBucket } from '@yino/ui-core/sessionGrouping';
 import { IconButton } from '@yino/ui-core/components/ui/controls';
-import { Dropdown, MenuItem, MenuSeparator } from '@yino/ui-core/components/ui/overlays';
 import { Chip, RowActions, StateDot, Text } from '@yino/ui-core/components/ui/surfaces';
 import type { StateDotState } from '@yino/ui-core/components/ui/surfaces';
 import { HoverCard, HoverCardLine, HoverCardStatus, HoverCardTitle } from '@yino/ui-core/components/ui/HoverCard';
 import { MARQUEE_TITLE_CLASS, useRowTitleMarquee } from '@yino/ui-core/components/ui/useTitleMarquee';
+import { SessionActionMenu, WorkspaceActionMenu } from './SidebarActionMenus';
 
 /*
  * 侧栏的行层：栅格、三态与两种行（工作区、会话）。
@@ -211,6 +208,10 @@ export const SessionRow: React.FC<SessionRowProps> = ({
       items.push({ id: 'pin', label: session.pinned ? '取消置顶' : '置顶会话' });
     }
     items.push({ id: 'rename', label: '重命名' });
+    items.push({ id: 'copy_title', label: '复制会话名称', separatorBefore: true });
+    if (session.id.length > 0) {
+      items.push({ id: 'copy_id', label: '复制会话 ID' });
+    }
     if (!session.draft) {
       items.push({
         id: 'archive',
@@ -224,6 +225,10 @@ export const SessionRow: React.FC<SessionRowProps> = ({
         else if (id === 'rename') {
           setDraft(session.title);
           setEditing(true);
+        } else if (id === 'copy_title') {
+          void ipc.clipboardWriteText(session.title).catch(() => undefined);
+        } else if (id === 'copy_id') {
+          void ipc.clipboardWriteText(session.id).catch(() => undefined);
         } else if (id === 'archive') onToggleArchive();
       })
       .catch(() => undefined);
@@ -385,61 +390,16 @@ export const SessionRow: React.FC<SessionRowProps> = ({
               )}
             </span>
             <RowActions active={menuOpen}>
-              {isDesktopHost() ? (
-                <IconButton
-                  label="会话操作"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    openNativeSessionMenu();
-                  }}
-                >
-                  <MoreIcon size={14} />
-                </IconButton>
-              ) : (
-                <Dropdown
-                  align="end"
-                  menuClassName="min-w-[160px]"
-                  onOpenChange={setMenuOpen}
-                  trigger={({ toggle }) => (
-                    <IconButton
-                      label="会话操作"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        toggle();
-                      }}
-                    >
-                      <MoreIcon size={14} />
-                    </IconButton>
-                  )}
-                >
-                  {/* 草稿还没有服务端会话：置顶与归档写不进去，因此这两项不出现。 */}
-                  {!session.draft && (
-                    <MenuItem
-                      icon={session.pinned ? <PinFillIcon size={14} /> : <PinIcon size={14} />}
-                      onSelect={onTogglePin}
-                    >
-                      {session.pinned ? '取消置顶' : '置顶会话'}
-                    </MenuItem>
-                  )}
-                  <MenuItem
-                    icon={<EditIcon size={14} />}
-                    onSelect={() => {
-                      setDraft(session.title);
-                      setEditing(true);
-                    }}
-                  >
-                    重命名
-                  </MenuItem>
-                  {!session.draft && (
-                    <>
-                      <MenuSeparator />
-                      <MenuItem icon={<ArchiveIcon size={14} />} onSelect={onToggleArchive}>
-                        {session.archived ? '取消归档' : '归档会话'}
-                      </MenuItem>
-                    </>
-                  )}
-                </Dropdown>
-              )}
+              <SessionActionMenu
+                session={session}
+                onOpenChange={setMenuOpen}
+                onTogglePin={onTogglePin}
+                onRename={() => {
+                  setDraft(session.title);
+                  setEditing(true);
+                }}
+                onToggleArchive={onToggleArchive}
+              />
               {/* 悬浮即出现的快捷操作：归档与置顶，与既有工作台产品一致 */}
               {!session.draft && (
                 <>
@@ -586,44 +546,12 @@ export const WorkspaceRow: React.FC<WorkspaceRowProps> = ({
             )}
           </span>
           <RowActions active={menuOpen}>
-            {isDesktopHost() ? (
-              <IconButton
-                label="工作区操作"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openNativeWorkspaceMenu();
-                }}
-              >
-                <MoreIcon size={14} />
-              </IconButton>
-            ) : (
-              <Dropdown
-                align="end"
-                menuClassName="min-w-[180px]"
-                onOpenChange={setMenuOpen}
-                trigger={({ toggle }) => (
-                  <IconButton
-                    label="工作区操作"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      toggle();
-                    }}
-                  >
-                    <MoreIcon size={14} />
-                  </IconButton>
-                )}
-              >
-                <MenuItem onSelect={onCreateSession}>新建会话</MenuItem>
-                {workspace.removable && (
-                  <>
-                    <MenuSeparator />
-                    <MenuItem danger icon={<TrashIcon size={14} />} onSelect={onRemove}>
-                      移除工作区
-                    </MenuItem>
-                  </>
-                )}
-              </Dropdown>
-            )}
+            <WorkspaceActionMenu
+              workspace={workspace}
+              onOpenChange={setMenuOpen}
+              onCreateSession={onCreateSession}
+              onRemove={onRemove}
+            />
             {/* 悬浮即出现的新建会话入口，与既有工作台产品一致 */}
             <IconButton
               label="新建会话"

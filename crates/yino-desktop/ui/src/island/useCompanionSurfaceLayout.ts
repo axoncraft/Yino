@@ -1,25 +1,33 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as ipc from '@yino/ui-core/ipc';
 import type { IslandRuntimeSyncState } from '@yino/ui-core/ipcPreferences';
+import type { DrawerSize } from '@yino/ui-core/types';
 import { isMediaDownloadActive } from '@yino/ui-core/components/conversation/mediaDownload';
 import { useMeasuredIslandHeight } from './useIslandNotificationAlert';
 import { shouldTuckAssistant } from './assistantTuckModel';
 import type { IslandRecentNotice } from './IslandDrawer';
 
-const MIN_MEASURED_HEIGHT = 288;
-const MAX_MEASURED_HEIGHT = 560;
+const MIN_MEASURED_HEIGHT = 300;
+const MAX_MEASURED_HEIGHT = 860;
 const MIN_ALERT_HEIGHT = 68;
 const MAX_ALERT_HEIGHT = 132;
 const MAIN_FOCUS_TUCK_DELAY_MS = 260;
 const IDLE_TUCK_DELAY_MS = 3_500;
 const HOVER_LEAVE_TUCK_DELAY_MS = 650;
+const TUCK_OUT_GLIDE_MS = 170;
+const EMERGE_GLIDE_MS = 240;
 
 /**
  * 头像悬浮球四态窗口尺寸与边缘探头自动隐藏状态机（收起 / 边缘探头 / 消息横幅 / 展开抽屉）。
+ *
+ * 贴边与滑出采用视口门控 + 滑出预备帧（tuckingOut）+ 滑入动画（emergingFromEdge），
+ * 避免在 28x56 的贴边窗口里提前渲染 204x168 完整舞台导致闪屏。
  */
 export function useCompanionSurfaceLayout(params: {
   drawerPinned?: boolean;
   autoSleep?: boolean;
+  drawerSize?: DrawerSize | null;
+  resizing?: boolean;
   hovered: boolean;
   dragOver?: boolean;
   dragging?: boolean;
@@ -44,10 +52,12 @@ export function useCompanionSurfaceLayout(params: {
   setExpanded: (v: boolean) => void;
   lastReportedSurfaceRef: React.MutableRefObject<string>;
   syncState: IslandRuntimeSyncState;
-}): { tucked: boolean; edgePeek: boolean } {
+}): { tucked: boolean; tuckingOut: boolean; emergingFromEdge: boolean; edgePeek: boolean } {
   const {
     drawerPinned,
     autoSleep = false,
+    drawerSize = null,
+    resizing = false,
     hovered,
     dragOver = false,
     dragging = false,
@@ -75,8 +85,36 @@ export function useCompanionSurfaceLayout(params: {
   } = params;
   const expandedAtRef = useRef(0);
   const [tucked, setTucked] = useState(false);
+  const [tuckingOut, setTuckingOut] = useState(false);
+  const [emergingFromEdge, setEmergingFromEdge] = useState(false);
   const [edgePeek, setEdgePeek] = useState(false);
   const wasHoveredRef = useRef(false);
+  const [viewportCompact, setViewportCompact] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 120 : false,
+  );
+  const prevCompactRef = useRef(viewportCompact);
+
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncViewport = (): void => {
+      const compact = window.innerWidth < 120;
+      setViewportCompact((prev) => (prev === compact ? prev : compact));
+    };
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    return () => window.removeEventListener('resize', syncViewport);
+  }, []);
+
+  useEffect(() => {
+    const wasCompact = prevCompactRef.current;
+    prevCompactRef.current = viewportCompact;
+    if (wasCompact && !viewportCompact && !expanded && !hasAlert) {
+      setEmergingFromEdge(true);
+      const timer = window.setTimeout(() => setEmergingFromEdge(false), EMERGE_GLIDE_MS);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [expanded, hasAlert, viewportCompact]);
 
   const mainFocused = syncState.mainFocused === true;
   const wantsTuck = shouldTuckAssistant({
@@ -93,12 +131,14 @@ export function useCompanionSurfaceLayout(params: {
   });
 
   useEffect(() => {
-    if (dragging) {
+    if (dragging || resizing) {
+      setTuckingOut(false);
       setTucked(false);
       setEdgePeek(false);
       return undefined;
     }
     if (hovered) {
+      setTuckingOut(false);
       if (tucked) {
         setTucked(false);
         setEdgePeek(true);
@@ -107,26 +147,36 @@ export function useCompanionSurfaceLayout(params: {
       return undefined;
     }
     if (!wantsTuck) {
+      setTuckingOut(false);
       setTucked(false);
       setEdgePeek(false);
       wasHoveredRef.current = false;
       return undefined;
     }
+    if (tucked) return undefined;
     const delayMs = wasHoveredRef.current
       ? HOVER_LEAVE_TUCK_DELAY_MS
       : mainFocused
         ? MAIN_FOCUS_TUCK_DELAY_MS
         : IDLE_TUCK_DELAY_MS;
+    let glideTimer: number | null = null;
     const timer = window.setTimeout(() => {
-      setTucked(true);
-      setEdgePeek(false);
-      wasHoveredRef.current = false;
+      setTuckingOut(true);
+      glideTimer = window.setTimeout(() => {
+        setTuckingOut(false);
+        setTucked(true);
+        setEdgePeek(false);
+        wasHoveredRef.current = false;
+      }, TUCK_OUT_GLIDE_MS);
     }, delayMs);
-    return () => window.clearTimeout(timer);
-  }, [dragging, hovered, mainFocused, tucked, wantsTuck]);
+    return () => {
+      window.clearTimeout(timer);
+      if (glideTimer !== null) window.clearTimeout(glideTimer);
+    };
+  }, [dragging, hovered, mainFocused, resizing, tucked, wantsTuck]);
 
   const measuredHeight = useMeasuredIslandHeight(
-    expanded,
+    expanded && drawerSize === null && !resizing,
     drawerRef,
     MIN_MEASURED_HEIGHT,
     MAX_MEASURED_HEIGHT,
@@ -155,7 +205,7 @@ export function useCompanionSurfaceLayout(params: {
       }
     };
     const onBlur = (): void => {
-      if (drawerPinned || Date.now() - expandedAtRef.current < 320) return;
+      if (drawerPinned || resizing || Date.now() - expandedAtRef.current < 320) return;
       const canAutoCollapse =
         tab === 'chat' &&
         !hasDraft &&
@@ -188,6 +238,7 @@ export function useCompanionSurfaceLayout(params: {
     onInterruptTurn,
     pickingFilesRef,
     recentNotice,
+    resizing,
     setExpanded,
     stagedCount,
     submitting,
@@ -208,13 +259,19 @@ export function useCompanionSurfaceLayout(params: {
   }, [setHovered]);
 
   useEffect(() => {
+    if (resizing) return;
     const showingAlert = !expanded && hasAlert;
     const isTucked = !expanded && !showingAlert && tucked;
     const isEdgePeek = !expanded && !showingAlert && !isTucked && edgePeek;
-    if (expanded && measuredHeight === null) return;
+    if (expanded && drawerSize === null && measuredHeight === null) return;
     if (!expanded && hasAlert && alertHeight === null) return;
-    const height = expanded ? (measuredHeight ?? 320) : hasAlert ? (alertHeight ?? 80) : 0;
-    const signature = `${expanded ? '1' : '0'}:${showingAlert ? '1' : '0'}:${isTucked ? '1' : '0'}:${isEdgePeek ? '1' : '0'}:${height}`;
+    const width = expanded && drawerSize !== null ? drawerSize.width : undefined;
+    const height = expanded
+      ? (drawerSize?.height ?? measuredHeight ?? 368)
+      : hasAlert
+        ? (alertHeight ?? 80)
+        : 0;
+    const signature = `${expanded ? '1' : '0'}:${showingAlert ? '1' : '0'}:${isTucked ? '1' : '0'}:${isEdgePeek ? '1' : '0'}:${width ?? ''}:${height}`;
     if (signature === lastReportedSurfaceRef.current) return;
     lastReportedSurfaceRef.current = signature;
     void ipc
@@ -223,19 +280,27 @@ export function useCompanionSurfaceLayout(params: {
         alert: showingAlert,
         tucked: isTucked,
         edgePeek: isEdgePeek,
+        width,
         height: expanded || showingAlert ? height : undefined,
         focus: expanded,
       })
       .catch(() => undefined);
   }, [
     alertHeight,
+    drawerSize,
     edgePeek,
     expanded,
     hasAlert,
     lastReportedSurfaceRef,
     measuredHeight,
+    resizing,
     tucked,
   ]);
 
-  return { tucked: !expanded && !hasAlert && tucked, edgePeek: !expanded && !hasAlert && !tucked && edgePeek };
+  return {
+    tucked: !expanded && !hasAlert && (tucked || viewportCompact),
+    tuckingOut: !expanded && !hasAlert && tuckingOut,
+    emergingFromEdge: !expanded && !hasAlert && emergingFromEdge,
+    edgePeek: !expanded && !hasAlert && !tucked && edgePeek,
+  };
 }

@@ -41,6 +41,7 @@ interface ComposerTextAreaProps {
   onCompositionStart: () => void;
   onCompositionEnd: (event: React.CompositionEvent<HTMLTextAreaElement>) => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onFocus?: () => void;
   onContextMenu?: (event: React.MouseEvent<HTMLTextAreaElement>) => void;
   /** 候选浮层的无障碍状态，直接透传给输入框。 */
   ariaExpanded: boolean;
@@ -62,6 +63,7 @@ export const ComposerTextArea: React.FC<ComposerTextAreaProps> = ({
   onCompositionStart,
   onCompositionEnd,
   onKeyDown,
+  onFocus,
   onContextMenu,
   ariaExpanded,
   ariaControls,
@@ -161,6 +163,7 @@ export const ComposerTextArea: React.FC<ComposerTextAreaProps> = ({
         onClick={(event) => reportCaret(event.currentTarget)}
         onScroll={syncScroll}
         onKeyDown={onKeyDown}
+        onFocus={onFocus}
         onContextMenu={onContextMenu}
         aria-expanded={ariaExpanded}
         aria-controls={ariaControls}

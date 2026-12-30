@@ -23,7 +23,7 @@ import { HealthTimeline } from './charts/HealthTimeline';
 import { LatencyLadder } from './charts/LatencyLadder';
 import { LatencyScatter } from './charts/LatencyScatter';
 import { RecentRequests } from './RecentRequests';
-import { formatDateTime, formatRelative } from './usageFormat';
+import { formatRelative } from './usageFormat';
 
 /*
  * 用量统计分区（桌面端与移动端共用）。
@@ -249,14 +249,6 @@ export const UsageStatistics: React.FC<{ mobile?: boolean }> = ({ mobile = false
             />
           )}
 
-            {!mobile && (
-              <Text tone="tertiary" size="meta" className="block pt-3 pb-1">
-                数据经网关投影；诊断保留 7 天，实时窗口随 Daemon 重启清空。
-                {data.diagnostics?.sampling !== undefined &&
-                  ` 抽稀 ${data.diagnostics.sampling.sampleCount}/${data.diagnostics.sampling.sampledOf}。`}
-                {` 取数于 ${formatDateTime(derived.now)}。`}
-              </Text>
-            )}
           </div>
         </ChartCompactProvider>
       )}

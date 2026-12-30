@@ -12,7 +12,7 @@ const HAIRLINE = 'hairline border-border-input';
 /** 键盘聚焦环：蓝色描边，只对键盘可见。 */
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus';
 
-type ButtonVariant = 'primary' | 'outline' | 'ghost' | 'danger' | 'link';
+type ButtonVariant = 'primary' | 'outline' | 'ghost' | 'danger' | 'danger-solid' | 'link';
 type ButtonSize = 'md' | 'sm';
 /** 形状：常规圆角，或完整胶囊。 */
 type ButtonShape = 'rounded' | 'pill';
@@ -30,7 +30,8 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   primary: 'bg-primary text-primary-foreground shadow-btn-primary hover:bg-primary-hover',
   outline: `${HAIRLINE} bg-surface text-text-primary shadow-btn-outline hover:bg-hover hover:border-border-strong`,
   ghost: 'text-text-primary hover:bg-hover',
-  danger: `${HAIRLINE} bg-surface text-danger shadow-btn-outline hover:bg-hover`,
+  danger: `${HAIRLINE} bg-surface text-danger shadow-btn-outline hover:bg-danger-soft hover:border-danger/35`,
+  'danger-solid': 'bg-danger-solid text-danger-foreground shadow-btn-primary hover:bg-danger-solid-hover',
   // 与 outline 同一几何，只把文字换成链接色：用于「有新版本」这类把人带出去、不在本界面完成的动作。
   link: `${HAIRLINE} bg-surface text-text-link shadow-btn-outline hover:bg-hover hover:border-border-strong`,
 };
@@ -47,20 +48,19 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   shape?: ButtonShape;
 }
 
-export const Button: React.FC<ButtonProps> = ({
-  variant = 'ghost',
-  size = 'md',
-  shape = 'rounded',
-  className = '',
-  type = 'button',
-  ...rest
-}) => (
-  <button
-    type={type}
-    className={`${BUTTON_BASE} ${BUTTON_SIZE[size]} ${BUTTON_SHAPE[shape][size]} ${BUTTON_VARIANT[variant]} ${FOCUS_RING} ${className}`}
-    {...rest}
-  />
-);
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { variant = 'ghost', size = 'md', shape = 'rounded', className = '', type = 'button', ...rest },
+  ref,
+) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      className={`${BUTTON_BASE} ${BUTTON_SIZE[size]} ${BUTTON_SHAPE[shape][size]} ${BUTTON_VARIANT[variant]} ${FOCUS_RING} ${className}`}
+      {...rest}
+    />
+  );
+});
 
 export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   /** 无障碍名称，同时作为浏览器原生提示。 */

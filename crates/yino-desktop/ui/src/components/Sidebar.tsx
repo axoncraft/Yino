@@ -10,7 +10,6 @@ import type { McpHeaderReading } from '@yino/ui-core/conversation/mcpReading';
 import * as ipc from '@yino/ui-core/ipc';
 import type { SessionSelection } from '@yino/ui-core/conversation/useConversation';
 import { isRunning, type SessionRuntimeFacts } from '@yino/ui-core/conversation/runtimeFacts';
-import { isDesktopHost } from '@yino/ui-core/backend';
 import { Banner } from '@yino/ui-core/components/ui/surfaces';
 import { NewSessionButton, NavGlide, SidebarColumn } from '@yino/ui-core/components/ui/shell';
 import { SidebarRail } from './SidebarRail';
@@ -24,7 +23,6 @@ import {
 import {
   ArchiveSessionDialog,
   RemoveWorkspaceDialog,
-  removeWorkspaceConfirmMessage,
 } from './SidebarConfirmations';
 import { WorkspaceTree } from './WorkspaceTree';
 import { buildSidebarTree } from './sidebarTree';
@@ -286,23 +284,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           workspace.sessions.some((session) => session.id === runtime.sessionId));
       if (!busy && !viewed) {
         void mutate(() => ipc.removeWorkspace(id), '移除工作区失败');
-        return;
-      }
-      if (isDesktopHost()) {
-        void ipc
-          .desktopConfirmDialog({
-            title: '移除工作区',
-            message: removeWorkspaceConfirmMessage(workspace, busy, viewed),
-            confirmLabel: '移除',
-            cancelLabel: '取消',
-            kind: busy ? 'warning' : 'info',
-          })
-          .then(async (confirmed) => {
-            if (!confirmed) return;
-            const ok = await mutate(() => ipc.removeWorkspace(workspace.id), '移除工作区失败');
-            if (ok && viewed) onSelectSession?.(null);
-          })
-          .catch(() => setPendingRemove(workspace));
         return;
       }
       setPendingRemove(workspace);

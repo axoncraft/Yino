@@ -8,8 +8,17 @@ pub const DEFAULT_SHELL_TIMEOUT_MS: u64 = 10_000;
 pub const MIN_SHELL_TIMEOUT_MS: u64 = 1_000;
 /// 网络查询默认传输超时。
 pub const DEFAULT_NETWORK_SEARCH_TIMEOUT_MS: u64 = 10_000;
-/// MCP stdio 握手超时。
-pub const MCP_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
+/// MCP stdio initialize 响应超时。
+///
+/// 冷启动较重的 stdio server 需要先完成进程与本地索引初始化才读 stdin，
+/// 实测 initialize 可达 31 秒；此预算只覆盖单阶段，避免无响应 server 拖死发现流程。
+pub const MCP_INITIALIZE_TIMEOUT_SECS: u64 = 60;
+/// MCP stdio tools/list 单次响应超时。
+pub const MCP_TOOLS_LIST_TIMEOUT_SECS: u64 = 30;
+/// MCP stdio 发现期整体握手超时（initialize + tools/list + 分页）。
+pub const MCP_STDIO_HANDSHAKE_TIMEOUT_SECS: u64 = 90;
+/// MCP stdio 握手后单次业务响应超时。
+pub const MCP_STDIO_RESPONSE_TIMEOUT_SECS: u64 = 60;
 /// MCP 会话池重启退避基础窗口。
 pub const MCP_RESTART_BACKOFF_BASE_MS: u64 = 1_000;
 /// MCP 会话池重启退避最大窗口。

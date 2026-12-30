@@ -9,21 +9,19 @@ import type {
 } from "../types";
 import {
   AlertCircleIcon,
-  CloseIcon,
   PlusIcon,
   RefreshIcon,
   SettingsIcon,
   TrashIcon,
 } from "../icons";
 import { Button, IconButton, SegmentedControl } from "./ui/controls";
-import { Dialog } from "./ui/overlays";
+import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { PageShell } from "./ui/shell";
 import {
   Banner,
   EmptyState,
   LoadingState,
   Panel,
-  Text,
 } from "./ui/surfaces";
 import { AutomationDetail } from "./automation/AutomationDetail";
 import {
@@ -614,36 +612,29 @@ export const AutomationPage: React.FC<AutomationPageProps> = ({
           </div>
         </div>
       </PageShell>
-      <Dialog
+      <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
+        onConfirm={() =>
+          selected &&
+          void mutate(
+            () => ipc.cronRemove(selected.jobId),
+            () => {
+              setConfirmDelete(false);
+              backToSessions();
+            },
+          )
+        }
         title="删除自动化任务？"
-        primary={{
-          label: busy ? "删除中" : "确认删除",
-          icon: <TrashIcon size={14} />,
-          busy,
-          onClick: () =>
-            selected &&
-            void mutate(
-              () => ipc.cronRemove(selected.jobId),
-              () => {
-                setConfirmDelete(false);
-                backToSessions();
-              },
-            ),
-        }}
-        secondary={{
-          label: "取消",
-          icon: <CloseIcon size={14} />,
-          disabled: busy,
-          onClick: () => setConfirmDelete(false),
-        }}
-        hint={selected?.name ?? ""}
-      >
-        <Text size="sm" tone="secondary">
-          删除后任务不会再被调度，执行历史会保留。
-        </Text>
-      </Dialog>
+        description="删除后任务不会再被调度，执行历史会保留。"
+        subject={selected?.name ?? null}
+        tone="danger"
+        icon={<TrashIcon size={16} />}
+        confirmLabel="确认删除"
+        busyLabel="删除中"
+        cancelLabel="取消"
+        busy={busy}
+      />
       <AutomationConfigDialog
         open={showConfig}
         config={config}

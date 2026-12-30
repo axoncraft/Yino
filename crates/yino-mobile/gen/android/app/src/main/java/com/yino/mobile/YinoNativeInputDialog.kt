@@ -65,7 +65,7 @@ internal object YinoNativeInputDialog {
       }
       try {
         val dark = isDark(activity)
-        val accentColor = if (dark) Color.rgb(91, 192, 190) else Color.rgb(15, 92, 102)
+        val accentColor = if (dark) Color.rgb(228, 226, 220) else Color.rgb(28, 27, 24)
         val textPrimary = if (dark) Color.rgb(243, 241, 236) else Color.rgb(23, 22, 20)
         val textSecondary = if (dark) Color.rgb(176, 171, 161) else Color.rgb(82, 78, 73)
 
@@ -131,7 +131,7 @@ internal object YinoNativeInputDialog {
       bar.setBackgroundTint(if (dark) Color.rgb(36, 36, 32) else Color.rgb(28, 27, 24))
       bar.setTextColor(Color.rgb(243, 241, 236))
       if (!actionLabel.isNullOrBlank()) {
-        bar.setActionTextColor(Color.rgb(91, 192, 190))
+        bar.setActionTextColor(Color.rgb(228, 226, 220))
         bar.setAction(actionLabel) { bar.dismiss() }
       }
       bar.show()

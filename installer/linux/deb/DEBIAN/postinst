@@ -34,7 +34,6 @@ TARGET_GROUP="$(id -gn "${TARGET_USER}")"
 INSTALL_ROOT="${TARGET_HOME}/.yino/bin"
 INSTALL_BIN="${INSTALL_ROOT}/yino"
 LAUNCHER="${INSTALL_ROOT}/launcher/yino-launcher"
-SOUL_TEMPLATE="${PACKAGE_ROOT}/defaults/SOUL.md"
 PAYLOAD_RELEASE="${PACKAGE_ROOT}/versions/${RELEASE_NAME}/yino"
 PAYLOAD_LAUNCHER="${PACKAGE_ROOT}/launcher/yino-launcher"
 
@@ -48,23 +47,9 @@ run_as_target() {
     fi
 }
 
-install_default_soul() {
-    [ -f "${SOUL_TEMPLATE}" ] || return 0
-    SOUL_DIR="${TARGET_HOME}/.yino"
-    SOUL_FILE="${SOUL_DIR}/SOUL.md"
-    if [ -e "${SOUL_FILE}" ] || [ -L "${SOUL_FILE}" ]; then
-        return 0
-    fi
-    if [ ! -d "${SOUL_DIR}" ]; then
-        install -d -m 700 -o "${TARGET_USER}" -g "${TARGET_GROUP}" "${SOUL_DIR}"
-    fi
-    install -m 600 -o "${TARGET_USER}" -g "${TARGET_GROUP}" "${SOUL_TEMPLATE}" "${SOUL_FILE}"
-}
-
 install -d -m 755 -o "${TARGET_USER}" -g "${TARGET_GROUP}" "${INSTALL_ROOT}/versions/${RELEASE_NAME}" "${INSTALL_ROOT}/launcher"
 install -m 755 -o "${TARGET_USER}" -g "${TARGET_GROUP}" "${PAYLOAD_RELEASE}" "${INSTALL_ROOT}/versions/${RELEASE_NAME}/yino"
 install -m 755 -o "${TARGET_USER}" -g "${TARGET_GROUP}" "${PAYLOAD_LAUNCHER}" "${LAUNCHER}"
-install_default_soul
 
 CURRENT_NEXT="${INSTALL_ROOT}/.current.$$"
 printf '{"versionId":"%s"}\n' "${RELEASE_NAME}" > "${CURRENT_NEXT}"

@@ -27,7 +27,7 @@ import { MobileMemoryDetailSheet, MobileMemoryScopes } from './MobileMemoryDetai
 export interface MobileWorkspaceSectionHostProps {
   section: MobileNavSection;
   isConnected: boolean;
-  /** 活跃语音通话收成微岛期间保持对话视图挂载，切去查看目标或记忆不断线。 */
+  /** 活跃语音通话收起为浮窗期间保持对话视图挂载，切去查看目标或记忆不断线。 */
   keepChatMounted?: boolean;
   windowClass: MobileWindowClass;
   shortViewport: boolean;

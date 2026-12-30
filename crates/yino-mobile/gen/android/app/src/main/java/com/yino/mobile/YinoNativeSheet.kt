@@ -84,7 +84,7 @@ internal object YinoNativeSheet {
         val textPrimary = if (dark) Color.rgb(243, 241, 236) else Color.rgb(23, 22, 20)
         val textSecondary = if (dark) Color.rgb(176, 171, 161) else Color.rgb(82, 78, 73)
         val dividerColor = if (dark) Color.argb(56, 243, 241, 236) else Color.argb(32, 23, 22, 20)
-        val accentColor = if (dark) Color.rgb(91, 192, 190) else Color.rgb(15, 92, 102)
+        val accentColor = if (dark) Color.rgb(228, 226, 220) else Color.rgb(28, 27, 24)
         val errorColor = if (dark) Color.rgb(248, 113, 113) else Color.rgb(180, 35, 24)
 
         val dialog = BottomSheetDialog(activity)
@@ -363,7 +363,7 @@ internal object YinoNativeSheet {
         val dialog = builder.create()
         dialog.show()
         val dark = isDark(activity)
-        val accentColor = if (dark) Color.rgb(91, 192, 190) else Color.rgb(15, 92, 102)
+        val accentColor = if (dark) Color.rgb(228, 226, 220) else Color.rgb(28, 27, 24)
         val errorColor = if (dark) Color.rgb(248, 113, 113) else Color.rgb(180, 35, 24)
         dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setTextColor(
           if (danger) errorColor else accentColor,

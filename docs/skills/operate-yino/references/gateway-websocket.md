@@ -52,7 +52,7 @@ ws://<remote.gateway.http_bind>/gateway/v1/ws
 订阅目标语义：
 
 - `submit` 帧支持显式 `client`（如 `app`、`desktop`、`cli`）；省略时按 `sourceChannel` 标注，会话历史里逐轮显示的就是它，因此外部入口不会冒充桌面或 CLI。
-- 正文订阅一律以 `interactionId` 为目标；订阅帧不再接受 `sessionId` 字段（旧帧按未知字段拒为 `invalid_json`），完全不带 `interactionId` 且标识不以 `session-turns:` 开头时回 `subscribe_missing_interaction`，不再按会话整条回放。
+- 正文订阅一律以 `interactionId` 为目标；订阅帧不接受 `sessionId` 字段（按未知字段拒为 `invalid_json`），完全不带 `interactionId` 且标识不以 `session-turns:` 开头时回 `subscribe_missing_interaction`。
 - 子代理会话与目标执行会话的正文也走各自的 Interaction 订阅：`interactionId` 从 `GET /api/v1/sessions/<sessionId>/interactions` 取得。它们不在侧栏清单里，入口是子代理区域与目标看板；发现新轮用 `session-turns:` 订阅，不重放正文。
 - `subscribeId` 由客户端生成，必须在同一连接内唯一；建议直接由目标推导（`interaction:<id>` 或 `session-turns:<id>`）。`session-turns:<id>` 只推 `interaction.created` 与 `interaction.settled` 两类轻帧（`interactionId` 与 `status`），不推正文、不回放历史，用于发现不在侧栏清单里的独立会话新轮与收口。
 - `session-turns:` 的 `subscribed` 回执带 `baseline`：`latestInteractionId` / `latestInteractionStatus` / `latestInteractionReceivedAtMs`，表示订阅建立那一刻这条流已经知道的最新一轮。**正确顺序是「先订阅、收到 subscribed、再读索引」**；如果实现只能先读索引，则必须在收到 `subscribed` 后拿 `baseline.latestInteractionId` 与索引里的最新一轮比对，不一致就再读一次索引。否则两次动作之间新建的那一轮会被折进基线，`interaction.created` 永不播报。
@@ -75,7 +75,7 @@ ws://<remote.gateway.http_bind>/gateway/v1/ws
 {"type":"error","error":"event_rejected","reason":"<原因码>","message":"<中文原因>"}
 ```
 
-事件帧的字段命名是混合的，解析时不要按单一风格推断：`type` 与 `subscribeId` 为 camelCase，`event_type`、`payload`、`cursor`、`replay` 为 snake_case；`payload` 是**内嵌的 JSON 对象**，不再套一层字符串转义。`replay` 为 `true` 表示历史回放帧。
+事件帧的字段命名是混合的，解析时不要按单一风格推断：`type` 与 `subscribeId` 为 camelCase，`event_type`、`payload`、`cursor`、`replay` 为 snake_case；`payload` 是**内嵌的 JSON 对象**（非字符串转义）。`replay` 为 `true` 表示历史回放帧。
 
 通知帧的 `payload` 是 `WireNotificationEvent`（`kind` 恒为 `notification`），字段与 `POST /gateway/v1/notifications` 的报文体一致；`atMs` 为服务端到达时间，客户端按它判新旧。同一条连接上通知帧与正文帧交错到达，按 `subscribeId` 前缀（`session-notifications:` / `interaction:` / `session-turns:`）分流即可，互不干扰。
 

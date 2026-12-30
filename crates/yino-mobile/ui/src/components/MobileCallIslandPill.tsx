@@ -42,7 +42,7 @@ const CallPillClock: React.FC<{ startedAtMs: number | null }> = ({ startedAtMs }
   return <span className="tabular-nums">{formatCallClock(elapsed)}</span>;
 };
 
-/** 仅在语音通话被收成微岛时挂载，展示单行实时字幕、一键打断、静音与挂断。 */
+/** 仅在语音通话收起为浮窗时挂载，展示单行实时字幕、一键打断、静音与挂断。 */
 export const MobileCallIslandPill: React.FC<{
   personaName: string;
   shortViewport?: boolean;
@@ -63,7 +63,7 @@ export const MobileCallIslandPill: React.FC<{
     <div className={`relative z-20 shrink-0 bg-canvas px-3 ${shortViewport ? 'pt-1 pb-0.5' : 'pt-1.5 pb-1'}`}>
       <div
         role="region"
-        aria-label="语音通话随身微岛"
+        aria-label="语音通话浮窗"
         className="mobile-island-in flex items-center gap-2 rounded-2xl bg-island-surface hairline border-island-border shadow-island px-2.5 py-1.5"
       >
         <button

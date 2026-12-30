@@ -1,17 +1,16 @@
-# 记忆系统设计（v2）
+# 记忆系统设计
 
-> 2026-12-25 定稿。面向维护者与贡献者，说明长期记忆的存储契约、索引布局、检索流水线、并发与自愈边界。产品可见行为见 [记忆管理系统](../memory-management.md)；界面契约见 [UI 约束规范](./ui-constraints.md) 与 [工作台设计系统](./workbench-design-system.md)。
+> 面向维护者与贡献者，说明长期记忆的存储契约、索引布局、检索流水线、关系图谱与并发自愈边界。产品可见行为见 [记忆管理系统](../memory-management.md)；界面契约见 [UI 约束规范](./ui-constraints.md) 与 [工作台设计系统](./workbench-design-system.md)。
 
 ## 1. 目标与不变量
 
-记忆系统（v2）彻底移除了 SQLite、Tantivy 与 HNSW，改为 **Markdown 卡片为唯一权威数据源，进程内 mmap 侧车与内存 Overlay 加速检索**。架构不可违背的不变量：
+记忆系统以 **Markdown 卡片为唯一权威数据源，进程内 mmap 侧车与内存 Overlay 加速检索**。架构不可违背的不变量：
 
 1. **磁盘 Markdown 即权威**：每张记忆是一个 `.md` 文件。写入 fsync 即持久；删除 `.index/` 不丢任何记忆。
 2. **索引纯派生**：`.index/` 下全部内容都可丢弃，损坏或缺失时回退内存索引工作，后台自愈重建。
 3. **热路径零锁、零全表重建**：检索只触碰不可变侧车 mmap 视图与 `ArcSwap` Overlay，不取写锁、不克隆正文。
 4. **外部编辑可见**：用编辑器直接改 `.md` 后，常驻进程与命令行都能在秒级（实测 800ms）搜到新内容；判别依据是内容哈希，不信任 `updated_at_ms`。
 5. **前缀稳定**：注入上下文的个人记忆快照按确定性顺序输出，同内容同字节序列，不破坏 Provider Prompt Cache。
-6. **旧库静默退场**：不再读写 `data/memory/` 下任何旧版文件，也不自动迁移或删除它们。
 
 ## 2. 目录布局与作用域
 
@@ -24,7 +23,7 @@
 │   └── .gitignore
 ├── workspace-memory/                Yino 主目录桶（workspace:yino-home）
 └── data/
-    ├── memory-quality/observations.jsonl   质量观测（逐轮追加，替代旧 SQLite 表）
+    ├── memory-quality/observations.jsonl   质量观测（逐轮追加）
     ├── memory-metrics/samples-*.jsonl      检索与缓存采样（yino-cli 采集）
     └── control.sqlite3                     运行态控制面（只读用于发现已注册工作区）
 
@@ -113,7 +112,7 @@ media/YYYY-MM/                     内容寻址多模态媒体存储（<sha256_1
 
 - 写锁 `.index/write.lock`、压实锁 `.index/compaction.lock` 均通过 Rust 标准 `File::lock` / `File::unlock` 实现 RAII 跨进程排他（`FileWriteLock`）。
 - 外部编辑同步用增量文件签名 `FileStamp { mtime_ns, len }` 做 diff（`library_refresh.rs`）；读路径 `refresh_from_disk(force=false)` 只投递后台任务，不阻塞。
-- **内容判等**：`reconcile_overlay_locked` 对侧车行用 `CardStats.content_xxh3`，对 Overlay 行用 `card_content_hash` 比较。外部编辑器只改正文、不改 `updated_at_ms` 时，旧 Overlay 快照不会被复用（2026-12-25 修复，回归测试 `sidecar_index_properties.rs::external_edit_with_unchanged_updated_at_invalidates_overlay_and_sidecar`）。
+- **内容判等**：`reconcile_overlay_locked` 对侧车行用 `CardStats.content_xxh3`，对 Overlay 行用 `card_content_hash` 比较。外部编辑器只改正文、不改 `updated_at_ms` 时，旧 Overlay 快照不会被复用。
 
 ### 5.3 并发实测基线
 
@@ -134,7 +133,7 @@ media/YYYY-MM/                     内容寻址多模态媒体存储（<sha256_1
 | 4 | 融合打分（`pipeline_types.rs::fused_score`）：`fused = 0.45 * lex + 0.45 * vec + 0.10 * gov`（无向量时 `0.85 * lex + 0.15 * gov`）；`lex = min(text/(text+4) + 0.15[trigger 命中], 1)`；`gov = decayed_score_bp * feedback_mult`，`feedback_mult = clamp(1 + 0.06*min(success,10) + 0.04*min(cited,10) - 0.14*min(fail,6), 0.45, 1.35)` |
 | 5 | CSR 图谱扩散：取 Top5 非 Overlay 命中作种子，沿 `depends_on` 等边扩 1~2 跳、最多补 8 个未入池目标（`edge_type=1` 的 Supersedes 边不扩散；`bonus = seed_score * 0.15 * weight_q8/255`；二跳种子衰减 0.75） |
 | 6 | 排序稳定化：`fused desc` → `updated_at_ms desc` → `card_id asc` |
-| 7 | 截断或 Token 背包：自动召回在装箱前把超过 160 token 的存量摘要按字符边界就地压缩（`compact_recall_summary`，只在内存副本生效，不写盘），再把候选池前 200 按 L1 token 装箱：先保底第一张放得下的 `palace_anchor` 卡，其余按分数序贪心装入剩余预算（`retrieval/knapsack.rs`，L1 文本口径 `[kind] title\nsummary`，与 `l1_texts.bin` 同源），严格不超预算；否则按 `limit` 截断 |
+| 7 | 截断或 Token 背包：自动召回在装箱前把超过 160 token 的长摘要按字符边界就地压缩（`compact_recall_summary`，只在内存副本生效，不写盘），再把候选池前 200 按 L1 token 装箱：先保底第一张放得下的 `palace_anchor` 卡，其余按分数序贪心装入剩余预算（`retrieval/knapsack.rs`，L1 文本口径 `[kind] title\nsummary`，与 `l1_texts.bin` 同源），严格不超预算；否则按 `limit` 截断 |
 
 作用域过滤（`scope_matches_str`）：`memory-scope:local` 只放行 Personal；指定 namespace 时要求相等；可选 `user_ref` 通过 `user_ref_hash` 比对。检索输入还能按 `kinds`、`time_range` 收窄。
 
@@ -158,9 +157,9 @@ media/YYYY-MM/                     内容寻址多模态媒体存储（<sha256_1
 - **访问强化与反馈调权**：`Recalled` / `Injected` / `Cited` usage 事件刷新卡的 `last_active_ms`，衰减时钟随访问回拨；`success` / `cited` / `fail` 计数进入 `feedback_mult` 动态调权（范围 0.45 到 1.35）。
 - **写入遥测**（`memory_metrics.rs::MemoryWriteSample`）：每次 `builtin.memory_write` 调用追加一条 `kind=write` 样本到 `data/memory-metrics/samples-*.jsonl`，字段为 `status`（`accepted` / `merged` / `revised` / `rejected_validation` / `similar_blocked` / `anti_pattern_blocked` / `admission_rejected` / `error`）、`memoryKind`、`summaryTokens`、`titleChars`、`triggerCueChars`、`antiPatternChars`、`tagCount`、`mergedExisting`、`supersededCount`、`similarityBp`、`namespace`、`elapsedMs`；只记形状与计数，不落正文。
 - **资源采样**（`runtime/resource_metrics.rs`）：`data/resource-metrics/` 每 30 秒一条，`ResourceSample` 含 `activeTurns`、`lastTurnToolRounds`、`lastTurnTotalMs`、`lastTurnToolResultBytes` 四个回合活性字段（`turn_activity.rs`，每轮工具 1 次 Relaxed 原子累加，回合结束写回）。
-- **反思写入链路**：`run_post_run_reflection` → `run_reflection_apply.rs` → `AgentMemoryWriteRuntime` → `memory_tool_write.rs` 的 `MemoryHub::shared_for_config(...)` → `MemoryHub.write_card_for_scope(...)`；候选带证据验证与配额准入，`MemoryAction::Archive` 走 `archive_card`。`memory_autonomy.rs` 的自主治理同样经 `yino_memory` 新库完成。
+- **反思写入链路**：`run_post_run_reflection` → `run_reflection_apply.rs` → `AgentMemoryWriteRuntime` → `memory_tool_write.rs` 的 `MemoryHub::shared_for_config(...)` → `MemoryHub.write_card_for_scope(...)`；候选带证据验证与配额准入，`MemoryAction::Archive` 走 `archive_card`。`memory_autonomy.rs` 的自主治理同样经 `yino_memory` 完成。
 - **质量观测**：每轮追加 `data/memory-quality/observations.jsonl`（`storage/quality_log.rs`，字段含 `cacheReadInputTokens`、`reflectionAttempts`、`reflectionYields` 等），`yino memory quality` 聚合评估。
-- **工具契约**：`builtin.memory_search`（召回）、`builtin.memory_write`（写入）、`builtin.memory_read`（L2 全文）经 `memory_tool_dispatcher.rs` 进入同一新库实现；参数契约见 [内置工具契约](../tool-schema.md)。
+- **工具契约**：`builtin.memory_search`（召回）、`builtin.memory_write`（写入）、`builtin.memory_read`（L2 全文）经 `memory_tool_dispatcher.rs` 进入同一实现；参数契约见 [内置工具契约](../tool-schema.md)。
 
 ## 8. 自愈、诊断与降级
 
@@ -174,32 +173,24 @@ media/YYYY-MM/                     内容寻址多模态媒体存储（<sha256_1
 
 诊断命令：`yino memory doctor [--repair]` 输出 `diagnostics`、`sidecarsChecked`、`sidecarsBroken`、`needsRepair` 等；`yino memory stats` 给出活跃/归档/替代计数与 `memoryDir`。
 
-## 9. 旧版存储退场
+## 9. 性能与验收基线
 
-旧引擎文件 **不再读写**：`~/.yino/data/memory/` 下的 `memory.db`、`memory.db-wal`、`memory.db-shm`、`hnsw.idx`、`tantivy/`，以及可选的 `raw_memories.md`、`turn_summaries/`、`rollout_summaries/`、`extensions/`。
-
-- 升级**不会自动迁移**旧库内容，也不会自动删除这些文件；确认新版正常后由用户自行清理（见 [记忆管理系统 §8](../memory-management.md)）。
-- 代码层已零引用（非测试源码无旧表名与旧路径拼接）；`yino-memory` 已完全移除 `rusqlite` 依赖，工作区发现通过 `workspaces.json` 与宿主调用 `register_workspace_roots` 完成。
-- 新版保留并使用：`data/memory-quality/`（质量观测）与 `data/memory-metrics/`（检索采样），清理旧目录时不得误删。
-
-## 10. 性能与验收基线
-
-### 10.1 检索延迟（P99，未绑核）
+### 9.1 检索延迟（P99，未绑核）
 
 | 环境 | 5000 卡 | 291 卡 |
 | --- | --- | --- |
 | Linux 12 核（WSL2，不绑核） | 0.438 / 0.506 / 0.441 ms | 0.099 / 0.083 / 0.119 ms |
 | Windows i5-13500H（4P+8E，不绑核） | 1.470 / 1.552 / 1.419 ms | 0.154 ms（P 核） |
-| Windows 绑 P 核 | 0.567 ms | 未跑 |
+| Windows 绑 P 核 | 0.567 ms | - |
 
-### 10.2 门禁与测试
+### 9.2 门禁与测试
 
 - `cargo clippy --all-targets -D warnings`、`cargo fmt --check`、`check-architecture.py`、`check-docs.py`、UI 契约与构建检查。
 - `yino-memory`：lib 单测 + `sidecar_index_properties` + `sidecar_concurrency_tests` + `cross_process_concurrency` + `sidecar_bench`。
 - 10 个 crate 全量 `cargo test --no-fail-fast` 通过（隔离运行根，不设 `YINO_RUNTIME_ROOT`）。
 - 真机验收：`yino memory write/search/list/inspect/doctor`、外部改卡 800ms 命中、删 `.index` 自愈、桌面与移动端记忆管理页 CDP 截图核验。
 
-## 11. 代码地图
+## 10. 代码地图
 
 | 模块 | 职责 |
 | --- | --- |
@@ -220,7 +211,7 @@ media/YYYY-MM/                     内容寻址多模态媒体存储（<sha256_1
 | `crates/yino-agent-runtime/src/memory/` | 内置工具派发、写入/反思/治理适配 |
 | `crates/yino-agent-runtime/src/turn_activity.rs` | 回合活性与工具轮次原子计数 |
 
-## 12. 认知原则与实现对照
+## 11. 认知原则与实现对照
 
 | 原则 | 认知理论 | Yino 实现 | 证据入口 |
 | --- | --- | --- | --- |
@@ -231,19 +222,19 @@ media/YYYY-MM/                     内容寻址多模态媒体存储（<sha256_1
 | 演化与提纯 | 睡眠巩固 + 预测编码：只重记惊奇与纠偏 | 写入闸门：同 kind 活跃卡 token Jaccard ≥ 0.85 拒写、`anti_pattern` 覆盖度 ≥ 60% 拒写（纠偏走 `supersedes_memory_ids` / `revise_in_place`）；同主题 ≥3 条碎片卡自动合并并归档；6 小时后台维护清理回收站、自动归档、回补向量与侧车压实；`consolidate --propose` 输出语义相似簇建议 | `library_similar.rs`、`library_auto_merge.rs`、`memory_tool_write.rs`、`memory_consolidation.rs` |
 | 效率与自愈 | 快慢系统 + 条件反射：热区直觉、按需深挖、动态调权 | 快：自动召回预算装箱（1024 token，摘要压缩到 160）；慢：`builtin.memory_search` / `memory_read` 按需全文；成败反馈注入 `feedback_mult`；删 `.index/` 或损坏时先用内存索引正常召回并在数秒内后台重建 | `run_memory_recall.rs`、`pipeline_types.rs`、`sidecar_snapshot_loader.rs` |
 
-## 10. 超低噪召回与自演化关系图谱
+## 12. 超低噪召回与自演化关系图谱
 
 - **超低噪召回**：中英文停用词过滤、`extract_query_focus` 自动召回焦点提纯（剥离代码块与堆栈帧）、字段信噪比加权（CJK 单字 `0.30x`、精确 `trigger_cue`）、校准 RRF、大库（`>= 16` 卡）IDF 覆盖度闸门（纯文本多词查询覆盖 `< 0.22` 且低分拦截）、`QueryIntent` 破平亲和度（`1.08x`）以及轻量软 MMR 多样性去重；无 `.index/` 内存回退检索（`retrieval/fallback_search.rs`）与侧车路径保持同一策略。
-- **写入质量与单一密钥守卫**：明文密钥/私钥扫描器统一收敛于 `yino-memory/src/storage/secret_guard.rs`；新增极性逻辑矛盾检测（`library_contradiction.rs`，禁止 vs 必须）、空标签自动提取（最多 3 个高信息短词）、同摘要合并保留既有锚点与图谱边（只做并集与布尔 OR）、预测编码低惊奇度自动强化既有卡以及多模态（PNG/GIF/JPEG/WebP/WAV/PDF/文本）本地关键词编目。
+- **写入质量与单一密钥守卫**：明文密钥/私钥扫描器统一收敛于 `yino-memory/src/storage/secret_guard.rs`；极性逻辑矛盾检测（`library_contradiction.rs`，禁止 vs 必须）、空标签自动提取（最多 3 个高信息短词）、同摘要合并保留既有锚点与图谱边（只做并集与布尔 OR）、预测编码低惊奇度自动强化既有卡以及多模态（PNG/GIF/JPEG/WebP/WAV/PDF/文本）本地关键词编目。
 - **关系持续自动联动**：`telemetry/coactivation.json` 持久化 Hebbian 共现对（独立于 `.index/`，不改 `.md`）；`supersedes` 级联重定向下游 `depends_on`/`caused_by`，`forget`/`delete` 自动清理悬空边，上游 `disputed` 动态传播 `upstream_disputed=true`（`0.82x`）；写后自动关联上下文与语义/词面邻居；后台巩固每小时执行替代链压缩、悬空清理、孤岛补边与高频共现晋升为永久 `.md` 边。
 - **活体图谱质量指标**：`yino memory quality` 输出 `orphanActiveRecords`、`graphConnectivityBasisPoints`、`coactivationPairCount`、`unresolvedContradictionCount`。
 
-## 五、 窗口级 L0 自动装载、缓存安全与多层级工具协同
+## 13. 窗口级 L0 自动装载、缓存安全与多层级工具协同
 
 - **Workspace L0 锚点快照**：会话启动或换窗时从当前工作区的 `palace/` 与强锚点卡片（非归档、未被替代、置信度 >= 0.4）生成确定性 `<workspace-memory-context>`，按 `(created_at_ms ASC, card_id ASC)` 追加稳定排序并随窗口冻结；属于 Workspace 级稳定前缀（不跨 Workspace 污染），换窗时与 `AGENTS.md` / `available-skills-context` 一并保留。
 - **跨层与同窗口命中去重**：在 `<runtime-constraints>` 与 `<agent-context-snapshot>` 生成前过滤已出现在 `<personal-memory-context>` / `<workspace-memory-context>` 或历史 `<agent-context-snapshot>` 中的命中摘要（绝不因 `AGENTS.md` 或技能目录误伤普通记忆命中）。换窗后旧快照退出历史，非 L0 记忆自动恢复召回。
 - **换窗骨架记忆定位符**：`collect_recent_tool_locators` 从 `builtin.memory_search` / `builtin.memory_read` / `builtin.memory_write` 工具结果中提取 `uri` / `uris`，新窗口可直接回读对应卡片而不失忆。
 - **多层级工具契约**：
-  - `builtin.memory_search`（schema v5）支持可选 `modality` 与 `memory_kinds`（类型枚举去重数组）过滤，命中 JSON 返回 `upstreamDisputed` 与 `graphEdgeCount`。
-  - `builtin.memory_read`（schema v2）支持单次合计最多 10 张卡片，返回 1 跳 `relatedNeighbors`（`edgeType` / `targetUri` / `summary`，子代理自动隔离 `mem://p/`）、`upstreamDisputed`、`graphEdgeCount`，并异步记录 `Cited` 与同次共读的 Hebbian 共激活。
-  - `builtin.memory_write`（schema v12）支持可选 `palace_loci`、`modality`（枚举校验）、`context_uris` 与 `SecretRejected` 凭据拦截。
+  - `builtin.memory_search` 支持可选 `modality` 与 `memory_kinds`（类型枚举去重数组）过滤，命中 JSON 返回 `upstreamDisputed` 与 `graphEdgeCount`。
+  - `builtin.memory_read` 支持单次合计最多 10 张卡片，返回 1 跳 `relatedNeighbors`（`edgeType` / `targetUri` / `summary`，子代理自动隔离 `mem://p/`）、`upstreamDisputed`、`graphEdgeCount`，并异步记录 `Cited` 与同次共读的 Hebbian 共激活。
+  - `builtin.memory_write` 支持可选 `palace_loci`、`modality`（枚举校验）、`context_uris` 与 `SecretRejected` 凭据拦截。

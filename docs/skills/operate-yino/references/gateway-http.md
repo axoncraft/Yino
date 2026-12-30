@@ -132,7 +132,7 @@ Authorization: Bearer <token>
 | `POST /api/v1/sessions` | 新建空会话。报文体 `{"workspaceId":"<id>","cwd":"<dir>","title":"<标题>"}`（后两项可省），返回 `{"sessionId":"session-<uuid>","workspaceId":...,"createdAtMs":...}`。只登记运行态行，第一条消息到来才产生事件 |
 | `PATCH /api/v1/sessions/<sessionId>` | 更新置顶与归档。报文体 `{"pinned":<bool>,"archived":<bool>}`，字段均可省但不可全空（全空 400 `empty_patch`）；会话不存在 404 `session_not_found` |
 
-配置类（桌面端的设置页经此读写，不再直连本机文件）：
+配置类（桌面端的设置页经此读写，不直连本机文件）：
 
 | 方法与路径 | 用途 |
 |---|---|
@@ -209,7 +209,7 @@ Authorization: Bearer <token>
 | `GET /api/v1/sessions/<sessionId>/subagents` | 该会话的子代理清单 |
 | `POST /api/v1/sessions/<sessionId>/interrupt` | 请求取消该会话正在运行的主 turn（进程内取消令牌）。`primary` 与 `cron` 会话都可中断：两者的轮次在同一份主 turn 注册表里；目标执行不走这里，只能用 `builtin.goal_cancel` 取消；子代理没有独立中断入口（它的取消令牌挂在父轮执行器内部，父轮取消会连带收口）。响应 `interrupted` / `cancellationRequested` 表示**已请求取消**：本轮在下一个安全检查点收口，不是已停止，界面文案不要写成「已停止」 |
 | `POST /api/v1/sessions/<sessionId>/tool-calls/<partId>/cancel` | 手动终止该会话当前正在执行的一项工具调用（前台 shell 或检索；`partId` 按 URL 规则整段百分号编码）。只置位该工具调用的子取消令牌，本轮与同轮其它工具不受影响；响应 `{"sessionId","partId","cancelled":<bool>}`，调用已结束或当前不可终止时 `cancelled=false`，界面不得据此假装停成功。被终止的调用以 `status=cancelled`、`metadata.cancelledByUser=true` 与中文提示回到模型，并向当前轮次投一条 `tool-cancelled-by-user` 低权威运行时注记，模型不会自动重试 |
-| `GET /api/v1/sessions/<sessionId>/interactions` | 该会话的交互记录；响应另带 `session` 块：`kind`、`origin`（human/goal/cron/subagent）、`writable`、`canAnswerQuestions`、`canInterrupt`、`provider`、`model`、`modelName`、`interactionCount`、`latestInteractionId`；能力位由服务端按会话类型给出，客户端只读字段、不按 channel 推断（主会话与 cron 的 `canInterrupt=true`：两者都由主 turn 调度器驱动，停止本次运行走会话级中断；子代理 `canInterrupt=false` 是产品口径：它不是独立主 turn，没有独立入口，但父轮取消会连带它一起收口；目标执行同样为 false，取消只能由来源会话调用 Goal 工具发起）；`?limit=<n>` 限制条数，`?before_ms=<毫秒>&before_id=<交互标识>` 向前翻页（取该条之前的一页，两个参数必须成对给出），翻页时可加 `?brief=1` 只取该页 `interactions`、`totalRecords`、`hasMore` 与 `nextCursor`（会话能力块、作业清单、累计读数与 `effectiveModel` 都省略，因为它们与页码无关）；服务端按游标向前过度扫描并跳过已注入父回合的记录后补齐请求条数，并在载荷返回权威的 `hasMore`（是否仍有更早可见记录）与 `nextCursor`（`{receivedAtMs, interactionId}`，仅在 `hasMore=true` 时给出）；首页（非 `brief` 且无 `before_*`）可带 `?include_latest_tail=1` 顺带内联最新一轮尾页到 `latestTailPage`（256 KiB 体积预算内返回，超出或未传参数时省略该键）。响应带 `sessionUsage`、`sessionElapsedMs`（投影落后于事件水位时按日志补齐尚未投影的轮次，跨度超界或读不全时保持投影值）、`sessionPlan` 与 `effectiveModel`（该会话**最新一轮**的 `provider`、`model`、`name` 与 `reasoningEffort`，只读一条记录，不遍历历史；`name` 是用户当时选择的模型别名，同一 `provider` 与 `model` 可能对应多条别名，旧记录没有该字段时为 null；整段读不到时为 null）。`sessionPlan` 是日志尾部最近一次 `update_plan` 的投影（`title`、`steps[{step,status}]`），步骤按 64 条截断；从日志尾部倒序定向取，命中最近一条即停，最多回看两万帧，找不到时为 null。同一响应的 `jobs` 仅返回内存 `JobRuntime` 中仍在运行的后台作业快照（`jobId`、`kind`、`label`、`startedAtMs`、`status`），不再回放已结束历史。**首页（不带 `before_*`）有进程内缓存**：键是「会话 + 事件水位 + 交互条数 + 逐轮事实、累计读数与工作项终态的更新时间 + `limit` + `brief` + `include_latest_tail`」，其中任一项变化即重新组装；翻页请求不进缓存 |
+| `GET /api/v1/sessions/<sessionId>/interactions` | 该会话的交互记录；响应另带 `session` 块：`kind`、`origin`（human/goal/cron/subagent）、`writable`、`canAnswerQuestions`、`canInterrupt`、`provider`、`model`、`modelName`、`interactionCount`、`latestInteractionId`；能力位由服务端按会话类型给出，客户端只读字段、不按 channel 推断（主会话与 cron 的 `canInterrupt=true`：两者都由主 turn 调度器驱动，停止本次运行走会话级中断；子代理 `canInterrupt=false` 是产品口径：它不是独立主 turn，没有独立入口，但父轮取消会连带它一起收口；目标执行同样为 false，取消只能由来源会话调用 Goal 工具发起）；`?limit=<n>` 限制条数，`?before_ms=<毫秒>&before_id=<交互标识>` 向前翻页（取该条之前的一页，两个参数必须成对给出），翻页时可加 `?brief=1` 只取该页 `interactions`、`totalRecords`、`hasMore` 与 `nextCursor`（会话能力块、作业清单、累计读数与 `effectiveModel` 都省略，因为它们与页码无关）；服务端按游标向前过度扫描并跳过已注入父回合的记录后补齐请求条数，并在载荷返回权威的 `hasMore`（是否仍有更早可见记录）与 `nextCursor`（`{receivedAtMs, interactionId}`，仅在 `hasMore=true` 时给出）；首页（非 `brief` 且无 `before_*`）可带 `?include_latest_tail=1` 顺带内联最新一轮尾页到 `latestTailPage`（256 KiB 体积预算内返回，超出或未传参数时省略该键）。响应带 `sessionUsage`、`sessionElapsedMs`（投影落后于事件水位时按日志补齐尚未投影的轮次，跨度超界或读不全时保持投影值）、`sessionPlan` 与 `effectiveModel`（该会话**最新一轮**的 `provider`、`model`、`name` 与 `reasoningEffort`，只读一条记录，不遍历历史；`name` 是用户当时选择的模型别名，同一 `provider` 与 `model` 可能对应多条别名，缺失该字段时为 null；整段读不到时为 null）。`sessionPlan` 是日志尾部最近一次 `update_plan` 的投影（`title`、`steps[{step,status}]`），步骤按 64 条截断；从日志尾部倒序定向取，命中最近一条即停，最多回看两万帧，找不到时为 null。同一响应的 `jobs` 仅返回内存 `JobRuntime` 中仍在运行的后台作业快照（`jobId`、`kind`、`label`、`startedAtMs`、`status`）。**首页（不带 `before_*`）有进程内缓存**：键是「会话 + 事件水位 + 交互条数 + 逐轮事实、累计读数与工作项终态的更新时间 + `limit` + `brief` + `include_latest_tail`」，其中任一项变化即重新组装；翻页请求不进缓存 |
 | `GET /api/v1/interactions/<interactionId>/events` | 该交互的历史帧页；`?after=<序号>` 从该序号之后续读（缺省从头），`?limit=<n>` 为本页帧数（缺省 800，上限 2000，越界按 1 与 2000 夹取），`?tail=1` 直接取该交互自身的尾窗（首屏一次往返拿到可渲染的尾部窗口）。返回 `events`、`nextAfter`、`hasMore`、`hasEarlier`、`tailSequence`、`tailCursor`、`skippedArchivedFrames`：`hasMore` 为真时按 `nextAfter` 继续翻页，`?tail=1` 下连续 `usageUpdate` 帧按每段连续序列保留最后一条，由 `hasEarlier` 指示返回窗口之前是否仍有更早帧；读完用 `tailCursor` 订阅 WebSocket 即可只收增量。交互标识非法返回 400 `invalid_interaction_id`，记录不存在或已被清理返回 404 `interaction_not_found`，其余读取失败返回 500 `gateway_error`。外置正文缺失的帧由存储层降级为 `eventType=archive_missing` 的占位记录；网关读取时跳过这些占位帧，不返回给客户端，整页照常返回，跳过条数写进 `skippedArchivedFrames`（客户端据此说明「部分过程已回收」），扫描路径另记一条 warning 日志。旧交互的大载荷正文由清理任务分级到归档，这一页读取时按需回源，客户端拿到的仍是原始帧；归档已被回收时该轮这些帧不入页，索引列表里的 `answerText`、`toolNames` 与 `metrics` 仍然可用。归属只走两级：先按归属列取帧，取不到再按「同一条派发 join」定位（子会话 `inbox` 行里 `source_message_id` 以 `agent-dispatch:` 开头的派发行）；两级都取不到时返回空页并在 `unattributedReason` 里给出中文原因（例如派发轮次不唯一、窗口已满无法证明唯一），客户端据实说明「该轮次没有归属」，不得读成「这一轮本来就没有过程」 |
 | `GET /api/v1/sessions/<sessionId>/jobs` | 该会话还在运行的后台作业名册：`jobIds` 是后端此刻仍持有的作业（按会话身份与运行窗口两个归属口径查，去重升序），`epoch` 是进程代际 |
 | `GET /api/v1/sessions/<sessionId>/jobs/<jobId>/output?offset=<字节>&max=<字节>` | 按字节游标读取该作业输出的增量：回 `text`、`offset`、`nextOffset`、`eof`、`running`、`status`、`exitCode`、`elapsedMs`、`fullOutputAvailable`；作业已回收时 `unavailable` 给出原因，`text` 为空。`max` 缺省 65536、上限 262144。`text` 只含命令正文：归档头部（`command=` / `cwd=` / `tty=`）与分片标记（`----- stdout seq=N -----`）都已剥离，连续空行已压缩，游标始终停在整行边界 |
@@ -226,7 +226,7 @@ Authorization: Bearer <token>
 
 | 方法与路径 | 用途 |
 |---|---|
-| `GET /api/v1/goals` | 可见目标列表。`?limit=<1-256>`，缺省 256，越界返回 400 `invalid_query`；`?workspaceId=<id>` 只返回该工作区的目标。返回 `goals`、`returned`、`truncated`。每个目标带 `goalId`、`title`、`status`、`revision`、`objectivePreview`（按 160 字符截断）、`stepCount`、`nextStep`、`waitingReason`、`priority`、`deadlineMs`、`scopeKind`（`workspace` 或 `global`）、`workspaceId`、`workspaceName`、`workspacePath`、`createdAtMs`、`updatedAtMs`、`lastActivityAtMs`、`latestExecution`、`latestResult`。`latestExecution.sessionId` 指向这一轮逐字稿真正所在的会话（统一到主 turn 后就是目标会话 `kind=goal`；历史执行若落在子会话则指向子会话）；`hasTranscript` 只有当该会话真的有内容（写过事件或有过轮次行）时才为真，否则给 `unavailableReason`（`execution-not-started` 表示还没起跑，`transcript-empty` 表示起跑前就失败、会话里空无一物），界面据此不显示「进入会话」入口；`lastActivityAtMs` 取更新时间、最近执行更新时间与最近结果时间三者最大；`truncated` 为真表示本次读取达到上限且仍有更多目标 |
+| `GET /api/v1/goals` | 可见目标列表。`?limit=<1-256>`，缺省 256，越界返回 400 `invalid_query`；`?workspaceId=<id>` 只返回该工作区的目标。返回 `goals`、`returned`、`truncated`。每个目标带 `goalId`、`title`、`status`、`revision`、`objectivePreview`（按 160 字符截断）、`stepCount`、`nextStep`、`waitingReason`、`priority`、`deadlineMs`、`scopeKind`（`workspace` 或 `global`）、`workspaceId`、`workspaceName`、`workspacePath`、`createdAtMs`、`updatedAtMs`、`lastActivityAtMs`、`latestExecution`、`latestResult`。`latestExecution.sessionId` 指向这一轮逐字稿真正所在的会话（即目标会话 `kind=goal`）；`hasTranscript` 只有当该会话真的有内容（写过事件或有过轮次行）时才为真，否则给 `unavailableReason`（`execution-not-started` 表示还没起跑，`transcript-empty` 表示起跑前就失败、会话里空无一物），界面据此不显示「进入会话」入口；`lastActivityAtMs` 取更新时间、最近执行更新时间与最近结果时间三者最大；`truncated` 为真表示本次读取达到上限且仍有更多目标 |
 | `GET /api/v1/goals/<goalId>` | 单个目标详情。在列表同构的 `goal` 之上追加 `objective`（最多 20000 字符）、`steps`、`acceptance`（各最多 64 条、单条最多 2000 字符）、`cancellationReason`、`objectiveTruncated`、`listsTruncated`、`recentExecutions`（最多 8 条，按 `createdAtMs` 降序）与 `latestResult`。目标不存在或不可见返回 404 `goal_not_found` |
 
 目标执行会话的逐字稿不另立路由：`GET /api/v1/sessions/<id>/interactions` 与别处同一套索引，逐轮帧走 `/interactions/<interactionId>/events`，实时尾走 WS 的 `interaction:<interactionId>` 订阅（新轮发现见 `gateway-websocket.md` 的 `session-turns:`）。
@@ -237,11 +237,6 @@ Authorization: Bearer <token>
 - 历史页按界面重放口径下发：连续 `usageUpdate` 只保留每段最后一条；同一 `partId` 的运行中 `toolResult` 进度快照（`status=running`）被后续帧覆盖时只保留最后一条，完成/失败回执原样保留。`tail=1` 的 `hasEarlier` 与 `tailCursor` 语义不变。
 - 扩展路由的 JSON 响应支持 gzip 协商：请求带 `Accept-Encoding: gzip` 且响应体达到阈值时返回 `Content-Encoding: gzip` 与 `Vary: Accept-Encoding`；未声明时原样返回明文。
 - 索引页 `GET /api/v1/sessions/<sessionId>/interactions` 在同轮存在运行中追问、多段助手回复，或单段助手正文与终态 `response` 不一致时，为该条记录附带 `contentItems`（`[{role,text,atMs?}]`，`role` 为 `user` 或 `assistant`，按发生顺序排列）；常规单问单答省略该键。
-
-人格状态（只读；桌面设置 › 人设 的状态面板经此读取）：
-
-| 方法与路径 | 用途 |
-|---|---|
 
 MCP 运行态（报文体为 `{"cwd": "<工作区路径>"}`，`cwd` 缺省时用 daemon 声明的工作区）：
 
@@ -319,10 +314,10 @@ Cron：
 
 ### 并发与背压
 
-- 传输由 axum（hyper + tokio）承载：HTTP 解析、连接管理与优雅停机都在框架内，网关自身不再持有固定数量的工作线程。
+- 传输由 axum（hyper + tokio）承载：HTTP 解析、连接管理与优雅停机都在框架内，网关自身不持有固定数量的工作线程。
 - 同步业务（运行态存储读写、provider 解析脚本、事件落库）在阻塞池执行，IO 线程始终可服务；单个慢请求不会让其后的请求排队。
 - 两级准入先到先得：内核连接许可（`GatewayConnectionLimiter`，默认 256）与阻塞池并发闸门（64）。阻塞池满载时请求最多排队 5 秒，仍拿不到许可返回 `429 gateway_busy`。
-- 慢发请求头不再由服务端主动断开（因此不再返回 `408 request_timeout`），连接在读头阶段只占用极少的运行时资源。
+- 读头阶段不设慢发请求头主动断开超时，连接在读头阶段只占用极少的运行时资源。
 
 ### 访问日志
 

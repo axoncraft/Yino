@@ -1,7 +1,7 @@
 import React from 'react';
 import { formatElapsedClock } from '../../conversation/format';
+import { Kbd } from '../ui/controls';
 import { WorkingMeter } from '../ui/WorkingMeter';
-import { StateDot } from '../ui/surfaces';
 import { ComposerStatusCell } from './ComposerStatusCell';
 
 /*
@@ -13,6 +13,19 @@ import { ComposerStatusCell } from './ComposerStatusCell';
 
 /** 工作中的中断提示，与 TUI 的 composer dock 逐字一致。 */
 const WORKING_INTERRUPT_HINT = '按 ESC 中断';
+
+function renderInterruptHint(hint: string): React.ReactNode {
+  if (/按\s*esc\s*中断/i.test(hint)) {
+    return (
+      <span className="inline-flex items-center gap-1 text-micro text-text-tertiary" aria-label={hint}>
+        <span>按</span>
+        <Kbd keys={['Esc']} />
+        <span>中断</span>
+      </span>
+    );
+  }
+  return <span className="text-micro text-text-tertiary">{hint}</span>;
+}
 
 /** 一行回执：错误与说明共用同一几何，只有颜色不同。 */
 export const ComposerNotice: React.FC<{ tone: 'danger' | 'secondary'; text: string }> = ({
@@ -101,18 +114,36 @@ export const ComposerWorkingLine: React.FC<ComposerWorkingLineProps> = ({
       <div
         role="status"
         aria-live="polite"
-        className="flex items-center justify-between gap-2 px-1 py-0.5 text-meta text-text-secondary"
+        className="working-cell popover-up-in relative flex items-center justify-between gap-2 overflow-hidden rounded-[10px] bg-surface hairline border-border px-2.5 py-1.5"
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <StateDot state="ongoing" tone="accent" />
-          <span className="truncate font-medium text-text-secondary">{primary}</span>
+        <div className="relative z-10 flex min-w-0 items-center gap-1.5">
+          <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-focus-soft text-text-link">
+            <span
+              aria-hidden="true"
+              className="working-badge-halo pointer-events-none absolute -inset-0.5 rounded-full"
+            />
+            <WorkingMeter className="scale-90" />
+          </span>
+          <span className="truncate text-meta font-medium leading-4 text-text-primary">
+            {primary}
+          </span>
           {elapsed !== undefined && (
-            <span className="shrink-0 text-micro tabular-nums text-text-tertiary">{elapsed}</span>
+            <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-px text-micro font-medium tabular-nums text-text-secondary">
+              {elapsed}
+            </span>
           )}
         </div>
         {interruptible && interruptHint && (
-          <span className="shrink-0 text-micro text-text-tertiary">{interruptHint}</span>
+          <span className="relative z-10 shrink-0">{renderInterruptHint(interruptHint)}</span>
         )}
+        <span
+          aria-hidden="true"
+          className="working-rail-track pointer-events-none absolute inset-x-0 bottom-0 h-px"
+        />
+        <span
+          aria-hidden="true"
+          className="working-sweep pointer-events-none absolute bottom-0 -left-[40%] h-[2px] w-[40%] rounded-full"
+        />
       </div>
     );
   }
@@ -120,26 +151,30 @@ export const ComposerWorkingLine: React.FC<ComposerWorkingLineProps> = ({
     <ComposerStatusCell
       role="status"
       aria-live="polite"
+      mobile={mobile}
       className="mb-2"
       glyph={
-        <span className="flex h-5 w-5 items-center justify-center rounded-sm bg-surface-sunken text-text-primary">
+        <span className="relative flex h-6 w-6 items-center justify-center rounded-full bg-focus-soft text-text-link">
+          <span
+            aria-hidden="true"
+            className="working-badge-halo pointer-events-none absolute -inset-0.5 rounded-full"
+          />
           <WorkingMeter />
         </span>
       }
-      hint={interruptible ? (interruptHint ?? undefined) : undefined}
+      hint={interruptible && interruptHint ? renderInterruptHint(interruptHint) : undefined}
       sweeping
     >
       <span className="shimmer-text-active min-w-0 truncate text-row font-medium text-text-primary">
         {primary}
       </span>
       {elapsed !== undefined && (
-        <>
-          <span aria-hidden="true" className="shrink-0 self-center h-3 w-px bg-border-hairline" />
-          <span className="shrink-0 text-meta tabular-nums text-text-tertiary">{elapsed}</span>
-        </>
+        <span className="shrink-0 inline-flex items-center rounded-full bg-surface-sunken hairline border-border-hairline px-2 py-0.5 text-micro font-medium tabular-nums text-text-secondary">
+          {elapsed}
+        </span>
       )}
       {queued > 0 && (
-        <span className="shrink-0 text-meta tabular-nums text-text-tertiary">
+        <span className="shrink-0 inline-flex items-center rounded-full bg-focus-soft px-2 py-0.5 text-micro font-medium tabular-nums text-text-link">
           {mobile ? `+${queued}` : `另有 ${queued} 条等待注入`}
         </span>
       )}
