@@ -106,6 +106,10 @@ export const islandSetSurface = (params: {
   alert?: boolean;
   tucked?: boolean;
   edgePeek?: boolean;
+  fanOpen?: boolean;
+  fanLabel?: boolean;
+  bubbleWidth?: number;
+  bubbleHeight?: number;
   width?: number;
   height?: number;
   focus?: boolean;

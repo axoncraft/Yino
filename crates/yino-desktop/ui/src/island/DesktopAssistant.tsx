@@ -8,6 +8,7 @@ import {
   formatShortcutLabel,
 } from '@yino/ui-core/platformShortcuts';
 import type { TuckSide } from './assistantTuckModel';
+import type { AssistantStage } from './assistantStageModel';
 
 /*
  * 品牌悬浮球（唯一保留的浮窗形态，效率优先）：
@@ -52,6 +53,9 @@ export interface DesktopAssistantProps {
   emergingFromEdge?: boolean;
   tuckSide: TuckSide;
   fanSide?: 'left' | 'right';
+  stage: AssistantStage;
+  bubbleRef?: React.RefObject<HTMLDivElement | null>;
+  onFanLabelVisibleChange?: (visible: boolean) => void;
   onDraggingChange: (dragging: boolean) => void;
   onExpandChat: () => void;
   onStartCall: () => void;
@@ -77,6 +81,9 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
   emergingFromEdge = false,
   tuckSide,
   fanSide = 'left',
+  stage,
+  bubbleRef,
+  onFanLabelVisibleChange,
   onDraggingChange,
   onExpandChat,
   onStartCall,
@@ -215,12 +222,12 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
         onOpenNativeMenu();
       }}
       onPointerDown={handlePointerDown}
-      className="relative w-[204px] h-[168px] select-none"
+      className="relative select-none"
+      style={{ width: stage.contentWidth, height: stage.contentHeight }}
     >
       <div
-        className={`absolute top-1/2 -translate-y-1/2 ${
-          fanSide === 'left' ? 'right-0' : 'left-0'
-        } transition-[transform,opacity] duration-[170ms] ease-[var(--ease-spring-smooth)] ${glideClass}`}
+        style={{ left: stage.orbLeft, top: stage.orbTop }}
+        className={`absolute w-12 h-12 transition-[transform,opacity] duration-[170ms] ease-[var(--ease-spring-smooth)] ${glideClass}`}
       >
         {/* 静态四分之一圆轨道导轨：仅动 opacity 与 transform */}
         <svg
@@ -229,7 +236,7 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
           height="140"
           viewBox="0 0 140 140"
           className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${
-            fanSide === 'left' ? 'right-[24px] origin-right' : 'left-[24px] origin-left -scale-x-100'
+            fanSide === 'left' ? 'right-[24px] origin-right' : 'left-[24px] origin-center -scale-x-100'
           } transition-[opacity,transform] duration-200 ease-[var(--ease-spring-smooth)] ${
             fanOpen ? 'opacity-100 scale-100' : 'opacity-0 scale-75'
           }`}
@@ -266,6 +273,10 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
                 title={item.title}
                 tabIndex={fanOpen ? 0 : -1}
                 onClick={item.onClick}
+                onMouseEnter={() => onFanLabelVisibleChange?.(true)}
+                onMouseLeave={() => onFanLabelVisibleChange?.(false)}
+                onFocus={() => onFanLabelVisibleChange?.(true)}
+                onBlur={() => onFanLabelVisibleChange?.(false)}
                 className={`island-fan-btn group/fan relative w-9 h-9 rounded-full flex items-center justify-center bg-island-panel text-text-secondary hairline border-island-border shadow-island transition-[transform,background-color,color,border-color] duration-150 ease-[var(--ease-spring-tactile)] hover:scale-[1.14] hover:bg-primary hover:text-primary-foreground hover:border-primary focus-visible:scale-[1.14] focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:border-primary active:scale-95 ${FOCUS_RING}`}
               >
                 <span
@@ -291,6 +302,7 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
         {/* 头顶提醒轻气泡：展开扇形能力球时淡出隐藏，避免遮挡按钮或贴边裁切 */}
         {activeBubble !== null && (
           <div
+            ref={bubbleRef}
             aria-hidden={fanOpen}
             className={`absolute bottom-[calc(100%+10px)] ${
               fanSide === 'left' ? 'right-0 items-end' : 'left-0 items-start'

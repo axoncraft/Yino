@@ -13,12 +13,14 @@ use tauri::{Emitter, Manager, PhysicalPosition, WebviewWindow};
 
 use yino_client_core::island_prefs::DrawerSize;
 
-use crate::companion_floating_platform::position_from_outer;
+use crate::companion_floating_platform::{
+    default_assistant_position, position_from_collapsed_outer, position_from_outer,
+};
 use crate::companion_island::{
     ISLAND_PREFS_EVENT, current_surface_mode, monitor_geometry, monitor_id_of, position_window,
     remember_actual_frame,
 };
-use crate::companion_island_platform::WINDOW_SHADOW_PAD;
+use crate::companion_island_platform::{IslandSurfaceMode, WINDOW_SHADOW_PAD};
 
 /// 仅作为前端 `mouseup` 丢失时的兜底收尾静默窗（毫秒），避免拖中短暂停顿被误判松手。
 const DRAG_SETTLE_DELAY_MS: u64 = 450;
@@ -183,13 +185,24 @@ pub(crate) fn commit_drag_position(window: &WebviewWindow) {
     let logical_w = f64::from(size.width) / monitor.scale;
     let logical_h = f64::from(size.height) / monitor.scale;
 
-    let (pos, needs_clamp) = position_from_outer(
-        logical_x,
-        logical_y,
-        logical_w,
-        logical_h,
-        monitor.logical_work_area(),
-    );
+    let work_area = monitor.logical_work_area();
+    let (pos, needs_clamp) = match current_surface_mode() {
+        IslandSurfaceMode::Collapsed { edge_peek, spec } => {
+            let current_pos = crate::connection::runtime()
+                .island_preferences()
+                .assistant_position
+                .unwrap_or_else(default_assistant_position);
+            position_from_collapsed_outer(
+                logical_x,
+                logical_y,
+                work_area,
+                edge_peek,
+                current_pos,
+                spec,
+            )
+        }
+        _ => position_from_outer(logical_x, logical_y, logical_w, logical_h, work_area),
+    };
 
     let runtime = crate::connection::runtime();
     let mut prefs = runtime.island_preferences();

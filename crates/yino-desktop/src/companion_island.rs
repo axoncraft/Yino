@@ -31,9 +31,9 @@ pub use crate::companion_island_ipc::{
 };
 pub use crate::companion_island_menu::island_show_context_menu;
 use crate::companion_island_platform::{
-    EDGE_MARGIN, EXPANDED_MAX_HEIGHT, EXPANDED_MAX_WIDTH, EXPANDED_MIN_HEIGHT, EXPANDED_MIN_WIDTH,
-    IslandCapability, IslandSurfaceMode, IslandWindowFrame, WINDOW_SHADOW_PAD, WorkAreaRect,
-    detect_capability,
+    CollapsedFrameSpec, EDGE_MARGIN, EXPANDED_MAX_HEIGHT, EXPANDED_MAX_WIDTH, EXPANDED_MIN_HEIGHT,
+    EXPANDED_MIN_WIDTH, IslandCapability, IslandSurfaceMode, IslandWindowFrame, WINDOW_SHADOW_PAD,
+    WorkAreaRect, detect_capability,
 };
 
 /// 主工作台窗口标签。
@@ -329,7 +329,10 @@ fn teardown_island_window(app: &AppHandle) {
     ISLAND_READY.store(false, Ordering::SeqCst);
     crate::companion_shortcut::clear_pending_action();
     crate::companion_island_drag::reset_drag_flags();
-    set_surface_mode(IslandSurfaceMode::Collapsed { edge_peek: false });
+    set_surface_mode(IslandSurfaceMode::Collapsed {
+        edge_peek: false,
+        spec: CollapsedFrameSpec::default(),
+    });
     *last_frame_slot()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -374,7 +377,10 @@ fn ensure_window(app: &AppHandle) -> tauri::Result<(WebviewWindow, bool)> {
     let frame = compute_active_frame(
         monitor.logical_work_area(),
         &prefs,
-        IslandSurfaceMode::Collapsed { edge_peek: false },
+        IslandSurfaceMode::Collapsed {
+            edge_peek: false,
+            spec: CollapsedFrameSpec::default(),
+        },
     );
     let builder = WebviewWindowBuilder::new(
         app,
@@ -613,7 +619,12 @@ fn preferred_monitor_geometry(app: &AppHandle, monitor_id: Option<&str>) -> Moni
 }
 
 fn surface_mode_slot() -> &'static Mutex<IslandSurfaceMode> {
-    SURFACE_MODE.get_or_init(|| Mutex::new(IslandSurfaceMode::Collapsed { edge_peek: false }))
+    SURFACE_MODE.get_or_init(|| {
+        Mutex::new(IslandSurfaceMode::Collapsed {
+            edge_peek: false,
+            spec: CollapsedFrameSpec::default(),
+        })
+    })
 }
 
 pub(crate) fn current_surface_mode() -> IslandSurfaceMode {

@@ -3,10 +3,10 @@
 use yino_client_core::island_prefs::{FreePosition, MAX_FREE_COORD_PERMILLE};
 
 use crate::companion_island_platform::{
-    ALERT_DEFAULT_HEIGHT, ALERT_MAX_HEIGHT, ALERT_MIN_HEIGHT, ALERT_WIDTH, EDGE_MARGIN,
-    EXPANDED_DEFAULT_HEIGHT, EXPANDED_DEFAULT_WIDTH, EXPANDED_MAX_HEIGHT, EXPANDED_MAX_WIDTH,
-    EXPANDED_MIN_HEIGHT, EXPANDED_MIN_WIDTH, IslandSurfaceMode, IslandWindowFrame,
-    TUCK_PEEK_HEIGHT, TUCK_PEEK_WIDTH, WINDOW_SHADOW_PAD, WorkAreaRect,
+    ALERT_DEFAULT_HEIGHT, ALERT_MAX_HEIGHT, ALERT_MIN_HEIGHT, ALERT_WIDTH, CollapsedFrameSpec,
+    EDGE_MARGIN, EXPANDED_DEFAULT_HEIGHT, EXPANDED_DEFAULT_WIDTH, EXPANDED_MAX_HEIGHT,
+    EXPANDED_MAX_WIDTH, EXPANDED_MIN_HEIGHT, EXPANDED_MIN_WIDTH, IslandSurfaceMode,
+    IslandWindowFrame, TUCK_PEEK_HEIGHT, TUCK_PEEK_WIDTH, WINDOW_SHADOW_PAD, WorkAreaRect,
 };
 
 /// 头像悬浮球内容宽度（逻辑像素，容纳左侧扇形放射能力球与外侧浮动标签）。
@@ -15,6 +15,112 @@ pub const ASSISTANT_ORB_WIDTH: f64 = 204.0;
 pub const ASSISTANT_ORB_SIZE: f64 = 48.0;
 /// 头顶轻气泡与扇形放射操作区预留额外高度（逻辑像素）。
 pub const ASSISTANT_BUBBLE_EXTRA_H: f64 = 120.0;
+
+/// 收起态参考锚盒宽（逻辑像素，沿用原舞台外框，保证各形态锚点与存量坐标零跳变）。
+pub const COLLAPSED_REF_WIDTH: f64 = ASSISTANT_ORB_WIDTH + WINDOW_SHADOW_PAD * 2.0;
+/// 收起态参考锚盒高（逻辑像素，沿用原舞台外框）。
+pub const COLLAPSED_REF_HEIGHT: f64 =
+    ASSISTANT_ORB_SIZE + ASSISTANT_BUBBLE_EXTRA_H + WINDOW_SHADOW_PAD * 2.0;
+/// 收起态球体四向基础外扩（48px 球半径 24 + 流光环余量 4，逻辑像素）。
+pub const COLLAPSED_ORB_EXTENT: f64 = 28.0;
+/// 扇形展开时扇形侧内容外扩（覆盖三键、光环与焦点环，逻辑像素）。
+pub const COLLAPSED_FAN_SIDE_EXTENT: f64 = 92.0;
+/// 浮动标签可见时扇形侧内容外扩（覆盖缩放 1.14 后的标签左端，逻辑像素）。
+pub const COLLAPSED_FAN_LABEL_EXTENT: f64 = 138.0;
+/// 扇形展开时上下内容外扩（覆盖上下卫星球缩放后的光环，逻辑像素）。
+pub const COLLAPSED_FAN_VERTICAL_EXTENT: f64 = 78.0;
+
+fn fan_side_is_left(x_permille: u16) -> bool {
+    x_permille >= 1_500
+}
+
+fn ref_orb_offset_x(fan_side_left: bool) -> f64 {
+    if fan_side_left {
+        COLLAPSED_REF_WIDTH - 42.0
+    } else {
+        42.0
+    }
+}
+
+fn reference_bounds(work_area: WorkAreaRect) -> (f64, f64, f64, f64) {
+    movable_bounds(work_area, COLLAPSED_REF_WIDTH, COLLAPSED_REF_HEIGHT)
+}
+
+/// 收起态可见内容相对球心的四向外扩 `(left, right, top, bottom)`（不含阴影安全边距）。
+///
+/// 轻气泡外扩不依赖 `fan_open`，且标签外扩只在 `fan_open` 时生效，保证逐边单调性：
+/// 非悬停外框严格包含于悬停外框，杜绝悬停展开后因窗口缩小而反复触发 mouseleave 的振荡。
+#[must_use]
+pub fn collapsed_stage_extents(
+    pos: FreePosition,
+    spec: CollapsedFrameSpec,
+) -> (f64, f64, f64, f64) {
+    let fan_left = fan_side_is_left(pos.clamped().x_permille);
+    let mut fan_side_ext = COLLAPSED_ORB_EXTENT;
+    let mut top_ext = COLLAPSED_ORB_EXTENT;
+    let mut bottom_ext = COLLAPSED_ORB_EXTENT;
+
+    if spec.fan_open {
+        fan_side_ext = fan_side_ext.max(COLLAPSED_FAN_SIDE_EXTENT);
+        top_ext = COLLAPSED_FAN_VERTICAL_EXTENT;
+        bottom_ext = COLLAPSED_FAN_VERTICAL_EXTENT;
+    }
+    if spec.fan_open && spec.fan_label {
+        fan_side_ext = fan_side_ext.max(COLLAPSED_FAN_LABEL_EXTENT);
+    }
+    if let (Some(bw), Some(bh)) = (spec.bubble_width, spec.bubble_height)
+        && bw.is_finite()
+        && bw > 0.0
+        && bh.is_finite()
+        && bh > 0.0
+    {
+        fan_side_ext = fan_side_ext.max((bw - 20.0).max(COLLAPSED_ORB_EXTENT));
+        top_ext = top_ext.max((bh + 38.0).max(COLLAPSED_ORB_EXTENT));
+    }
+
+    let away_ext = COLLAPSED_ORB_EXTENT;
+    if fan_left {
+        (fan_side_ext, away_ext, top_ext, bottom_ext)
+    } else {
+        (away_ext, fan_side_ext, top_ext, bottom_ext)
+    }
+}
+
+fn collapsed_reference_win_origin(
+    work_area: WorkAreaRect,
+    pos: FreePosition,
+    edge_peek: bool,
+) -> (f64, f64) {
+    let clamped = pos.clamped();
+    let (min_x, max_x, min_y, max_y) = reference_bounds(work_area);
+    let base_x = min_x + (max_x - min_x) * (f64::from(clamped.x_permille) / 10_000.0);
+    let base_y = min_y + (max_y - min_y) * (f64::from(clamped.y_permille) / 10_000.0);
+    let win_x = if edge_peek {
+        if clamped.x_permille >= 5_000 {
+            max_x
+        } else {
+            min_x
+        }
+    } else {
+        base_x
+    };
+    (win_x, base_y)
+}
+
+/// 收起态球心的屏幕逻辑坐标（与旧 240x204 舞台球心完全一致，跨子态恒定）。
+#[must_use]
+pub fn collapsed_orb_center(
+    work_area: WorkAreaRect,
+    pos: FreePosition,
+    edge_peek: bool,
+) -> (f64, f64) {
+    let (win_x, base_y) = collapsed_reference_win_origin(work_area, pos, edge_peek);
+    let fan_left = fan_side_is_left(pos.clamped().x_permille);
+    (
+        win_x + ref_orb_offset_x(fan_left),
+        base_y + COLLAPSED_REF_HEIGHT / 2.0,
+    )
+}
 
 /// 悬浮球默认初始坐标（右下角任务栏上方安全位）。
 #[must_use]
@@ -56,21 +162,16 @@ pub fn compute_assistant_frame(
         base_min_y + (base_max_y - base_min_y) * (f64::from(clamped_pos.y_permille) / 10_000.0);
 
     let (content_w, content_h) = match surface {
-        IslandSurfaceMode::Collapsed { edge_peek } => {
-            let x = if edge_peek {
-                if clamped_pos.x_permille >= 5_000 {
-                    base_max_x
-                } else {
-                    base_min_x
-                }
-            } else {
-                base_x
-            };
+        IslandSurfaceMode::Collapsed { edge_peek, spec } => {
+            let (orb_cx, orb_cy) = collapsed_orb_center(work_area, pos, edge_peek);
+            let (left_ext, right_ext, top_ext, bottom_ext) = collapsed_stage_extents(pos, spec);
+            let width = left_ext + right_ext + WINDOW_SHADOW_PAD * 2.0;
+            let height = top_ext + bottom_ext + WINDOW_SHADOW_PAD * 2.0;
             return IslandWindowFrame {
-                x: x.round(),
-                y: base_y.round(),
-                width: collapsed_w.round(),
-                height: collapsed_h.round(),
+                x: (orb_cx - (WINDOW_SHADOW_PAD + left_ext)).round(),
+                y: (orb_cy - (WINDOW_SHADOW_PAD + top_ext)).round(),
+                width: width.round(),
+                height: height.round(),
             };
         }
         IslandSurfaceMode::Tucked => {
@@ -202,9 +303,101 @@ pub fn position_from_outer(
     )
 }
 
+/// 由收起态拖拽结束时的窗口外框左上角反算偏好坐标，并判断是否需拉回工作区。
+///
+/// `current_pos` 为拖拽前持久化的坐标，用于取回当前窗口实际使用的 `left_ext` / `top_ext`，
+/// 因此即便拖拽跨越扇形镜像阈值也能精确还原窗内球心。
+#[must_use]
+pub fn position_from_collapsed_outer(
+    outer_x: f64,
+    outer_y: f64,
+    work_area: WorkAreaRect,
+    edge_peek: bool,
+    current_pos: FreePosition,
+    spec: CollapsedFrameSpec,
+) -> (FreePosition, bool) {
+    if !outer_x.is_finite()
+        || !outer_y.is_finite()
+        || work_area.width <= 1.0
+        || work_area.height <= 1.0
+    {
+        return (default_assistant_position(), true);
+    }
+
+    let (left_ext, _, top_ext, _) = collapsed_stage_extents(current_pos, spec);
+    let orb_cx = outer_x + WINDOW_SHADOW_PAD + left_ext;
+    let orb_cy = outer_y + WINDOW_SHADOW_PAD + top_ext;
+
+    let (min_x, max_x, min_y, max_y) = reference_bounds(work_area);
+    let span_x = (max_x - min_x).max(0.0);
+    let span_y = (max_y - min_y).max(0.0);
+    let branch_split_x =
+        min_x + span_x * 0.15 + (ref_orb_offset_x(true) + ref_orb_offset_x(false)) / 2.0;
+    let fan_left = orb_cx >= branch_split_x;
+
+    let ref_win_x = orb_cx - ref_orb_offset_x(fan_left);
+    let ref_win_y = orb_cy - COLLAPSED_REF_HEIGHT / 2.0;
+    let rx = if span_x > f64::EPSILON {
+        (ref_win_x - min_x) / span_x
+    } else {
+        0.5
+    };
+    let ry = if span_y > f64::EPSILON {
+        (ref_win_y - min_y) / span_y
+    } else {
+        0.5
+    };
+
+    let max_p = f64::from(MAX_FREE_COORD_PERMILLE);
+    let raw_x_p = rx * max_p;
+    let raw_y_p = ry * max_p;
+    let (lo_x, hi_x) = if fan_left {
+        (1_500.0, max_p)
+    } else {
+        (0.0, 1_499.0)
+    };
+    let tol_x = if span_x > f64::EPSILON {
+        (1.5 / span_x) * max_p + 1.0
+    } else {
+        0.0
+    };
+    let tol_y = if span_y > f64::EPSILON {
+        (1.5 / span_y) * max_p + 1.0
+    } else {
+        0.0
+    };
+    // 边缘探头窗的水平位置由屏边锚定而非 base_x，松手时保留原水平象限归属。
+    let needs_clamp_y = raw_y_p < -tol_y || raw_y_p > max_p + tol_y;
+    if edge_peek {
+        return (
+            FreePosition {
+                x_permille: current_pos.clamped().x_permille,
+                y_permille: raw_y_p.round().clamp(0.0, max_p) as u16,
+            },
+            needs_clamp_y,
+        );
+    }
+    let needs_clamp = raw_x_p < lo_x - tol_x || raw_x_p > hi_x + tol_x || needs_clamp_y;
+
+    (
+        FreePosition {
+            x_permille: raw_x_p.round().clamp(lo_x, hi_x) as u16,
+            y_permille: raw_y_p.round().clamp(0.0, max_p) as u16,
+        },
+        needs_clamp,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn collapsed_mode(spec: CollapsedFrameSpec) -> IslandSurfaceMode {
+        IslandSurfaceMode::Collapsed {
+            edge_peek: false,
+            spec,
+        }
+    }
 
     fn screen() -> WorkAreaRect {
         WorkAreaRect {
@@ -218,29 +411,163 @@ mod tests {
     #[test]
     fn bijection_round_trips_within_one_pixel() {
         let area = screen();
-        for x in [0, 1_500, 5_000, 8_200, 10_000] {
-            for y in [0, 2_000, 5_000, 9_600, 10_000] {
-                let pos = FreePosition {
-                    x_permille: x,
-                    y_permille: y,
-                };
-                let frame = compute_assistant_frame(
-                    area,
-                    pos,
-                    IslandSurfaceMode::Collapsed { edge_peek: false },
-                );
-                let (round_trip, needs_clamp) =
-                    position_from_outer(frame.x, frame.y, frame.width, frame.height, area);
-                assert!(!needs_clamp, "屏内坐标不应触发回弹钳制");
-                let rebuilt = compute_assistant_frame(
-                    area,
-                    round_trip,
-                    IslandSurfaceMode::Collapsed { edge_peek: false },
-                );
-                assert!((rebuilt.x - frame.x).abs() <= 1.0);
-                assert!((rebuilt.y - frame.y).abs() <= 1.0);
+        let specs = [
+            CollapsedFrameSpec::default(),
+            CollapsedFrameSpec {
+                fan_open: true,
+                ..CollapsedFrameSpec::default()
+            },
+            CollapsedFrameSpec {
+                fan_open: true,
+                fan_label: true,
+                ..CollapsedFrameSpec::default()
+            },
+            CollapsedFrameSpec {
+                bubble_width: Some(160.0),
+                bubble_height: Some(36.0),
+                ..CollapsedFrameSpec::default()
+            },
+        ];
+        for spec in specs {
+            let mode = collapsed_mode(spec);
+            for x in [0, 1_500, 5_000, 8_200, 10_000] {
+                for y in [0, 2_000, 5_000, 9_600, 10_000] {
+                    let pos = FreePosition {
+                        x_permille: x,
+                        y_permille: y,
+                    };
+                    let frame = compute_assistant_frame(area, pos, mode);
+                    let (round_trip, needs_clamp) =
+                        position_from_collapsed_outer(frame.x, frame.y, area, false, pos, spec);
+                    assert!(!needs_clamp, "屏内坐标不应触发回弹钳制");
+                    let rebuilt = compute_assistant_frame(area, round_trip, mode);
+                    assert!((rebuilt.x - frame.x).abs() <= 1.0);
+                    assert!((rebuilt.y - frame.y).abs() <= 1.0);
+                }
             }
         }
+    }
+
+    #[test]
+    fn collapsed_idle_frame_is_tight_and_keeps_legacy_orb_center() {
+        let area = screen();
+        for (x_permille, ref_orb_dx) in [(9_800_u16, 198.0), (1_000_u16, 42.0)] {
+            let pos = FreePosition {
+                x_permille,
+                y_permille: 9_600,
+            };
+            let (min_x, max_x, min_y, max_y) = reference_bounds(area);
+            let ref_win_x = min_x + (max_x - min_x) * (f64::from(x_permille) / 10_000.0);
+            let ref_win_y = min_y + (max_y - min_y) * (9_600.0 / 10_000.0);
+            let legacy_cx = ref_win_x + ref_orb_dx;
+            let legacy_cy = ref_win_y + 102.0;
+
+            let idle =
+                compute_assistant_frame(area, pos, collapsed_mode(CollapsedFrameSpec::default()));
+            assert_eq!(idle.width, 92.0);
+            assert_eq!(idle.height, 92.0);
+            let idle_orb_cx = idle.x + WINDOW_SHADOW_PAD + COLLAPSED_ORB_EXTENT;
+            let idle_orb_cy = idle.y + WINDOW_SHADOW_PAD + COLLAPSED_ORB_EXTENT;
+            assert!((idle_orb_cx - legacy_cx).abs() <= 0.5);
+            assert!((idle_orb_cy - legacy_cy).abs() <= 0.5);
+        }
+    }
+
+    #[test]
+    fn collapsed_substate_frames_are_strictly_nested_without_oscillation() {
+        let area = screen();
+        for x_permille in [800_u16, 5_000, 9_800] {
+            let pos = FreePosition {
+                x_permille,
+                y_permille: 4_000,
+            };
+            for (bw, bh) in [
+                (None, None),
+                (Some(70.0), Some(32.0)),
+                (Some(192.0), Some(50.0)),
+            ] {
+                let bubble = CollapsedFrameSpec {
+                    bubble_width: bw,
+                    bubble_height: bh,
+                    ..CollapsedFrameSpec::default()
+                };
+                let fan = CollapsedFrameSpec {
+                    fan_open: true,
+                    ..bubble
+                };
+                let label = CollapsedFrameSpec {
+                    fan_open: true,
+                    fan_label: true,
+                    ..bubble
+                };
+                let e_idle = collapsed_stage_extents(pos, bubble);
+                let e_fan = collapsed_stage_extents(pos, fan);
+                let e_label = collapsed_stage_extents(pos, label);
+                assert!(e_fan.0 >= e_idle.0 && e_fan.1 >= e_idle.1);
+                assert!(e_fan.2 >= e_idle.2 && e_fan.3 >= e_idle.3);
+                assert!(e_label.0 >= e_fan.0 && e_label.1 >= e_fan.1);
+                assert!(e_label.2 >= e_fan.2 && e_label.3 >= e_fan.3);
+
+                let f_idle = compute_assistant_frame(area, pos, collapsed_mode(bubble));
+                let f_fan = compute_assistant_frame(area, pos, collapsed_mode(fan));
+                assert!(f_fan.x <= f_idle.x && f_fan.y <= f_idle.y);
+                assert!(f_fan.x + f_fan.width >= f_idle.x + f_idle.width - 1.0);
+                assert!(f_fan.y + f_fan.height >= f_idle.y + f_idle.height - 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn collapsed_fan_and_label_outer_sizes_match_visible_geometry() {
+        let area = screen();
+        let pos = FreePosition {
+            x_permille: 9_800,
+            y_permille: 5_000,
+        };
+        let fan = compute_assistant_frame(
+            area,
+            pos,
+            collapsed_mode(CollapsedFrameSpec {
+                fan_open: true,
+                ..CollapsedFrameSpec::default()
+            }),
+        );
+        assert_eq!(fan.width, 92.0 + 28.0 + 36.0);
+        assert_eq!(fan.height, 78.0 + 78.0 + 36.0);
+        let label = compute_assistant_frame(
+            area,
+            pos,
+            collapsed_mode(CollapsedFrameSpec {
+                fan_open: true,
+                fan_label: true,
+                ..CollapsedFrameSpec::default()
+            }),
+        );
+        assert_eq!(label.width, 138.0 + 28.0 + 36.0);
+    }
+
+    #[test]
+    fn collapsed_offscreen_or_invalid_drop_requests_clamp() {
+        let area = screen();
+        let pos = default_assistant_position();
+        let spec = CollapsedFrameSpec::default();
+        let (_, off_left) = position_from_collapsed_outer(-400.0, 200.0, area, false, pos, spec);
+        assert!(off_left);
+        let (_, off_bottom) = position_from_collapsed_outer(300.0, 1_500.0, area, false, pos, spec);
+        assert!(off_bottom);
+        let (fallback, invalid) =
+            position_from_collapsed_outer(f64::NAN, 0.0, area, false, pos, spec);
+        assert!(invalid);
+        assert_eq!(fallback, default_assistant_position());
+        let bad_bubble = collapsed_stage_extents(
+            pos,
+            CollapsedFrameSpec {
+                bubble_width: Some(f64::INFINITY),
+                bubble_height: Some(-10.0),
+                ..spec
+            },
+        );
+        assert_eq!(bad_bubble, (28.0, 28.0, 28.0, 28.0));
     }
 
     #[test]
@@ -289,7 +616,10 @@ mod tests {
             let peek = compute_assistant_frame(
                 area,
                 pos,
-                IslandSurfaceMode::Collapsed { edge_peek: true },
+                IslandSurfaceMode::Collapsed {
+                    edge_peek: true,
+                    spec: CollapsedFrameSpec::default(),
+                },
             );
             assert_eq!(tucked.width, TUCK_PEEK_WIDTH);
             assert_eq!(tucked.height, TUCK_PEEK_HEIGHT);

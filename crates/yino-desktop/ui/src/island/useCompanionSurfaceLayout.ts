@@ -5,6 +5,8 @@ import type { DrawerSize } from '@yino/ui-core/types';
 import { isMediaDownloadActive } from '@yino/ui-core/components/conversation/mediaDownload';
 import { useMeasuredIslandHeight } from './useIslandNotificationAlert';
 import { shouldTuckAssistant } from './assistantTuckModel';
+import { computeAssistantStage } from './assistantStageModel';
+import type { AssistantStage } from './assistantStageModel';
 import type { IslandRecentNotice } from './IslandDrawer';
 
 const MIN_MEASURED_HEIGHT = 300;
@@ -21,7 +23,8 @@ const EMERGE_GLIDE_MS = 240;
  * 头像悬浮球四态窗口尺寸与边缘探头自动隐藏状态机（收起 / 边缘探头 / 消息横幅 / 展开抽屉）。
  *
  * 贴边与滑出采用视口门控 + 滑出预备帧（tuckingOut）+ 滑入动画（emergingFromEdge），
- * 避免在 28x56 的贴边窗口里提前渲染 204x168 完整舞台导致闪屏。
+ * 避免在 28x56 的贴边窗口里提前渲染收起态舞台导致闪屏。
+ * 视口门控阈值为 60px：贴边外框宽 28px，而紧贴内容的收起态最小外框宽 92px。
  */
 export function useCompanionSurfaceLayout(params: {
   drawerPinned?: boolean;
@@ -52,7 +55,17 @@ export function useCompanionSurfaceLayout(params: {
   setExpanded: (v: boolean) => void;
   lastReportedSurfaceRef: React.MutableRefObject<string>;
   syncState: IslandRuntimeSyncState;
-}): { tucked: boolean; tuckingOut: boolean; emergingFromEdge: boolean; edgePeek: boolean } {
+  xPermille?: number;
+  bubbleText: string | null;
+}): {
+  tucked: boolean;
+  tuckingOut: boolean;
+  emergingFromEdge: boolean;
+  edgePeek: boolean;
+  stage: AssistantStage;
+  bubbleRef: React.RefObject<HTMLDivElement | null>;
+  onFanLabelVisibleChange: (visible: boolean) => void;
+} {
   const {
     drawerPinned,
     autoSleep = false,
@@ -82,22 +95,27 @@ export function useCompanionSurfaceLayout(params: {
     setExpanded,
     lastReportedSurfaceRef,
     syncState,
+    xPermille,
+    bubbleText,
   } = params;
   const expandedAtRef = useRef(0);
   const [tucked, setTucked] = useState(false);
   const [tuckingOut, setTuckingOut] = useState(false);
   const [emergingFromEdge, setEmergingFromEdge] = useState(false);
   const [edgePeek, setEdgePeek] = useState(false);
+  const [fanLabelOpen, setFanLabelOpen] = useState(false);
+  const bubbleRef = useRef<HTMLDivElement | null>(null);
+  const [bubbleSize, setBubbleSize] = useState<{ w: number; h: number } | null>(null);
   const wasHoveredRef = useRef(false);
   const [viewportCompact, setViewportCompact] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 120 : false,
+    typeof window !== 'undefined' ? window.innerWidth < 60 : false,
   );
   const prevCompactRef = useRef(viewportCompact);
 
   useLayoutEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const syncViewport = (): void => {
-      const compact = window.innerWidth < 120;
+      const compact = window.innerWidth < 60;
       setViewportCompact((prev) => (prev === compact ? prev : compact));
     };
     syncViewport();
@@ -258,11 +276,52 @@ export function useCompanionSurfaceLayout(params: {
     };
   }, [setHovered]);
 
+  const isCollapsedSurface = !expanded && !hasAlert;
+  const isTuckedSurface = isCollapsedSurface && (tucked || viewportCompact);
+  const isTuckingOutSurface = isCollapsedSurface && tuckingOut;
+  const fanOpen = isCollapsedSurface && hovered && !isTuckingOutSurface && !isTuckedSurface;
+  const effectiveFanLabel = fanOpen && fanLabelOpen;
+  const effectiveBubbleText =
+    isCollapsedSurface && !isTuckedSurface && !isTuckingOutSurface ? bubbleText : null;
+
+  useEffect(() => {
+    if (!fanOpen) setFanLabelOpen(false);
+  }, [fanOpen]);
+
+  useLayoutEffect(() => {
+    const el = bubbleRef.current;
+    if (effectiveBubbleText === null || el === null) {
+      setBubbleSize((prev) => (prev === null ? prev : null));
+      return undefined;
+    }
+    const measure = (): void => {
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (w > 0 && h > 0) {
+        setBubbleSize((prev) => (prev !== null && prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [effectiveBubbleText]);
+
+  const stage = computeAssistantStage({
+    fanOpen,
+    fanLabel: effectiveFanLabel,
+    bubbleWidth: bubbleSize?.w,
+    bubbleHeight: bubbleSize?.h,
+    fanSide: (xPermille ?? 9_800) < 1_500 ? 'right' : 'left',
+  });
+
   useEffect(() => {
     if (resizing) return;
     const showingAlert = !expanded && hasAlert;
     const isTucked = !expanded && !showingAlert && tucked;
     const isEdgePeek = !expanded && !showingAlert && !isTucked && edgePeek;
+    const isCollapsedTarget = !expanded && !showingAlert && !isTucked;
     if (expanded && drawerSize === null && measuredHeight === null) return;
     if (!expanded && hasAlert && alertHeight === null) return;
     const width = expanded && drawerSize !== null ? drawerSize.width : undefined;
@@ -271,7 +330,8 @@ export function useCompanionSurfaceLayout(params: {
       : hasAlert
         ? (alertHeight ?? 80)
         : 0;
-    const signature = `${expanded ? '1' : '0'}:${showingAlert ? '1' : '0'}:${isTucked ? '1' : '0'}:${isEdgePeek ? '1' : '0'}:${width ?? ''}:${height}`;
+    const bubbleSig = isCollapsedTarget && bubbleSize !== null ? `${bubbleSize.w}x${bubbleSize.h}` : '';
+    const signature = `${expanded ? '1' : '0'}:${showingAlert ? '1' : '0'}:${isTucked ? '1' : '0'}:${isEdgePeek ? '1' : '0'}:${width ?? ''}:${height}:${isCollapsedTarget && fanOpen ? '1' : '0'}:${isCollapsedTarget && effectiveFanLabel ? '1' : '0'}:${bubbleSig}`;
     if (signature === lastReportedSurfaceRef.current) return;
     lastReportedSurfaceRef.current = signature;
     void ipc
@@ -280,6 +340,10 @@ export function useCompanionSurfaceLayout(params: {
         alert: showingAlert,
         tucked: isTucked,
         edgePeek: isEdgePeek,
+        fanOpen: isCollapsedTarget ? fanOpen : undefined,
+        fanLabel: isCollapsedTarget ? effectiveFanLabel : undefined,
+        bubbleWidth: isCollapsedTarget ? bubbleSize?.w : undefined,
+        bubbleHeight: isCollapsedTarget ? bubbleSize?.h : undefined,
         width,
         height: expanded || showingAlert ? height : undefined,
         focus: expanded,
@@ -289,18 +353,24 @@ export function useCompanionSurfaceLayout(params: {
     alertHeight,
     drawerSize,
     edgePeek,
+    effectiveFanLabel,
     expanded,
+    fanOpen,
     hasAlert,
     lastReportedSurfaceRef,
     measuredHeight,
     resizing,
     tucked,
+    bubbleSize,
   ]);
 
   return {
-    tucked: !expanded && !hasAlert && (tucked || viewportCompact),
-    tuckingOut: !expanded && !hasAlert && tuckingOut,
+    tucked: isTuckedSurface,
+    tuckingOut: isTuckingOutSurface,
     emergingFromEdge: !expanded && !hasAlert && emergingFromEdge,
     edgePeek: !expanded && !hasAlert && !tucked && edgePeek,
+    stage,
+    bubbleRef,
+    onFanLabelVisibleChange: setFanLabelOpen,
   };
 }

@@ -20,6 +20,7 @@ import type { StateDotState } from '@yino/ui-core/components/ui/surfaces';
 import { HoverCard, HoverCardLine, HoverCardStatus, HoverCardTitle } from '@yino/ui-core/components/ui/HoverCard';
 import { MARQUEE_TITLE_CLASS, useRowTitleMarquee } from '@yino/ui-core/components/ui/useTitleMarquee';
 import { SessionActionMenu, WorkspaceActionMenu } from './SidebarActionMenus';
+import { idleTrailingClass } from './sidebarRowTrailing';
 
 /*
  * 侧栏的行层：栅格、三态与两种行（工作区、会话）。
@@ -370,9 +371,10 @@ export const SessionRow: React.FC<SessionRowProps> = ({
              * 会让「时间 + 三枚操作图标」同时挤进 88px 的槽里，时间被顶到标题上。
              */}
             <span
-              className={`inline-flex items-center gap-1.5 ${
-                menuOpen ? 'hidden' : 'group-hover:hidden group-focus-within:hidden'
-              }`}
+              className={idleTrailingClass(
+                menuOpen,
+                'gap-1.5 group-hover:hidden group-focus-within:hidden',
+              )}
             >
               <span className="text-micro tabular-nums text-text-tertiary">
                 {formatRelativeTime(session.updated_at)}
@@ -533,9 +535,10 @@ export const WorkspaceRow: React.FC<WorkspaceRowProps> = ({
           style={{ width: WORKSPACE_TRAILING_WIDTH }}
         >
           <span
-            className={`inline-flex items-center ${
-              menuOpen ? 'hidden' : 'group-hover:hidden group-focus-within:hidden'
-            }`}
+            className={idleTrailingClass(
+              menuOpen,
+              'group-hover:hidden group-focus-within:hidden',
+            )}
           >
             {workspace.active ? (
               <Text tone="tertiary" size="meta">

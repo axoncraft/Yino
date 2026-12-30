@@ -78,6 +78,19 @@ pub struct IslandWindowFrame {
     pub height: f64,
 }
 
+/// 收起态窗口的内容贴合规格（由前端实测轻气泡尺寸与扇形可见状态上报）。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CollapsedFrameSpec {
+    /// 扇形能力球是否展开（指针悬停悬浮球）。
+    pub fan_open: bool,
+    /// 是否有扇形浮动标签正在显示（悬停或键盘聚焦某枚能力球）。
+    pub fan_label: bool,
+    /// 轻气泡实测外宽（无轻气泡或尺寸未就绪时为 `None`）。
+    pub bubble_width: Option<f64>,
+    /// 轻气泡实测外高（无轻气泡或尺寸未就绪时为 `None`）。
+    pub bubble_height: Option<f64>,
+}
+
 /// 悬浮球当前的视觉形态（四态：收起 / 边缘探头 / 横幅 / 展开抽屉）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IslandSurfaceMode {
@@ -85,6 +98,8 @@ pub enum IslandSurfaceMode {
     Collapsed {
         /// 为真表示从边缘探头态因鼠标悬停原位滑出，水平贴合对应屏边以防悬停抖动。
         edge_peek: bool,
+        /// 当前可见元素的内容外扩规格，窗口外框仅紧贴这些内容。
+        spec: CollapsedFrameSpec,
     },
     /// 边缘探头态（紧贴最近左/右屏边，零阴影外边距）。
     Tucked,

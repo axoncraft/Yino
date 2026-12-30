@@ -476,7 +476,7 @@ export const CompanionIslandApp: React.FC = () => {
   const { resizing, onBeginResize: handleBeginResize, onEndResize: handleEndResize, onMouseEnter, onMouseLeave } =
     useIslandResize(expanded, activeAlert !== null, setHovered);
 
-  const { tucked, tuckingOut, emergingFromEdge } = useCompanionSurfaceLayout({
+  const { tucked, tuckingOut, emergingFromEdge, stage, bubbleRef, onFanLabelVisibleChange } = useCompanionSurfaceLayout({
     drawerPinned: prefs.drawerPinned,
     autoSleep: prefs.autoSleep === true,
     drawerSize: prefs.drawerSize ?? null,
@@ -505,6 +505,8 @@ export const CompanionIslandApp: React.FC = () => {
     setExpanded,
     lastReportedSurfaceRef,
     syncState,
+    xPermille: prefs.assistantPosition?.xPermille,
+    bubbleText: syncState.pendingQuestion ? '等待你的确认' : recentNotice?.title ?? null,
   });
 
   const handleOpenNativeMenu = useCallback(() => {
@@ -677,6 +679,9 @@ export const CompanionIslandApp: React.FC = () => {
           emergingFromEdge={emergingFromEdge}
           tuckSide={tuckSide}
           fanSide={fanSide}
+          stage={stage}
+          bubbleRef={bubbleRef}
+          onFanLabelVisibleChange={onFanLabelVisibleChange}
           onDraggingChange={setDragging}
           onExpandChat={revealChatDrawer}
           onStartCall={handleStartCall}

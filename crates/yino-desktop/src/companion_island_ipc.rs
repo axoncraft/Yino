@@ -21,7 +21,7 @@ use crate::companion_island::{
     spawn_drag_settle_watcher, spawn_reveal_fallback,
 };
 use crate::companion_island_platform::{
-    ALERT_DEFAULT_HEIGHT, EXPANDED_DEFAULT_HEIGHT, IslandSurfaceMode,
+    ALERT_DEFAULT_HEIGHT, CollapsedFrameSpec, EXPANDED_DEFAULT_HEIGHT, IslandSurfaceMode,
 };
 
 /// 唤醒通话单调序号，供冷启动与实时事件去重。
@@ -130,6 +130,14 @@ pub struct IslandSurfaceParams {
     pub tucked: Option<bool>,
     /// 是否从边缘探头态因鼠标悬停原位滑出。
     pub edge_peek: Option<bool>,
+    /// 收起态扇形是否展开（仅 Collapsed 生效）。
+    pub fan_open: Option<bool>,
+    /// 收起态扇形浮动标签是否可见（仅 Collapsed 生效）。
+    pub fan_label: Option<bool>,
+    /// 收起态轻气泡实测宽度。
+    pub bubble_width: Option<f64>,
+    /// 收起态轻气泡实测高度。
+    pub bubble_height: Option<f64>,
     /// 展开抽屉内容宽度（可选，未传时读取持久化偏好或默认宽度）。
     pub width: Option<f64>,
     /// 展开或横幅内容高度。
@@ -146,6 +154,10 @@ pub fn island_set_surface(app: AppHandle, params: IslandSurfaceParams) -> Result
         alert,
         tucked,
         edge_peek,
+        fan_open,
+        fan_label,
+        bubble_width,
+        bubble_height,
         width,
         height,
         focus,
@@ -165,6 +177,12 @@ pub fn island_set_surface(app: AppHandle, params: IslandSurfaceParams) -> Result
     } else {
         IslandSurfaceMode::Collapsed {
             edge_peek: edge_peek.unwrap_or(false),
+            spec: CollapsedFrameSpec {
+                fan_open: fan_open.unwrap_or(false),
+                fan_label: fan_label.unwrap_or(false),
+                bubble_width,
+                bubble_height,
+            },
         }
     };
     set_surface_mode(mode);
