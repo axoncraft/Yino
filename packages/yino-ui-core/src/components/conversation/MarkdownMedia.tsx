@@ -37,6 +37,7 @@ export const MarkdownMedia: React.FC<{
 }> = ({ kind, destination, candidates, alt, variant = 'standalone' }) => {
   const anchor = React.useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = React.useState(false);
+  const [everVisible, setEverVisible] = React.useState(false);
   const [source, setSource] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [failureReason, setFailureReason] = React.useState<string | null>(null);
@@ -52,11 +53,14 @@ export const MarkdownMedia: React.FC<{
     if (node === null) return undefined;
     if (typeof IntersectionObserver !== 'function') {
       setVisible(true);
+      setEverVisible(true);
       return undefined;
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        setVisible(entries.some((entry) => entry.isIntersecting));
+        const hit = entries.some((entry) => entry.isIntersecting);
+        setVisible(hit);
+        if (hit) setEverVisible(true);
       },
       { rootMargin: READ_AHEAD_MARGIN },
     );
@@ -65,7 +69,7 @@ export const MarkdownMedia: React.FC<{
   }, []);
 
   React.useEffect(() => {
-    if (!visible) return undefined;
+    if (!everVisible) return undefined;
     let disposed = false;
     setSource(null);
     setFailed(false);
@@ -110,7 +114,7 @@ export const MarkdownMedia: React.FC<{
     return () => {
       disposed = true;
     };
-  }, [candidateKey, destination, retry, visible]);
+  }, [candidateKey, destination, everVisible, retry]);
 
   const label = alt.length > 0 ? alt : kind === 'audio' ? '音频' : '视频';
   const downloadKind = kind === 'audio' ? '音频' : '视频';
@@ -250,6 +254,7 @@ export const MarkdownMedia: React.FC<{
           alt={alt}
           variant={variant}
           remotePath={downloadTarget?.source}
+          inViewport={visible}
           onError={handleMediaError}
         />
       </span>

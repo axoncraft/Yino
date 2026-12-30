@@ -7,7 +7,13 @@ import {
   SpeakerOffIcon,
   SpinnerIcon,
 } from '../../icons';
-import { mobileOpenVideoPlayer } from '../../ipcMobileNative';
+import { mobileOpenVideoPlayer, type NativeVideoPoster } from '../../ipcMobileNative';
+import {
+  getCachedVideoPoster,
+  invalidateVideoPoster,
+  loadVideoPoster,
+  posterCacheKey,
+} from './videoPosterCache';
 
 /*
  * 移动端内嵌音视频播放器（无原生控件裸露、零颜色字面量、合成层进度条）。
@@ -323,19 +329,96 @@ export const MobileVideoPlayer: React.FC<{
   alt: string;
   variant?: 'standalone' | 'shelf';
   remotePath?: string;
+  inViewport?: boolean;
   onError: (event: React.SyntheticEvent<HTMLMediaElement>) => void;
-}> = ({ src, label, alt, variant = 'standalone', remotePath, onError }) => {
+}> = ({ src, label, alt, variant = 'standalone', remotePath, inViewport = true, onError }) => {
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
   const fillRef = React.useRef<HTMLSpanElement | null>(null);
   const hideTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSecondRef = React.useRef(0);
+  const autoPlayOnMountRef = React.useRef(false);
+  const resumeSecRef = React.useRef(0);
+  const mutedRef = React.useRef(false);
+  const posterKey = React.useMemo(() => posterCacheKey(src, remotePath), [src, remotePath]);
+  const [poster, setPoster] = React.useState<NativeVideoPoster | null>(
+    () => getCachedVideoPoster(posterKey) ?? null,
+  );
+  const [activated, setActivated] = React.useState(false);
   const [playing, setPlaying] = React.useState(false);
   const [buffering, setBuffering] = React.useState(false);
   const [muted, setMuted] = React.useState(false);
   const [controlsVisible, setControlsVisible] = React.useState(true);
   const [scrubbing, setScrubbing] = React.useState(false);
   const [displaySec, setDisplaySec] = React.useState(0);
-  const [duration, setDuration] = React.useState(0);
+  const [duration, setDuration] = React.useState(() => {
+    const cached = getCachedVideoPoster(posterKey);
+    return cached && cached.durationMs > 0 ? cached.durationMs / 1000 : 0;
+  });
+
+  React.useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  React.useEffect(() => {
+    const cached = getCachedVideoPoster(posterKey);
+    setPoster(cached ?? null);
+    setActivated(false);
+    setPlaying(false);
+    setBuffering(false);
+    setControlsVisible(true);
+    autoPlayOnMountRef.current = false;
+    resumeSecRef.current = 0;
+    lastSecondRef.current = 0;
+    setDisplaySec(0);
+    setDuration(cached && cached.durationMs > 0 ? cached.durationMs / 1000 : 0);
+  }, [posterKey]);
+
+  React.useEffect(() => {
+    if (!inViewport) return undefined;
+    const cached = getCachedVideoPoster(posterKey);
+    if (cached !== undefined) {
+      if (cached !== null) {
+        setPoster(cached);
+        if (cached.durationMs > 0) setDuration((prev) => (prev > 0 ? prev : cached.durationMs / 1000));
+      }
+      return undefined;
+    }
+    let cancelled = false;
+    void loadVideoPoster(src, remotePath).then((next) => {
+      if (cancelled || next === null) return;
+      setPoster(next);
+      if (next.durationMs > 0) setDuration((prev) => (prev > 0 ? prev : next.durationMs / 1000));
+    });
+    return () => { cancelled = true; };
+  }, [inViewport, posterKey, remotePath, src]);
+
+  React.useEffect(() => {
+    if (inViewport || !activated) return;
+    const el = videoRef.current;
+    if (el !== null && Number.isFinite(el.currentTime) && el.currentTime > 0) resumeSecRef.current = el.currentTime;
+    el?.pause();
+    autoPlayOnMountRef.current = false;
+    setPlaying(false);
+    setBuffering(false);
+    setControlsVisible(true);
+    setActivated(false);
+  }, [inViewport, activated]);
+
+  React.useEffect(() => {
+    if (!activated) return;
+    const el = videoRef.current;
+    if (el === null) return;
+    el.muted = mutedRef.current;
+    if (autoPlayOnMountRef.current) {
+      autoPlayOnMountRef.current = false;
+      pauseOtherMedia(el);
+      void el.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setPlaying(false);
+        setBuffering(false);
+      });
+    }
+  }, [activated]);
 
   const clearHideTimer = React.useCallback((): void => {
     if (hideTimerRef.current !== null) {
@@ -382,9 +465,15 @@ export const MobileVideoPlayer: React.FC<{
   };
 
   const togglePlay = (): void => {
+    setControlsVisible(true);
+    if (!activated) {
+      autoPlayOnMountRef.current = true;
+      setBuffering(true);
+      setActivated(true);
+      return;
+    }
     const el = videoRef.current;
     if (el === null) return;
-    setControlsVisible(true);
     if (el.paused) {
       pauseOtherMedia(el);
       void el.play().catch((err: unknown) => {
@@ -399,30 +488,38 @@ export const MobileVideoPlayer: React.FC<{
 
   const seek = (ratio: number): void => {
     const el = videoRef.current;
-    if (el === null || !Number.isFinite(el.duration) || el.duration <= 0) return;
-    const next = ratio * el.duration;
-    el.currentTime = next;
+    const total = el !== null && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+    if (total <= 0) return;
+    const next = ratio * total;
+    resumeSecRef.current = next;
     const sec = Math.floor(next);
     if (sec !== lastSecondRef.current) {
       lastSecondRef.current = sec;
       setDisplaySec(sec);
     }
-    syncFill(next, el.duration);
+    syncFill(next, total);
+    if (el !== null && activated) {
+      el.currentTime = next;
+    } else {
+      autoPlayOnMountRef.current = false;
+      setActivated(true);
+    }
   };
 
   const toggleMute = (): void => {
     const el = videoRef.current;
-    if (el === null) return;
-    const next = !el.muted;
-    el.muted = next;
+    const next = el !== null ? !el.muted : !muted;
+    mutedRef.current = next;
+    if (el !== null) {
+      el.muted = next;
+    }
     setMuted(next);
   };
 
   const openFullscreen = (): void => {
     const el = videoRef.current;
-    const startMs = el !== null && Number.isFinite(el.currentTime)
-      ? Math.max(0, Math.floor(el.currentTime * 1000))
-      : 0;
+    const sec = el !== null && Number.isFinite(el.currentTime) ? el.currentTime : resumeSecRef.current;
+    const startMs = Math.max(0, Math.floor(sec * 1000));
     el?.pause();
     void mobileOpenVideoPlayer(src, label, remotePath, startMs).catch(() => {
       // 原生全屏不可用时保持内嵌播放器可用。
@@ -445,45 +542,72 @@ export const MobileVideoPlayer: React.FC<{
         }
       }}
     >
-      <video
-        ref={videoRef}
-        src={src}
-        playsInline
-        preload="metadata"
-        aria-label={label}
-        onPlay={() => {
-          setPlaying(true);
-          setBuffering(false);
-        }}
-        onPause={() => {
-          setPlaying(false);
-          setBuffering(false);
-          setControlsVisible(true);
-        }}
-        onWaiting={() => setBuffering(true)}
-        onCanPlay={() => setBuffering(false)}
-        onEnded={() => {
-          setPlaying(false);
-          setBuffering(false);
-          setControlsVisible(true);
-          lastSecondRef.current = 0;
-          setDisplaySec(0);
-          syncFill(0, duration);
-        }}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-        onTimeUpdate={(e) => {
-          const cur = e.currentTarget.currentTime || 0;
-          const dur = e.currentTarget.duration || duration;
-          syncFill(cur, dur);
-          const sec = Math.floor(cur);
-          if (sec !== lastSecondRef.current) {
-            lastSecondRef.current = sec;
-            setDisplaySec(sec);
-          }
-        }}
-        onError={onError}
-        className="block h-full w-full object-contain"
-      />
+      {activated ? (
+        <video
+          ref={videoRef}
+          src={src}
+          poster={poster?.posterUrl}
+          playsInline
+          preload="auto"
+          aria-label={label}
+          onPlay={() => {
+            setPlaying(true);
+            setBuffering(false);
+          }}
+          onPause={() => {
+            setPlaying(false);
+            setBuffering(false);
+            setControlsVisible(true);
+          }}
+          onWaiting={() => setBuffering(true)}
+          onCanPlay={() => setBuffering(false)}
+          onEnded={() => {
+            setPlaying(false);
+            setBuffering(false);
+            setControlsVisible(true);
+            resumeSecRef.current = 0;
+            lastSecondRef.current = 0;
+            setDisplaySec(0);
+            syncFill(0, duration);
+          }}
+          onLoadedMetadata={(e) => {
+            const dur = e.currentTarget.duration || 0;
+            if (dur > 0) setDuration(dur);
+            if (resumeSecRef.current > 0 && dur > 0) {
+              const target = Math.min(resumeSecRef.current, Math.max(0, dur - 0.1));
+              e.currentTarget.currentTime = target;
+              syncFill(target, dur);
+              lastSecondRef.current = Math.floor(target);
+              setDisplaySec(Math.floor(target));
+            }
+          }}
+          onTimeUpdate={(e) => {
+            const cur = e.currentTarget.currentTime || 0;
+            const dur = e.currentTarget.duration || duration;
+            resumeSecRef.current = cur;
+            syncFill(cur, dur);
+            const sec = Math.floor(cur);
+            if (sec !== lastSecondRef.current) {
+              lastSecondRef.current = sec;
+              setDisplaySec(sec);
+            }
+          }}
+          onError={onError}
+          className="block h-full w-full object-contain"
+        />
+      ) : poster !== null ? (
+        <img
+          src={poster.posterUrl}
+          alt={label}
+          decoding="async"
+          draggable={false}
+          onError={() => {
+            invalidateVideoPoster(posterKey);
+            setPoster(null);
+          }}
+          className="block h-full w-full object-contain"
+        />
+      ) : null}
 
       {(!playing || buffering) && (
         <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-scrim/30">

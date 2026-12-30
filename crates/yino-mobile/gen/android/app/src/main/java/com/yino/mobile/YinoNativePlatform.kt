@@ -107,6 +107,14 @@ object YinoNativePlatform {
   }
 
   @JvmStatic
+  fun extractVideoPoster(
+    sourceUrl: String,
+    localPath: String,
+    outputPath: String,
+    maxDimPx: Int,
+  ): String? = YinoVideoPoster.extract(sourceUrl, localPath, outputPath, maxDimPx)
+
+  @JvmStatic
   fun openPdfViewer(context: Context?, localPath: String, title: String): Boolean {
     val ctx = context ?: return false
     return YinoPdfViewerActivity.launch(ctx, localPath, title)

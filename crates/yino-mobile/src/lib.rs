@@ -20,6 +20,8 @@ pub mod notifications;
 
 /// 移动端媒体本地回环代理（隧道档案的 Range 播放通道）。
 pub mod media_proxy;
+/// 移动端内嵌视频首帧封面缓存与并发门控。
+pub mod video_poster;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Once};
@@ -74,7 +76,7 @@ use commands::location::{
 };
 use commands::native_media::{
     mobile_open_image_viewer, mobile_open_video_player, mobile_pick_media, mobile_scan_qr_code,
-    mobile_share_image_bytes,
+    mobile_share_image_bytes, mobile_video_poster,
 };
 use commands::native_ui::{
     mobile_set_keep_screen_on, mobile_share_file, mobile_share_text, mobile_show_action_sheet,
@@ -163,6 +165,9 @@ pub fn run() {
             android_tls::install_from_app(app);
             background_push::sync_android_policy("app_setup");
             media_proxy::ensure_started();
+            if let Ok(cache_dir) = app.path().app_cache_dir() {
+                video_poster::init_cache_dir(cache_dir.join("video-posters"));
+            }
 
             let emit_handle = app.handle().clone();
             let notice_handle = app.handle().clone();
@@ -334,6 +339,7 @@ pub fn run() {
             mobile_pick_media,
             mobile_open_image_viewer,
             mobile_open_video_player,
+            mobile_video_poster,
             mobile_scan_qr_code,
             mobile_share_image_bytes,
             mobile_device_capabilities,

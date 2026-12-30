@@ -104,7 +104,7 @@ export const mobileOpenImageViewer = (
   initialIndex = 0,
 ): Promise<boolean> => call('mobile_open_image_viewer', { items, initialIndex });
 
-/** 打开原生全屏视频播放器（可选传入当前播放毫秒位置无缝续播）。 */
+/** 原生全屏视频播放器（可选传入当前播放毫秒位置无缝续播）。 */
 export const mobileOpenVideoPlayer = (
   url: string,
   title?: string,
@@ -116,6 +116,24 @@ export const mobileOpenVideoPlayer = (
     title: title ?? null,
     remotePath: remotePath ?? null,
     startPositionMs: startPositionMs ?? null,
+  });
+
+/** 原生抽取的视频首帧封面信息。 */
+export interface NativeVideoPoster {
+  posterUrl: string;
+  durationMs: number;
+  width: number;
+  height: number;
+}
+
+/** 获取或抽取视频首帧静态封面（仅 Android 原生宿主有效）。 */
+export const mobileVideoPoster = (
+  url: string,
+  remotePath?: string,
+): Promise<NativeVideoPoster | null> =>
+  call('mobile_video_poster', {
+    url,
+    remotePath: remotePath ?? null,
   });
 
 /** 原生文本输入弹窗配置。 */

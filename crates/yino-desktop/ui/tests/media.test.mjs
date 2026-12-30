@@ -9,6 +9,12 @@ import {
   clampMediaProgress,
   formatMediaDuration,
 } from '../src/components/conversation/MobileMediaPlayers.tsx';
+import {
+  clearVideoPosterCacheForTest,
+  getCachedVideoPoster,
+  invalidateVideoPoster,
+  posterCacheKey,
+} from '../src/components/conversation/videoPosterCache.ts';
 
 test('正文媒体按后缀分流，图片与普通文件不误判', () => {
     for (const path of ['a.mp3', 'a.wav', 'a.m4a', 'a.aac', 'a.ogg', 'a.flac', 'a.opus']) {
@@ -65,4 +71,18 @@ test('移动端内嵌播放器时长格式化与进度夹取', () => {
     assert.equal(clampMediaProgress(-1, 10), 0);
     assert.equal(clampMediaProgress(5, 10), 0.5);
     assert.equal(clampMediaProgress(20, 10), 1);
+});
+
+test('视频封面缓存键规范化与失效处理', () => {
+    clearVideoPosterCacheForTest();
+    const k1 = posterCacheKey('http://127.0.0.1:1001/media?token=a', 'C:\\clips\\demo.MP4');
+    const k2 = posterCacheKey('http://127.0.0.1:2002/media?token=b', 'c:/clips/demo.mp4');
+    assert.equal(k1, k2);
+    assert.equal(
+        posterCacheKey('https://example.com/v.mp4#t=0.5'),
+        posterCacheKey('https://example.com/v.mp4'),
+    );
+    assert.equal(getCachedVideoPoster(k1), undefined);
+    invalidateVideoPoster(k1);
+    assert.equal(getCachedVideoPoster(k1), null);
 });

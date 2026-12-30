@@ -36,6 +36,7 @@
 -keep class com.yino.mobile.YinoMediaPicker { *; }
 -keep class com.yino.mobile.YinoImageViewerActivity { *; }
 -keep class com.yino.mobile.YinoVideoPlayerActivity { *; }
+-keep class com.yino.mobile.YinoVideoPoster { *; }
 -keep class com.yino.mobile.YinoQrScannerActivity { *; }
 -keep class com.yino.mobile.YinoPdfViewerActivity { *; }
 -keep class com.yino.mobile.YinoShareBridge { *; }

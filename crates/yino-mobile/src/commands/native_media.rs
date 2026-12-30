@@ -210,30 +210,25 @@ fn fetch_and_cache_viewer_image(
     })))
 }
 
-/// 拉起原生全屏视频播放器（本地已下载附件优先，支持从内嵌播放位置无缝续播）。
-#[tauri::command(async)]
-pub fn mobile_open_video_player(
-    app: tauri::AppHandle,
-    url: String,
-    title: Option<String>,
-    remote_path: Option<String>,
-    start_position_ms: Option<u32>,
-) -> Result<bool, String> {
+/// 解析原生视频播放与封面抽帧共用的来源信息（本地已下载副本优先，否则走回环代理）。
+fn resolve_native_video_source(
+    app: &tauri::AppHandle,
+    url: &str,
+    remote_path: Option<&str>,
+) -> (String, String, String) {
+    let profile_id = yino_client_core::connection::runtime()
+        .active()
+        .map(|p| p.id)
+        .unwrap_or_else(|| "default".to_owned());
     let local_path = remote_path
-        .as_deref()
         .and_then(|remote| {
-            let data_dir = super::attachment_download::attachments_storage_root(&app).ok()?;
-            let profile_id = yino_client_core::connection::runtime()
-                .active()
-                .map(|p| p.id)
-                .unwrap_or_else(|| "default".to_owned());
+            let data_dir = super::attachment_download::attachments_storage_root(app).ok()?;
             attachment_store::lookup_existing(&data_dir, &profile_id, remote)
                 .map(|entry| entry.local_path)
         })
         .unwrap_or_default();
     let resolved_url = if local_path.is_empty() {
         remote_path
-            .as_deref()
             .and_then(|remote| {
                 let (root, name) = yino_client_core::workspace_media::media_target(remote).ok()?;
                 let port = crate::media_proxy::port()?;
@@ -245,16 +240,68 @@ pub fn mobile_open_video_player(
                     .finish();
                 Some(format!("http://127.0.0.1:{port}/media?{query}"))
             })
-            .unwrap_or(url)
+            .unwrap_or_else(|| url.to_owned())
     } else {
-        url
+        url.to_owned()
     };
+    (profile_id, local_path, resolved_url)
+}
+
+/// 拉起原生全屏视频播放器（本地已下载附件优先，支持从内嵌播放位置无缝续播）。
+#[tauri::command(async)]
+pub fn mobile_open_video_player(
+    app: tauri::AppHandle,
+    url: String,
+    title: Option<String>,
+    remote_path: Option<String>,
+    start_position_ms: Option<u32>,
+) -> Result<bool, String> {
+    let (_profile_id, local_path, resolved_url) =
+        resolve_native_video_source(&app, &url, remote_path.as_deref());
     let start_ms = start_position_ms.unwrap_or(0).min(i32::MAX as u32) as i32;
     call_native_open_video_player(
         &resolved_url,
         title.as_deref().unwrap_or("视频播放"),
         &local_path,
         start_ms,
+    )
+}
+
+/// 抽取或读取已缓存的视频首帧封面（本地文件优先，其余统一经回环代理抽帧）。
+#[tauri::command(async)]
+pub fn mobile_video_poster(
+    app: tauri::AppHandle,
+    url: String,
+    remote_path: Option<String>,
+) -> Result<Option<crate::video_poster::VideoPosterDto>, String> {
+    crate::android_tls::wait_ready();
+    let (profile_id, local_path, resolved_url) =
+        resolve_native_video_source(&app, &url, remote_path.as_deref());
+    if local_path.is_empty() && remote_path.is_none() {
+        let trimmed = resolved_url.trim();
+        if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+            return Ok(None);
+        }
+    }
+    let clean_url = resolved_url
+        .split('#')
+        .next()
+        .unwrap_or(&resolved_url)
+        .trim();
+    let poster_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| format!("无法获取缓存目录：{error}"))?
+        .join("video-posters");
+    crate::video_poster::init_cache_dir(poster_dir.clone());
+    let key =
+        crate::video_poster::compute_cache_key(&profile_id, remote_path.as_deref(), clean_url);
+    crate::video_poster::get_or_extract_poster(
+        &poster_dir,
+        &key,
+        clean_url,
+        &local_path,
+        call_native_extract_video_poster,
     )
 }
 
@@ -394,6 +441,50 @@ fn call_native_open_video_player(
     _start_ms: i32,
 ) -> Result<bool, String> {
     Err("当前平台未启用移动端原生视频播放器".to_owned())
+}
+
+#[cfg(target_os = "android")]
+fn call_native_extract_video_poster(
+    source_url: &str,
+    local_path: &str,
+    output_path: &str,
+    max_dim_px: i32,
+) -> Result<Option<String>, String> {
+    use jni::objects::{JString, JValue};
+    crate::android_tls::with_android_bridge(|env, handles| {
+        let j_url = env.new_string(source_url)?;
+        let j_local = env.new_string(local_path)?;
+        let j_out = env.new_string(output_path)?;
+        let res = env.call_static_method(
+            &handles.native_platform_class,
+            jni::jni_str!("extractVideoPoster"),
+            jni::jni_sig!(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/String;"
+            ),
+            &[
+                JValue::Object(j_url.as_ref()),
+                JValue::Object(j_local.as_ref()),
+                JValue::Object(j_out.as_ref()),
+                JValue::Int(max_dim_px),
+            ],
+        )?;
+        let obj = res.l()?;
+        if obj.is_null() {
+            return Ok(None);
+        }
+        let j_str = env.cast_local::<JString>(obj)?;
+        j_str.try_to_string(env).map(Some)
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+fn call_native_extract_video_poster(
+    _source_url: &str,
+    _local_path: &str,
+    _output_path: &str,
+    _max_dim_px: i32,
+) -> Result<Option<String>, String> {
+    Err("当前平台未启用移动端原生视频封面抽帧".to_owned())
 }
 
 #[cfg(target_os = "android")]

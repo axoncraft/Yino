@@ -129,18 +129,20 @@ fn handle_connection(mut stream: TcpStream) {
         return;
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if path != "/media" {
+    if path != "/media" && path != "/poster" {
         write_error(&mut stream, 404, "not_found", "未知路径");
         return;
     }
     let mut root = String::new();
     let mut name = String::new();
+    let mut poster_key = String::new();
     let mut provided_token = String::new();
     let mut download = false;
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         match key.as_ref() {
             "root" => root = value.into_owned(),
             "path" => name = value.into_owned(),
+            "key" => poster_key = value.into_owned(),
             "token" => provided_token = value.into_owned(),
             "download" => download = is_truthy_flag(value.as_ref()),
             _ => {}
@@ -155,7 +157,12 @@ fn handle_connection(mut stream: TcpStream) {
         write_error(&mut stream, 403, "forbidden", "媒体代理凭据不匹配");
         return;
     }
-    if root.is_empty() || name.is_empty() {
+    if path == "/poster" {
+        if !crate::video_poster::is_valid_cache_key(&poster_key) {
+            write_error(&mut stream, 400, "invalid_key", "无效的封面缓存键");
+            return;
+        }
+    } else if root.is_empty() || name.is_empty() {
         write_error(
             &mut stream,
             400,
@@ -197,11 +204,47 @@ fn handle_connection(mut stream: TcpStream) {
             range_header = Some(value);
         }
     }
+    if path == "/poster" {
+        serve_video_poster(&mut stream, &poster_key, is_head);
+        return;
+    }
     if download {
         serve_attachment_download(&mut stream, &root, &name, is_head);
         return;
     }
     serve_media_stream(&mut stream, &root, &name, range_header.as_deref(), is_head);
+}
+
+/// 返回已落盘的视频首帧封面 JPEG。
+fn serve_video_poster(stream: &mut TcpStream, key: &str, is_head: bool) {
+    let Some(file_path) = crate::video_poster::poster_file_path(key) else {
+        write_error(stream, 404, "not_found", "视频封面缓存不可用");
+        return;
+    };
+    let Ok(meta) = std::fs::metadata(&file_path) else {
+        write_error(stream, 404, "not_found", "视频封面不存在");
+        return;
+    };
+    let len = meta.len();
+    if !meta.is_file() || len == 0 || len > crate::video_poster::MAX_POSTER_FILE_BYTES {
+        write_error(stream, 404, "not_found", "视频封面无效");
+        return;
+    }
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {len}\r\n\
+         X-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=86400, immutable\r\n\
+         Connection: close\r\n\r\n"
+    );
+    if stream.write_all(head.as_bytes()).is_err() {
+        return;
+    }
+    if !is_head {
+        let Ok(bytes) = std::fs::read(&file_path) else {
+            return;
+        };
+        let _ = stream.write_all(&bytes);
+    }
+    let _ = stream.flush();
 }
 
 const STREAM_CHUNK_LIMIT: usize = 512 * 1024;
