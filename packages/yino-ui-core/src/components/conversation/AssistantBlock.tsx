@@ -96,7 +96,7 @@ export const AssistantBlock: React.FC<{
   const copyTitle = mobile ? (copied ? '已复制' : '复制正文') : '复制为 Markdown';
 
   return (
-    <div data-copyable="" className="group w-full">
+    <div data-copyable="" className="group w-full min-w-0">
       {/* 流式期间的“还在生成”提示由 Markdown 内部新增块的块级淡入承担，正文不再画光标。 */}
       <Markdown source={text} streaming={streaming} />
       {!streaming && ((footer && text.trim().length > 0) || ids.length > 0) && (

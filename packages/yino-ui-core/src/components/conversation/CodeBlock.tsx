@@ -201,8 +201,8 @@ export const CodeBlock: React.FC<CodeBlockProps> = React.memo(({
       <pre
         className={`${
           compact
-            ? 'px-3 py-2.5 max-h-80 overflow-auto scroll-visible whitespace-pre-wrap break-words leading-[19px]'
-            : 'px-4 py-3 overflow-x-auto scroll-visible'
+            ? 'px-3 py-2.5 max-h-80 overflow-auto scroll-visible whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[19px]'
+            : 'px-3 py-2.5 sm:px-4 sm:py-3 overflow-x-auto scroll-visible overscroll-x-contain [touch-action:pan-x_pan-y]'
         } font-mono text-code text-text-prose`}
       >
         <code className={compact ? 'prose-code-block' : 'block min-w-max prose-code-block'}>

@@ -229,7 +229,7 @@ export function renderPlain(
             event.stopPropagation();
             openFile(path);
           }}
-          className={`text-text-link font-medium${openFile === undefined ? '' : ' cursor-pointer hover:underline'}`}
+          className={`break-words [overflow-wrap:anywhere] text-text-link font-medium${openFile === undefined ? '' : ' cursor-pointer hover:underline'}`}
         >
           {path}
         </span>
@@ -346,7 +346,7 @@ export function renderInline(
        * 表格内短无空格参数（如 -XX:HeapDumpPath=/tmp/oss）禁止在连字符处错误折行。
        */
       const inTable = art.inTable === true;
-      const keepTogether = inTable && token.inner.length <= 32 && !/\s/.test(token.inner);
+      const keepTogether = inTable && token.inner.length <= 14 && !/\s/.test(token.inner);
       nodes.push(
         <code
           key={key}
@@ -382,7 +382,7 @@ export function renderInline(
             type="button"
             title={needsExternalAppConfirm(href) ? undefined : href}
             onClick={() => art.openLink?.(href, link.label)}
-            className="mx-0.5 cursor-pointer text-text-link font-medium underline decoration-border-strong underline-offset-[3px] hover:decoration-text-link transition-colors duration-100"
+            className="mx-0.5 inline text-left break-words [overflow-wrap:anywhere] cursor-pointer text-text-link font-medium underline decoration-border-strong underline-offset-[3px] hover:decoration-text-link transition-colors duration-100"
           >
             {link.label}
           </button>,
@@ -394,7 +394,7 @@ export function renderInline(
             href={href}
             target="_blank"
             rel="noreferrer"
-            className="text-text-link font-medium underline decoration-border-strong underline-offset-[3px] hover:decoration-text-link transition-colors duration-100"
+            className="break-words [overflow-wrap:anywhere] text-text-link font-medium underline decoration-border-strong underline-offset-[3px] hover:decoration-text-link transition-colors duration-100"
           >
             {link.label}
           </a>,

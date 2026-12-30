@@ -1,12 +1,13 @@
 import React from 'react';
 import { renderInline, type MarkdownArt } from './MarkdownInline';
-import type { TableAlign, TableColumnKind } from './markdownBlocks';
+import type { TableAlign, TableColumnKind, TableColumnLayout } from './markdownBlocks';
 
 export interface MarkdownTableProps {
   blockKey: string;
   rows: readonly (readonly string[])[];
   alignments?: readonly TableAlign[];
   columnKinds?: readonly TableColumnKind[];
+  tableLayout?: TableColumnLayout;
   art: MarkdownArt;
   enterClass?: string;
 }
@@ -17,10 +18,14 @@ function alignClassOf(align: TableAlign | undefined): string {
   return 'text-left';
 }
 
+function headerWrapClassOf(kind: TableColumnKind | undefined): string {
+  return kind === 'compact' ? 'whitespace-nowrap' : 'break-words [overflow-wrap:anywhere]';
+}
+
 function columnClassOf(kind: TableColumnKind | undefined): string {
   if (kind === 'compact') return 'whitespace-nowrap';
-  if (kind === 'label') return 'min-w-[96px] font-medium text-text-primary';
-  return 'min-w-[200px] break-words';
+  if (kind === 'label') return 'font-medium text-text-primary break-words [overflow-wrap:anywhere]';
+  return 'break-words [overflow-wrap:anywhere]';
 }
 
 interface MarkdownTableRowProps {
@@ -37,7 +42,7 @@ const MarkdownTableRow = React.memo<MarkdownTableRowProps>(
       {row.map((cell, cellIndex) => (
         <td
           key={`${rowKey}:${cellIndex}`}
-          className={`px-3.5 py-2.5 align-top leading-[1.6] text-text-prose hairline-b border-border-hairline ${alignClassOf(
+          className={`px-2.5 py-2 sm:px-3.5 sm:py-2.5 align-top leading-[1.6] text-text-prose hairline-b border-border-hairline ${alignClassOf(
             alignments?.[cellIndex],
           )} ${columnClassOf(columnKinds?.[cellIndex])}`}
         >
@@ -58,27 +63,46 @@ MarkdownTableRow.displayName = 'MarkdownTableRow';
 
 /**
  * 正文 Markdown 表格：
- * - 外层卡片容器 + 下沉表头 + 柔和隔行底色与行悬浮高亮 + 末行去双底线；
- * - 依据解析期 `columnKinds` 自动防挤压（紧凑列不折行、标签列保底宽、叙述列舒展换行）；
- * - 按行 memo 跳过流式表格中已完成行的重渲染，横向溢出启用 `scroll-visible`。
+ * - 采用 `table-fixed` + `<colgroup>` 比例列宽，限制单列上限并自动换行，避免超长单元格拖出无限横向滚动；
+ * - 紧凑列保留 `whitespace-nowrap` 防单字竖排挤压，窄屏或多列宽表仅做受控横向滚动（`scroll-visible`）；
+ * - 按行 memo 跳过流式表格中已完成行的重渲染。
  */
 export const MarkdownTable: React.FC<MarkdownTableProps> = React.memo(
-  ({ blockKey, rows, alignments, columnKinds, art, enterClass = '' }) => {
+  ({ blockKey, rows, alignments, columnKinds, tableLayout, art, enterClass = '' }) => {
     const [header, ...body] = rows;
+    const colCount = header?.length ?? 0;
+    const widthPercents =
+      tableLayout !== undefined && tableLayout.widthPercents.length === colCount
+        ? tableLayout.widthPercents
+        : colCount > 0
+          ? Array<number>(colCount).fill(Math.round((100 / colCount) * 100) / 100)
+          : [];
+    const minWidthPx = tableLayout?.minWidthPx ?? 0;
+
     return (
       <div
         className={`my-4 rounded-md hairline border-border bg-surface shadow-card overflow-hidden ${enterClass}`}
       >
-        <div className="overflow-x-auto scroll-visible">
-          <table className="w-full border-collapse text-row">
+        <div className="overflow-x-auto scroll-visible overscroll-x-contain [touch-action:pan-x_pan-y]">
+          <table
+            className="w-full table-fixed border-collapse text-row"
+            style={minWidthPx > 0 ? { minWidth: `${minWidthPx}px` } : undefined}
+          >
+            {widthPercents.length > 0 && (
+              <colgroup>
+                {widthPercents.map((pct, colIndex) => (
+                  <col key={`${blockKey}:col:${colIndex}`} style={{ width: `${pct}%` }} />
+                ))}
+              </colgroup>
+            )}
             <thead className="bg-surface-sunken/80">
               <tr>
                 {(header ?? []).map((cell, cellIndex) => (
                   <th
                     key={`${blockKey}:h:${cellIndex}`}
-                    className={`px-3.5 py-2 text-meta font-semibold text-text-primary whitespace-nowrap hairline-b border-border-strong ${alignClassOf(
+                    className={`px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-meta font-semibold text-text-primary align-top hairline-b border-border-strong ${alignClassOf(
                       alignments?.[cellIndex],
-                    )}`}
+                    )} ${headerWrapClassOf(columnKinds?.[cellIndex])}`}
                   >
                     {renderInline(cell, `${blockKey}:h:${cellIndex}`, art)}
                   </th>

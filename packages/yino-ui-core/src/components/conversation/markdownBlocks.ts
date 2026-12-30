@@ -18,6 +18,14 @@ export type TableAlign = 'left' | 'center' | 'right';
 export type TableColumnKind = 'compact' | 'label' | 'prose';
 export type CalloutTone = 'note' | 'tip' | 'important' | 'warning' | 'caution';
 
+export interface TableColumnLayout {
+  kinds: TableColumnKind[];
+  /** 每列占表宽的百分比（总和为 100），写入 `<colgroup><col style={{ width }} />`。 */
+  widthPercents: number[];
+  /** 表格整体最小宽度（像素）：窄屏或列数过多时触发受控横向滚动，避免列被压扁。 */
+  minWidthPx: number;
+}
+
 export interface Block {
   kind: 'paragraph' | 'heading' | 'list' | 'quote' | 'code' | 'table' | 'divider' | 'media';
   /** 当前块的源文本切片，流式期间未变化的块据此跳过重渲染。 */
@@ -30,6 +38,7 @@ export interface Block {
   rows?: string[][];
   alignments?: TableAlign[];
   columnKinds?: TableColumnKind[];
+  tableLayout?: TableColumnLayout;
   taskChecks?: boolean[];
   closed?: boolean;
   depths?: number[];
@@ -65,14 +74,31 @@ function estimateDisplayWidth(cell: string): number {
   return width;
 }
 
-/** 按列内容长度分类表格列宽角色，避免短状态列被挤成单字竖排。 */
-export function classifyTableColumns(rows: readonly (readonly string[])[]): TableColumnKind[] {
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * 计算固定布局（`table-layout: fixed`）表格的列分类、百分比列宽与受控最小表宽。
+ * 单列超长文本只会限制在自身列宽内自动换行，不会把整张表撑出无限横向滚动。
+ */
+export function computeTableLayout(rows: readonly (readonly string[])[]): TableColumnLayout {
   const header = rows[0] ?? [];
   const colCount = header.length;
+  if (colCount === 0) return { kinds: [], widthPercents: [], minWidthPx: 0 };
+
   const bodyRows = rows.slice(1, 1 + COLUMN_SAMPLE_LIMIT);
   const kinds: TableColumnKind[] = [];
+  const minPx: number[] = [];
+  const prefPx: number[] = [];
+  const CHAR_PX = 7.2;
+  const CELL_PAD_PX = 26;
+  const proseMin = colCount >= 6 ? 116 : colCount >= 4 ? 124 : 132;
+  const proseMax = colCount <= 2 ? 480 : colCount <= 5 ? 320 : 260;
+
   for (let col = 0; col < colCount; col += 1) {
     const headerWidth = estimateDisplayWidth(header[col] ?? '');
+    const widths: number[] = [];
     let maxBodyWidth = 0;
     let totalBodyWidth = 0;
     let maxTokenLen = 0;
@@ -80,6 +106,7 @@ export function classifyTableColumns(rows: readonly (readonly string[])[]): Tabl
     for (const row of bodyRows) {
       const value = row[col] ?? '';
       const width = estimateDisplayWidth(value);
+      widths.push(width);
       if (width > maxBodyWidth) maxBodyWidth = width;
       totalBodyWidth += width;
       if (width > 0) nonEmpty += 1;
@@ -89,17 +116,87 @@ export function classifyTableColumns(rows: readonly (readonly string[])[]): Tabl
       }
     }
     const avgBodyWidth = nonEmpty > 0 ? totalBodyWidth / nonEmpty : 0;
+    const sortedWidths = [...widths].sort((a, b) => a - b);
+    const p85BodyWidth =
+      sortedWidths.length > 0
+        ? sortedWidths[Math.min(sortedWidths.length - 1, Math.floor(sortedWidths.length * 0.85))]
+        : 0;
+
+    let kind: TableColumnKind;
     if (bodyRows.length === 0) {
-      kinds.push(headerWidth <= 8 ? 'label' : 'prose');
+      kind = headerWidth <= 8 ? 'label' : 'prose';
     } else if (headerWidth <= 8 && maxBodyWidth <= 12 && maxTokenLen <= 14) {
-      kinds.push('compact');
+      kind = 'compact';
     } else if (headerWidth <= 16 && maxBodyWidth <= 24 && avgBodyWidth <= 20) {
-      kinds.push('label');
+      kind = 'label';
     } else {
-      kinds.push('prose');
+      kind = 'prose';
+    }
+    kinds.push(kind);
+
+    if (kind === 'compact') {
+      const px = clamp(Math.ceil(Math.max(headerWidth, maxBodyWidth) * CHAR_PX + 28), 52, 108);
+      minPx.push(px);
+      prefPx.push(px);
+    } else if (kind === 'label') {
+      const minW = clamp(Math.ceil(Math.max(headerWidth, Math.min(maxBodyWidth, 14)) * CHAR_PX + CELL_PAD_PX), 76, 128);
+      const prefW = clamp(Math.ceil(Math.max(headerWidth, Math.min(maxBodyWidth, 22)) * CHAR_PX + CELL_PAD_PX), minW, 172);
+      minPx.push(minW);
+      prefPx.push(prefW);
+    } else {
+      const targetCh = Math.max(Math.min(headerWidth, 24), p85BodyWidth, Math.min(maxBodyWidth, 40));
+      const prefW = clamp(Math.ceil(targetCh * CHAR_PX + CELL_PAD_PX), proseMin, proseMax);
+      minPx.push(proseMin);
+      prefPx.push(prefW);
     }
   }
-  return kinds;
+
+  if (colCount === 1) {
+    return { kinds, widthPercents: [100], minWidthPx: 0 };
+  }
+
+  const totalMinPx = minPx.reduce((sum, w) => sum + w, 0);
+  const refWidth = Math.max(720, totalMinPx);
+  const allocated = [...minPx];
+  const spare = refWidth - totalMinPx;
+  if (spare > 0) {
+    const grows = prefPx.map((p, i) => Math.max(0, p - minPx[i]));
+    const sumGrow = grows.reduce((sum, g) => sum + g, 0);
+    const firstPass = Math.min(spare, sumGrow);
+    if (firstPass > 0 && sumGrow > 0) {
+      for (let i = 0; i < colCount; i += 1) {
+        allocated[i] += (firstPass * grows[i]) / sumGrow;
+      }
+    }
+    const rem = spare - firstPass;
+    if (rem > 0) {
+      const weights = kinds.map((kind, i) =>
+        kind === 'prose' ? prefPx[i] * 3 : kind === 'label' ? prefPx[i] : prefPx[i] * 0.25,
+      );
+      const sumWeights = weights.reduce((sum, w) => sum + w, 0);
+      if (sumWeights > 0) {
+        for (let i = 0; i < colCount; i += 1) {
+          allocated[i] += (rem * weights[i]) / sumWeights;
+        }
+      }
+    }
+  }
+
+  const totalW = allocated.reduce((sum, w) => sum + w, 0);
+  const widthPercents = allocated.map((w) => Math.round((w / totalW) * 10000) / 100);
+  const prefixSum = widthPercents.slice(0, -1).reduce((sum, p) => sum + p, 0);
+  widthPercents[colCount - 1] = Math.round((100 - prefixSum) * 100) / 100;
+
+  return {
+    kinds,
+    widthPercents,
+    minWidthPx: Math.round(totalMinPx),
+  };
+}
+
+/** 按列内容长度分类表格列宽角色，避免短状态列被挤成单字竖排。 */
+export function classifyTableColumns(rows: readonly (readonly string[])[]): TableColumnKind[] {
+  return computeTableLayout(rows).kinds;
 }
 
 /** 解析表格分隔行的列对齐方式。 */
@@ -310,11 +407,13 @@ export function parseMarkdownBlocks(source: string): Block[] {
       }
       index -= 1;
       const rows = normalizeTableRows(rawRows);
+      const tableLayout = computeTableLayout(rows);
       blocks.push({
         kind: 'table',
         rows,
         alignments,
-        columnKinds: classifyTableColumns(rows),
+        columnKinds: tableLayout.kinds,
+        tableLayout,
         text: '',
         raw: lines.slice(start, index + 1).join('\n'),
       });

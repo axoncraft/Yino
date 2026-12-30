@@ -27,7 +27,7 @@ import {
  */
 
 const IMAGE_BLOCK_HINT = /^\s*!\[[^\]]*\]\([^)]+\)\s*$/;
-const LIST_INDENT_PX = 18;
+const LIST_INDENT_PX = 16;
 
 const CALLOUT_STYLE: Record<CalloutTone, { border: string; label: string; text: string }> = {
   note: { border: 'border-text-link', label: '说明', text: 'text-text-link' },
@@ -92,7 +92,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
               : level === 4
                 ? 'mt-4 mb-1.5 first:mt-0 text-content font-semibold text-text-primary'
                 : 'mt-3.5 mb-1 first:mt-0 text-row font-semibold text-text-secondary';
-      return <Tag className={`${style} ${enterClass}`}>{render(block.text, blockKey)}</Tag>;
+      return <Tag className={`${style} break-words [overflow-wrap:anywhere] ${enterClass}`}>{render(block.text, blockKey)}</Tag>;
     }
     if (block.kind === 'quote') {
       const callout = block.callout !== undefined ? CALLOUT_STYLE[block.callout] : null;
@@ -109,7 +109,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
             </div>
           )}
           {paragraphs.map((paragraph, pIndex) => (
-            <p key={`${blockKey}:${pIndex}`} className="whitespace-pre-wrap break-words">
+            <p key={`${blockKey}:${pIndex}`} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
               {render(paragraph, `${blockKey}:${pIndex}`)}
             </p>
           ))}
@@ -140,7 +140,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
       const ListTag = block.ordered === true ? 'ol' : 'ul';
       return (
         <ListTag
-          className={`my-3.5 first:mt-0 last:mb-0 pl-6 space-y-1.5 marker:text-text-tertiary marker:tabular-nums ${
+          className={`my-3.5 first:mt-0 last:mb-0 pl-5 sm:pl-6 space-y-1.5 marker:text-text-tertiary marker:tabular-nums ${
             block.ordered === true ? 'list-decimal' : 'list-disc'
           } ${enterClass}`}
         >
@@ -186,7 +186,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
                 ) : isImageOnlyItem(item) ? (
                   <div className="min-w-0">{render(item, `${blockKey}:${itemIndex}`)}</div>
                 ) : (
-                  <span className="min-w-0">{render(item, `${blockKey}:${itemIndex}`)}</span>
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{render(item, `${blockKey}:${itemIndex}`)}</span>
                 )}
               </li>
             );
@@ -201,6 +201,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
           rows={block.rows ?? []}
           alignments={block.alignments}
           columnKinds={block.columnKinds}
+          tableLayout={block.tableLayout}
           art={tableArt}
           enterClass={enterClass}
         />
@@ -232,7 +233,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
       );
     }
     return (
-      <p className={`my-3 first:mt-0 last:mb-0 whitespace-pre-wrap break-words ${enterClass}`}>
+      <p className={`my-3 first:mt-0 last:mb-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${enterClass}`}>
         {render(block.text, blockKey)}
       </p>
     );
@@ -277,7 +278,7 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = React
     const tableArt = React.useMemo<MarkdownArt>(() => ({ ...art, inTable: true }), [art]);
 
     return (
-      <div className="text-content text-text-prose">
+      <div className="min-w-0 text-content text-text-prose">
         {blocks.map((block, index) => {
           const blockKey = `block:${index}`;
           const enterClass = streaming && index >= baselineCountRef.current ? 'stream-block-in' : '';

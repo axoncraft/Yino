@@ -278,8 +278,8 @@ export const RecentRequests: React.FC<{
             ))}
           </div>
         ) : (
-          <div className="overflow-x-auto scroll-visible">
-            <table className="w-full min-w-max border-collapse">
+          <div className="overflow-x-auto scroll-visible overscroll-x-contain [touch-action:pan-x_pan-y]">
+            <table className="w-full min-w-[980px] table-fixed border-collapse">
               <thead>
                 <tr className="hairline-b border-border-hairline">
                   {COLUMNS.map((column) => (

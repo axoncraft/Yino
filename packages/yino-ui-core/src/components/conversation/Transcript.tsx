@@ -151,7 +151,7 @@ const UserBubble: React.FC<{
       {text.trim().length > 0 && (
         <div
           data-copyable=""
-          className="max-w-[75%] px-4 py-2.5 bg-bubble hairline border-border-hairline shadow-card text-content text-text-primary whitespace-pre-wrap break-words"
+          className={`${mobile ? 'max-w-[85%]' : 'max-w-[75%]'} px-4 py-2.5 bg-bubble hairline border-border-hairline shadow-card text-content text-text-primary whitespace-pre-wrap break-words [overflow-wrap:anywhere]`}
           style={{ borderRadius: BUBBLE_RADIUS }}
         >
           {/* 叫技能的 `/name` 在这里也点亮，网页地址收敛成一枚可打开的链接芯片。 */}
@@ -285,7 +285,7 @@ const ReasoningBlock: React.FC<{ text: string; done: boolean; durationMs: number
             onScroll={followLatest}
             className="max-h-[320px] overflow-y-auto scroll-visible border-l-[1.5px] border-border-strong pl-3.5 pr-2 py-0.5"
           >
-            <p className="text-row-loose text-text-secondary whitespace-pre-wrap break-words">
+            <p className="text-row-loose text-text-secondary whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
               {compactReasoningText(text)}
             </p>
           </div>

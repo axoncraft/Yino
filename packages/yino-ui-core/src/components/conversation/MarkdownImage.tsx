@@ -418,7 +418,7 @@ export const ImagePathChip: React.FC<{
                 onOpen(path);
               }
         }
-        className={`text-text-link font-medium${onOpen === undefined ? '' : ' cursor-pointer hover:underline'}`}
+        className={`break-words [overflow-wrap:anywhere] text-text-link font-medium${onOpen === undefined ? '' : ' cursor-pointer hover:underline'}`}
       >
         {children}
       </span>

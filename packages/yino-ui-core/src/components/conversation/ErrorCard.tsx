@@ -78,15 +78,15 @@ export const ErrorCard: React.FC<{
               ))}
           </div>
           {reason.length > 0 && (
-            <p className="mt-1 mb-0 text-row-loose text-text-secondary break-words">{reason}</p>
+            <p className="mt-1 mb-0 text-row-loose text-text-secondary break-words [overflow-wrap:anywhere]">{reason}</p>
           )}
           {hint.length > 0 && (
-            <p className="mt-1 mb-0 text-row-loose text-text-tertiary">{hint}</p>
+            <p className="mt-1 mb-0 text-row-loose text-text-tertiary break-words [overflow-wrap:anywhere]">{hint}</p>
           )}
           {metaParts.length > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-code text-text-tertiary">
               {metaParts.map((part) => (
-                <span key={part}>{part}</span>
+                <span key={part} className="break-words [overflow-wrap:anywhere]">{part}</span>
               ))}
             </div>
           )}
@@ -117,7 +117,7 @@ export const ErrorCard: React.FC<{
           </div>
           {open && raw.length > 0 && (
             <pre
-              className={`mt-1 mb-0 px-2 py-1.5 rounded-sm bg-surface-sunken hairline border-border-hairline ${mobile ? 'max-h-[160px]' : 'max-h-[240px]'} overflow-auto overscroll-contain font-mono text-code text-text-secondary whitespace-pre-wrap break-words`}
+              className={`mt-1 mb-0 px-2 py-1.5 rounded-sm bg-surface-sunken hairline border-border-hairline ${mobile ? 'max-h-[160px]' : 'max-h-[240px]'} overflow-auto overscroll-contain font-mono text-code text-text-secondary whitespace-pre-wrap break-words [overflow-wrap:anywhere]`}
             >
               {raw}
             </pre>

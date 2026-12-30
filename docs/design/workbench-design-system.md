@@ -345,11 +345,11 @@
 - 标题：语义化 `h1` 至 `h6`，遵循 `ui-constraints.md` §3.2 字重阶梯（`h1`/`h2`/`h3` 700，`h4`/`h5`/`h6` 600）；一级与二级上 24px 下 12px，三级上 16px 下 8px，首元素顶部归零。
 - 列表：整体上下间隙 14px；单项之间 6px；左缩进 24px，有序编号取 `tabular-nums`；任务列表支持全未勾选（`- [ ]`）场景并正确呈现空复选框。
 - 引用块与提示块：左边框 3px 实线（普通引用取 `--color-border-selected`），内衬 `10px 14px 10px 16px`，背景用 `--color-surface-sunken` 柔和底并右侧倒角；支持 GitHub 风格提示块（`[!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]`），仅复用既有语义令牌区分边框与标题色。
-- 行内代码与链接：行内代码保持无框柔底胶囊，表格内追加柔和发丝描边以区分隔行底色；统一开启 `box-decoration-break: clone` 与 `text-autospace: no-autospace`，表格内短无空格参数/标识（`<= 32` 字符）启用 `whitespace-nowrap` 防止在连字符处错误折行。链接使用柔和下划线（`underline-offset: 3px`），悬停加深。
+- 行内代码与链接：行内代码保持无框柔底胶囊，表格内追加柔和发丝描边以区分隔行底色；统一开启 `box-decoration-break: clone` 与 `text-autospace: no-autospace`，仅表格内短无空格参数/标识（`<= 14` 字符）启用 `whitespace-nowrap` 防止在连字符处错误折行，更长片段在列宽内自动换行。链接使用柔和下划线（`underline-offset: 3px`），悬停加深。
 
 **代码块**：顶栏高 36px，左侧显示语言名，右侧一键复制；容器圆角 12px，内边距 16px；非紧凑态启用 `scroll-visible` 横向平滑滚动，`<code>` 启用 `block min-w-max` 与 `text-autospace: no-autospace` 保持列对齐。
 
-**表格**：外层包裹独立卡片容器（`rounded-md hairline border-border bg-surface shadow-card overflow-hidden`），内部启用 `overflow-x-auto scroll-visible` 横向滑动。表头铺下沉底色（`bg-surface-sunken/80`）、`text-meta font-semibold whitespace-nowrap` 与底部分割线；表体行支持柔和隔行底色、悬浮高亮（`hover:bg-row-hover`）并消除末行双底线。解析期根据列展示宽度自动区分紧凑列（`compact`，`whitespace-nowrap` 防单字竖排挤压）、标签列（`label`，`min-w-[96px] font-medium text-text-primary`）与叙述列（`prose`，`min-w-[200px] break-words`），同时完整支持左/中/右对齐（右对齐带 `tabular-nums`）以及转义竖线与行内代码内竖线。
+**表格**：外层包裹独立卡片容器（`rounded-md hairline border-border bg-surface shadow-card overflow-hidden`），内部启用 `overflow-x-auto scroll-visible overscroll-x-contain [touch-action:pan-x_pan-y]` 横向滑动（移动端收紧单元格内边距至 `px-2.5 py-2`）。采用 `table-layout: fixed` 搭配解析期比例 `<colgroup>`（`computeTableLayout`）与有界 `minWidth`：表头铺下沉底色（`bg-surface-sunken/80`）、`text-meta font-semibold` 与底部分割线；表体行支持柔和隔行底色、悬浮高亮（`hover:bg-row-hover`）并消除末行双底线。紧凑列（`compact`）保底宽（`52..108px`）且 `whitespace-nowrap` 防单字竖排挤压；标签列（`label`）与叙述列（`prose`）限制上限宽度并在 `<th>` 与 `<td>` 上启用 `break-words [overflow-wrap:anywhere]` 自动多行换行，避免单列超长内容把整张表撑出无限横向滚动。完整支持左/中/右对齐（右对齐带 `tabular-nums`）以及转义竖线与行内代码内竖线。
 
 ---
 

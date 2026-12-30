@@ -188,7 +188,7 @@ export const CompanionMicroChat: React.FC<CompanionMicroChatProps> = ({
           data-allow-native-menu
           className={`${
             fillHeight ? 'flex-1 min-h-0' : 'max-h-[260px]'
-          } overflow-y-auto scroll-visible pr-0.5 select-text`}
+          } overflow-y-auto overflow-x-hidden scroll-visible pr-0.5 select-text`}
         >
           <div ref={contentRef} className="space-y-2.5">
             {hasEarlier && (
@@ -222,7 +222,7 @@ export const CompanionMicroChat: React.FC<CompanionMicroChatProps> = ({
                         </div>
                       )}
                       {turn.userText.trim().length > 0 && (
-                        <div className="max-w-[88%] rounded-[12px] bg-bubble px-2.5 py-1.5 text-meta text-text-primary leading-[18px] whitespace-pre-wrap break-words">
+                        <div className="max-w-[88%] rounded-[12px] bg-bubble px-2.5 py-1.5 text-meta text-text-primary leading-[18px] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                           <UserText text={turn.userText} />
                         </div>
                       )}
@@ -230,8 +230,8 @@ export const CompanionMicroChat: React.FC<CompanionMicroChatProps> = ({
                   )}
 
                   {turn.assistantText.trim().length > 0 && (
-                    <div className="rounded-sm bg-surface hairline border-border-hairline px-2.5 py-2 space-y-1.5">
-                      <div className="text-meta text-text-prose leading-[20px] break-words">
+                    <div className="min-w-0 rounded-sm bg-surface hairline border-border-hairline px-2.5 py-2 space-y-1.5">
+                      <div className="min-w-0 text-meta text-text-prose leading-[20px] break-words [overflow-wrap:anywhere]">
                         <Markdown source={turn.assistantText} streaming={turn.streaming} />
                       </div>
                       {isLatest && !turn.streaming && (
