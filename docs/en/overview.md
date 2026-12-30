@@ -1,18 +1,18 @@
 # System Overview
 
-Yino is a **cross-platform personal agent** for individuals and engineering creators, built around *Knowing Your Intent, Delivering Your Outcome*. It lives in your workspace and cadence, sharing one session history, memory, and skill set across the desktop workbench, phone and tablet, full-screen terminal, and CLI, while deepening its understanding on every interaction.
+Yino is a **cross-platform personal agent** for individuals and engineering creators, built around *Knowing Your Intent, Delivering Your Outcome*. It lives in your workspace and cadence, sharing one session history, memory, and skill set across the desktop workbench, phone and tablet, full-screen terminal, CLI, and external event webhooks, while deepening its understanding on every interaction.
 
 This page describes product capabilities and boundaries only. For step-by-step instructions, see the documentation links at the end.
 
 ---
 
-## 1. Four forms
+## 1. Five forms
 
 <p align="center">
   <img src="../images/yino-promo-cross-platform.jpg" alt="Yino cross-platform workbench" width="880">
 </p>
 
-One runtime powers four interfaces with the same capabilities and different entry points:
+One runtime powers five interfaces with the same capabilities and different entry points:
 
 | Form | Best for | Typical scenarios |
 | --- | --- | --- |
@@ -20,6 +20,7 @@ One runtime powers four interfaces with the same capabilities and different entr
 | Yino Mobile | Checking in and following up anywhere | QR pairing to a remote gateway, streaming reads, dual-brain voice, image sharing, question responses |
 | Terminal TUI | Continuous work in a terminal | Full-screen conversation, session hotkeys, live status bar readouts |
 | CLI | Scripts, automation, one-off tasks | One-shot runs, headless calls, integration into existing pipelines |
+| External Events (Webhook) | IM bots, monitoring alerts, and business systems | Unified ingestion, deduplication, workspace routing, and asynchronous background handling |
 
 These are not separate products: a round started on desktop or mobile can be followed up in the terminal within the same session. Session ownership is explicit (desktop and mobile session lists, TUI `/sessions`, CLI `--session`); the runtime never guesses for you. Mobile does not run model inference on the device; it connects remotely through the gateway. Desktop and mobile can be online simultaneously and see the same session state.
 
