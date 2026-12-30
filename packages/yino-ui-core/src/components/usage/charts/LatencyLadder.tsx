@@ -43,7 +43,6 @@ export const LatencyLadder: React.FC<{ percentiles: UsagePercentiles | null }> =
       }
       empty={!hasObservation ? '这一周期还没有可用的延迟观测' : undefined}
       emptyHeight={180}
-      footnote="分位由网关在服务端按下限样本量计算；没有观测的分位如实写「无观测」，不补零"
     >
       <div className="space-y-1.5 min-h-[180px]">
         {rows.map((row) => (

@@ -4,6 +4,7 @@ import { createTauriHostBridge, registerHostBridge } from '@yino/ui-core/hostBri
 import { syncThemeFromBackend } from '@yino/ui-core/theme';
 import { App } from './App';
 import { CompanionIslandApp } from './island/CompanionIslandApp';
+import { TrayMenuApp } from './tray/TrayMenuApp';
 import { TextSelectionMenuHost } from './components/ui/TextSelectionMenuHost';
 import './tokens.css';
 
@@ -12,11 +13,16 @@ if (tauriBridge !== null) {
   registerHostBridge(tauriBridge);
 }
 
-const isIslandSurface =
-  typeof window !== 'undefined' &&
-  new URLSearchParams(window.location.search).get('surface') === 'island';
+const surfaceParam =
+  typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('surface')
+    : null;
+const isIslandSurface = surfaceParam === 'island';
+const isTrayMenuSurface = surfaceParam === 'tray-menu';
 if (isIslandSurface) {
   document.documentElement.dataset.surface = 'island';
+} else if (isTrayMenuSurface) {
+  document.documentElement.dataset.surface = 'tray-menu';
 }
 
 /*
@@ -36,7 +42,9 @@ void syncThemeFromBackend();
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    {isIslandSurface ? (
+    {isTrayMenuSurface ? (
+      <TrayMenuApp />
+    ) : isIslandSurface ? (
       <>
         <CompanionIslandApp />
         <TextSelectionMenuHost />

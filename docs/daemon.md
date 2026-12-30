@@ -60,7 +60,7 @@ yino daemon health      读取当前健康快照
 | --- | --- |
 | `POST /gateway/v1/events` | 通用信封，由报文声明来源渠道 |
 | `POST /gateway/v1/events/{provider}` | 发送方已完成归一化，报文体即约定结构 |
-| `POST /gateway/v1/events/{provider}/raw` | 发送方原样投递，由 Axel 侧的解析脚本归一化 |
+| `POST /gateway/v1/events/{provider}/raw` | 发送方原样投递，由 Yino 侧的解析脚本归一化 |
 
 凭据有两种通道，命中任意一种即通过：`Authorization: Bearer <token>` 请求头，或 URL 查询串 `?api_token=<token>`。查询串通道是为只能填 URL 的发送方准备的（典型是 Jira Server 的 WebHook 配置界面）；由于 token 会出现在 URL 里，它只应在受信内网或反向代理之后使用，并避免在中间层记录完整 URL。密钥管理接口只认请求头，不接受查询串。
 

@@ -8,7 +8,7 @@ Thank you for your interest in Yino. Yino is a personal agent and multi-device c
 
 ## 1. Architecture and crate layout
 
-Yino is a Cargo Workspace built on Rust 2024 Edition with 41 `yino-*` crates. It follows **Onion Architecture**: the core domain crate `yino-domain` depends on no CLI, TUI, provider, database, async runtime, or filesystem infrastructure. Boundaries are enforced by Cargo manifests and an architecture gate.
+Yino is a Cargo Workspace built on Rust 2024 Edition with 48 `yino-*` crates. It follows **Onion Architecture**: the core domain crate `yino-domain` depends on no CLI, TUI, provider, database, async runtime, or filesystem infrastructure. Boundaries are enforced by Cargo manifests and an architecture gate.
 
 Layers from outside in (the authoritative list is `[workspace].members` in the root `Cargo.toml`):
 
@@ -16,19 +16,22 @@ Layers from outside in (the authoritative list is `[workspace].members` in the r
 Entry and host layer
   yino-cli                 CLI parsing, subcommand orchestration, multi-form entry
   yino-desktop             Cross-platform desktop workbench on Tauri 2
+  yino-mobile              Android / iOS remote client host on Tauri 2
+  yino-client-core         Pure Rust client core shared by desktop and mobile
   yino-tui-runtime         Full-screen terminal interaction on Ratatui
   yino-launcher            Stable entry point and immutable version tree switching
   yino-daemon              Background host, gateway, and exclusive scheduling
+  yino-relay               Stateless tunnel relay and signaling server
+  yino-push-relay          Stateless mobile offline push forwarding relay
 
 Application and runtime layer
   yino-agent-runtime       Agent loop, tool dispatch, subagent delegation
   yino-session-runtime     Session runtime engine and state distribution
   yino-session             Interaction, Goal, Turn persistence and domain services
   yino-eventlog            Framed, compressed session event log
-  yino-memory              Authoritative memory storage and schema
-  yino-memory-read         Memory recall and retrieval projection
-  yino-memory-write        Memory admission and explicit writes
-  yino-memory-ops          Memory governance and self-healing pipeline
+  yino-memory              Markdown-card memory storage, indexing, search, and governance
+  yino-memory-mmap         Safe read-only memory-mapped host
+  yino-memory-simd         Cross-platform vector distance kernels (AVX2 / NEON / scalar)
   yino-apply               File edit application and safety auditing
   yino-output-filter       Tool output filtering and token savings
   yino-patch-model         Patch data model and pure computation
@@ -46,6 +49,10 @@ Integration adapters
   yino-provider-transport  Provider HTTP/WebSocket transport and streaming
   yino-rustls-provider     Process-wide Rustls TLS certificate provider
   yino-mcp-runtime         External MCP client adapter and tool registration
+  yino-tunnel-protocol     Zero-config tunnel Noise_IK encryption and multiplexing protocol
+  yino-tunnel-host         Daemon-side tunnel host adapter
+  yino-proxy               Runtime environment and system proxy discovery
+  yino-geolocation         Cross-platform location capture and Amap/Tencent reverse geocoding
   yino-voice / yino-voice-bridge / yino-voice-protocol
                            Voice domain models, bridge state machine, frame protocol
 

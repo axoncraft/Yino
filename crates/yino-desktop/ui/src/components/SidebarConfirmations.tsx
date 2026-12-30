@@ -2,14 +2,14 @@ import React from 'react';
 import type { SessionItem, WorkspaceItem } from '@yino/ui-core/types';
 import type { SessionRuntimeFacts } from '@yino/ui-core/conversation/runtimeFacts';
 import { Text } from '@yino/ui-core/components/ui/surfaces';
-import { Dialog } from '@yino/ui-core/components/ui/overlays';
+import { ConfirmDialog } from '@yino/ui-core/components/ui/ConfirmDialog';
+import { TrashIcon } from '@yino/ui-core/icons';
 
 /*
  * 侧栏的两个二次确认：归档正在运行的会话、移除一个工作区。
  *
  * 两个确认都把「按下之后会发生什么、不会发生什么」写在同一屏里：
- * 归档不停任务、移除不动磁盘文件。这类事实放在列表行里说不清，
- * 放在弹窗正文里一次说完，因此这里不与侧栏的其它状态共享任何文案。
+ * 归档不停任务、移除不动磁盘文件。统一走主题化的 `ConfirmDialog`。
  */
 
 export interface ArchiveSessionDialogProps {
@@ -31,28 +31,20 @@ export const ArchiveSessionDialog: React.FC<ArchiveSessionDialogProps> = ({
   onClose,
   onConfirm,
 }) => (
-  <Dialog
+  <ConfirmDialog
     open={session !== null}
-    onClose={() => {
-      if (!stopping) onClose();
-    }}
+    onClose={onClose}
+    onConfirm={onConfirm}
     title="归档正在运行的会话？"
-    primary={{
-      label: stopping ? '正在停止' : '停止并归档',
-      busy: stopping,
-      onClick: onConfirm,
-    }}
-    secondary={{
-      label: '取消',
-      disabled: stopping,
-      onClick: onClose,
-    }}
+    tone="warning"
+    description="这个会话正在运行，归档不会让它自己停下来："
+    confirmLabel="停止并归档"
+    busyLabel="正在停止"
+    cancelLabel="取消"
+    busy={stopping}
     hint={session?.title ?? ''}
   >
-    <Text size="meta" className="block">
-      这个会话正在运行，归档不会让它自己停下来：
-    </Text>
-    <ul className="mt-2 space-y-1">
+    <ul className="space-y-1">
       {runtime?.turnRunning === true && (
         <li className="text-meta text-text-secondary">主轮仍在推进</li>
       )}
@@ -70,7 +62,7 @@ export const ArchiveSessionDialog: React.FC<ArchiveSessionDialogProps> = ({
     <Text size="meta" tone="tertiary" className="mt-2 block">
       确认后会先停止本轮及其派生的子任务，再把这个会话移出列表。
     </Text>
-  </Dialog>
+  </ConfirmDialog>
 );
 
 export interface RemoveWorkspaceDialogProps {
@@ -86,22 +78,6 @@ export interface RemoveWorkspaceDialogProps {
   onConfirm: () => void;
 }
 
-/** 构造桌面原生确认框与网页弹窗共用的移除工作区提示文案。 */
-export function removeWorkspaceConfirmMessage(
-  workspace: WorkspaceItem,
-  busy: boolean,
-  viewed: boolean,
-): string {
-  const lines = [
-    `只把「${workspace.name}」移出侧栏登记，磁盘上的文件一个都不动。`,
-    workspace.path,
-  ];
-  if (busy) lines.push('里面有会话正在运行，移除不会让它停下来。');
-  if (viewed) lines.push('你正在看它下面的会话，移除后回到首屏。');
-  lines.push('想再看到它时，用侧栏的「添加工作区」重新选中同一个目录即可。');
-  return lines.join('\n');
-}
-
 /** 移除工作区：只是取消登记，磁盘上的文件一个都不动。 */
 export const RemoveWorkspaceDialog: React.FC<RemoveWorkspaceDialogProps> = ({
   workspace,
@@ -111,33 +87,28 @@ export const RemoveWorkspaceDialog: React.FC<RemoveWorkspaceDialogProps> = ({
   onClose,
   onConfirm,
 }) => (
-  <Dialog
+  <ConfirmDialog
     open={workspace !== null}
-    onClose={() => {
-      if (!removing) onClose();
-    }}
+    onClose={onClose}
+    onConfirm={onConfirm}
     title="移除工作区？"
-    primary={{
-      label: removing ? '正在移除' : '移除',
-      busy: removing,
-      onClick: onConfirm,
-    }}
-    secondary={{
-      label: '取消',
-      disabled: removing,
-      onClick: onClose,
-    }}
-    hint={workspace?.path ?? ''}
+    tone={busy ? 'warning' : 'danger'}
+    icon={busy ? undefined : <TrashIcon size={16} />}
+    description={`只把「${workspace?.name ?? ''}」移出侧栏登记，磁盘上的文件一个都不动。`}
+    subject={workspace?.path ?? null}
+    confirmLabel="移除"
+    busyLabel="正在移除"
+    cancelLabel="取消"
+    busy={removing}
   >
-    <Text size="meta" className="block">
-      只把 {workspace?.name ?? ''} 移出侧栏登记，磁盘上的文件一个都不动。
-    </Text>
-    <ul className="mt-2 space-y-1">
-      {busy && <li className="text-meta text-gold-ink">里面有会话正在运行，移除不会让它停下来</li>}
-      {viewed && <li className="text-meta text-text-secondary">你正在看它下面的会话，移除后回到首屏</li>}
-    </ul>
+    {(busy || viewed) && (
+      <ul className="space-y-1">
+        {busy && <li className="text-meta text-gold-ink">里面有会话正在运行，移除不会让它停下来</li>}
+        {viewed && <li className="text-meta text-text-secondary">你正在看它下面的会话，移除后回到首屏</li>}
+      </ul>
+    )}
     <Text size="meta" tone="tertiary" className="mt-2 block">
       想再看到它时，用侧栏的「添加工作区」重新选中同一个目录即可。
     </Text>
-  </Dialog>
+  </ConfirmDialog>
 );

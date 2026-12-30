@@ -20,10 +20,12 @@ export interface ComposerStatusCellProps
   glyph: React.ReactNode;
   /** 中间内容区：主文案、等宽读数与弹性说明。 */
   children: React.ReactNode;
-  /** 右端提示，例如 `按 ESC 中断`、`Esc 关闭`；不给则不占位。 */
-  hint?: string;
+  /** 右端提示，例如结构化 `Esc` 键帽提示；不给则不占位。 */
+  hint?: React.ReactNode;
   /** 底边的不确定进度光泽；只有工作状态条需要。 */
   sweeping?: boolean;
+  /** 移动端更紧凑的水平内边距与间距。 */
+  mobile?: boolean;
   /** 外边距与必要的排布差异；间距由调用方给，外壳不自带，避免同类工具类互相压。 */
   className?: string;
 }
@@ -33,16 +35,29 @@ export const ComposerStatusCell: React.FC<ComposerStatusCellProps> = ({
   children,
   hint,
   sweeping = false,
+  mobile = false,
   className = '',
   ...rest
 }) => (
   <div
-    className={`popover-up-in relative flex h-10 items-center gap-2 overflow-hidden rounded-md bg-surface px-2.5 shadow-panel hairline border-border ${className}`}
+    className={`working-cell popover-up-in relative flex min-h-10 items-center overflow-hidden rounded-[14px] bg-surface hairline border-border ${
+      mobile ? 'gap-2 px-2.5 py-1.5' : 'gap-2.5 px-3 py-1.5'
+    } ${className}`}
     {...rest}
   >
-    <span className="flex shrink-0 items-center gap-1.5">{glyph}</span>
-    <span className="flex min-w-0 flex-1 items-baseline gap-2">{children}</span>
-    {hint !== undefined && <span className="shrink-0 text-meta text-text-tertiary">{hint}</span>}
+    {sweeping && (
+      <span
+        aria-hidden="true"
+        className="working-cell-sheen pointer-events-none absolute inset-0"
+      />
+    )}
+    <span className="relative z-10 flex shrink-0 items-center gap-1.5">{glyph}</span>
+    <span className="relative z-10 flex min-w-0 flex-1 items-center gap-2">{children}</span>
+    {hint !== undefined && (
+      <span className="relative z-10 flex shrink-0 items-center text-meta text-text-tertiary">
+        {hint}
+      </span>
+    )}
     {sweeping && (
       <>
         <span
@@ -51,7 +66,7 @@ export const ComposerStatusCell: React.FC<ComposerStatusCellProps> = ({
         />
         <span
           aria-hidden="true"
-          className="working-sweep pointer-events-none absolute bottom-0 -left-1/3 h-[2px] w-1/3 rounded-full bg-text-primary/25"
+          className="working-sweep pointer-events-none absolute bottom-0 -left-[40%] h-[2px] w-[40%] rounded-full"
         />
       </>
     )}

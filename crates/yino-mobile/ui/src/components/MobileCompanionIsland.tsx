@@ -45,7 +45,7 @@ const EMPTY_TURN_PROGRESS: TurnProgressSnapshot = {
 };
 
 /**
- * 移动端「App 内随身微岛」。
+ * 移动端「应用内浮窗」。
  * 静息态彻底隐身（0px 占位、零外部高频订阅与定时器）；仅在活跃事实时按优先级在顶栏下方浮出。
  */
 export const MobileCompanionIsland: React.FC<MobileCompanionIslandProps> = React.memo(({

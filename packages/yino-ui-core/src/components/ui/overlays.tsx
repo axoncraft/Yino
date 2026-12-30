@@ -91,11 +91,13 @@ export const MenuItem: React.FC<MenuItemProps> = ({
     type="button"
     role="menuitem"
     onClick={onSelect}
-    className={`yino-menu-item ${ITEM} ${selected ? 'bg-active font-medium' : 'hover:bg-hover'} ${
+    className={`yino-menu-item ${ITEM} ${selected ? 'bg-active font-medium' : danger ? 'hover:bg-danger-soft' : 'hover:bg-hover'} ${
       danger ? 'text-danger' : 'text-text-primary'
     }`}
   >
-    {icon !== undefined && <span className="shrink-0 flex text-text-secondary">{icon}</span>}
+    {icon !== undefined && (
+      <span className={`shrink-0 flex ${danger ? 'text-danger' : 'text-text-secondary'}`}>{icon}</span>
+    )}
     <span className="flex-1 min-w-0 truncate">{children}</span>
     {hint !== undefined && (
       <span className="shrink-0 text-code text-text-tertiary font-mono">{hint}</span>
@@ -107,8 +109,8 @@ export const MenuItem: React.FC<MenuItemProps> = ({
 export interface DropdownProps {
   /** 触发区渲染函数，拿到展开状态与切换回调。 */
   trigger: (state: { open: boolean; toggle: () => void }) => React.ReactNode;
-  /** 菜单内容。 */
-  children: React.ReactNode;
+  /** 菜单内容；可传渲染函数以按需主动收起浮层。 */
+  children: React.ReactNode | ((api: { close: () => void }) => React.ReactNode);
   /** 对齐方式。 */
   align?: 'start' | 'end';
   /**
@@ -171,9 +173,15 @@ export const Dropdown: React.FC<DropdownProps> = ({
     focusableElements(ref.current)[0]?.focus({ preventScroll: true });
   }, [ref]);
 
+  // 仅在 open 真值翻转时通知外层：调用方传内联回调也不会在重渲染时误触发重置。
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const prevOpenRef = useRef(open);
   useEffect(() => {
-    onOpenChange?.(open);
-  }, [open, onOpenChange]);
+    if (prevOpenRef.current === open) return;
+    prevOpenRef.current = open;
+    onOpenChangeRef.current?.(open);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -227,6 +235,13 @@ export const Dropdown: React.FC<DropdownProps> = ({
       );
     };
     place();
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && menuRef.current !== null
+        ? new ResizeObserver(() => place())
+        : null;
+    if (resizeObserver !== null && menuRef.current !== null) {
+      resizeObserver.observe(menuRef.current);
+    }
     window.addEventListener('resize', place);
     window.visualViewport?.addEventListener('resize', place);
     // 滚动时关闭而不是跟随重排：契约禁止 scroll 监听，而菜单挂在 body 上，
@@ -240,6 +255,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
     window.addEventListener('wheel', closeOnExternalMove, { passive: true });
     window.addEventListener('touchmove', closeOnExternalMove, { passive: true });
     return () => {
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', place);
       window.visualViewport?.removeEventListener('resize', place);
       window.removeEventListener('wheel', closeOnExternalMove);
@@ -343,7 +359,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
             }}
             className={`z-[1100] p-1 ${surfaceClassName} ${menuClassName}`}
           >
-            {children}
+            {typeof children === 'function' ? children({ close }) : children}
           </div>,
           document.body,
         )}
@@ -610,6 +626,8 @@ export const Select: React.FC<SelectProps> = ({
   );
 };
 
-/* 模态与对话框在 `modal.tsx`，这里只做出口转发：调用方仍然从 overlays 取全部浮层。 */
+/* 模态与对话框在 `modal.tsx`，确认弹窗在 `ConfirmDialog.tsx`，这里统一转发出口。 */
 export { Dialog, Modal } from './modal';
 export type { DialogAction, DialogProps, DialogSize, ModalProps } from './modal';
+export { ConfirmDialog, ConfirmHost } from './ConfirmDialog';
+export type { ConfirmDialogProps, ConfirmTone } from './ConfirmDialog';

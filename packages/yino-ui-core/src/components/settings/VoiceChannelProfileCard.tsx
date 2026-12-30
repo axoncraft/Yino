@@ -17,7 +17,7 @@ import type {
 } from '../../types';
 import * as ipc from '../../ipc';
 import { Button, Input, NumberInput, Switch } from '../ui/controls';
-import { Dialog, Select } from '../ui/overlays';
+import { ConfirmDialog, Select } from '../ui/overlays';
 import {
   Banner,
   Chip,
@@ -373,28 +373,19 @@ export const VoiceChannelProfileCard: React.FC<VoiceChannelProfileCardProps> = (
         </div>
       )}
 
-      <Dialog
+      <ConfirmDialog
         open={confirmRemove}
         onClose={() => setConfirmRemove(false)}
-        title={`移除供应商 ${displayName}`}
-        size="sm"
-        primary={{
-          label: '确认移除',
-          icon: <TrashIcon size={13} />,
-          busy,
-          onClick: () => void remove(),
-        }}
-        secondary={{
-          label: '取消',
-          icon: <CloseIcon size={13} />,
-          disabled: busy,
-          onClick: () => setConfirmRemove(false),
-        }}
-      >
-        <Text size="row" className="block leading-relaxed">
-          移除后将同步删除名下 {models.length} 个产品，不可撤销。
-        </Text>
-      </Dialog>
+        onConfirm={() => void remove()}
+        title={`移除供应商 ${displayName}？`}
+        description={`移除后将同步删除名下 ${models.length} 个产品，不可撤销。`}
+        tone="danger"
+        icon={<TrashIcon size={16} />}
+        confirmLabel="确认移除"
+        busyLabel="移除中"
+        cancelLabel="取消"
+        busy={busy}
+      />
 
       <SecretDialog
         open={secretOpen}

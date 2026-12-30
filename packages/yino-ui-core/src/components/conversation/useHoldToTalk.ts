@@ -8,9 +8,21 @@ import React from 'react';
  */
 
 /** 上滑取消阈值（CSS 像素）：从按下点上移超过这个距离即进入取消区。 */
-const CANCEL_DISTANCE = 56;
+const CANCEL_DISTANCE = 68;
 /** 最短有效按住时长；更短的按压按误触处理，不产生转写。 */
 const TAP_MAX_MS = 320;
+
+/** 根据按下起点与当前指针纵坐标计算上滑取消进度（0..1，纯函数）。 */
+export function computeCancelProgress(
+  startY: number,
+  currentY: number,
+  distance = CANCEL_DISTANCE,
+): number {
+  if (distance <= 0) return 0;
+  const raw = (startY - currentY) / distance;
+  const clamped = Math.max(0, Math.min(1, raw));
+  return Math.round(clamped * 100) / 100;
+}
 
 export interface HoldToTalkOptions {
   /** 入口是否可用；不可用时按下不产生任何动作。 */
@@ -39,6 +51,8 @@ export interface HoldToTalk {
   pressing: boolean;
   /** 手指已滑进取消区，此刻松手不会转写。 */
   armed: boolean;
+  /** 上滑取消进度（0..1），用于驱动取消圆标平滑放大。 */
+  cancelProgress: number;
   handlers: HoldToTalkHandlers;
 }
 
@@ -51,6 +65,7 @@ export function useHoldToTalk({
 }: HoldToTalkOptions): HoldToTalk {
   const [pressing, setPressing] = React.useState(false);
   const [armed, setArmed] = React.useState(false);
+  const [cancelProgress, setCancelProgress] = React.useState(0);
 
   /* 手势热路径只读 ref：回调每次渲染都是新函数，重新注册会打断指针捕获。 */
   const latest = React.useRef({ enabled, onStart, onFinish, onCancel, onHaptic });
@@ -65,6 +80,7 @@ export function useHoldToTalk({
     gesture.current = { active: false, startY: 0, startedAt: 0, armed: false };
     setPressing(false);
     setArmed(false);
+    setCancelProgress(0);
     if (mode === 'slide') {
       latest.current.onHaptic?.('cancel');
       latest.current.onCancel('slide');
@@ -91,6 +107,7 @@ export function useHoldToTalk({
     gesture.current = { active: true, startY: event.clientY, startedAt: Date.now(), armed: false };
     setPressing(true);
     setArmed(false);
+    setCancelProgress(0);
     latest.current.onHaptic?.('start');
     latest.current.onStart();
   }, []);
@@ -98,6 +115,8 @@ export function useHoldToTalk({
   const onPointerMove = React.useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
     const current = gesture.current;
     if (!current.active) return;
+    const progress = computeCancelProgress(current.startY, event.clientY, CANCEL_DISTANCE);
+    setCancelProgress(progress);
     const nextArmed = current.startY - event.clientY >= CANCEL_DISTANCE;
     if (nextArmed === current.armed) return;
     gesture.current = { ...current, armed: nextArmed };
@@ -138,6 +157,7 @@ export function useHoldToTalk({
   return {
     pressing,
     armed,
+    cancelProgress,
     handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onContextMenu },
   };
 }

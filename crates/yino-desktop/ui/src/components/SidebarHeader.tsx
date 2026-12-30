@@ -147,6 +147,7 @@ export const SidebarSectionHeader: React.FC<SidebarSectionHeaderProps> = ({
             groupBy={groupBy}
             orderBy={orderBy}
             archivedFilter={archivedFilter}
+            highlightActive
             onGroupPick={onGroupPick}
             onOrderPick={onOrderPick}
             onArchivedPick={onArchivedPick}

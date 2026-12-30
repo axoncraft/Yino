@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, IconButton, Input, Switch } from '../ui/controls';
-import { Dialog } from '../ui/overlays';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Pagination } from '../ui/pagination';
 import { Banner, EmptyState, LoadingState, Panel, Text, ToggleField } from '../ui/surfaces';
 import {
@@ -522,12 +522,6 @@ export const PricingSettings: React.FC<PricingSettingsProps> = ({ compact = fals
         )}
       </Panel>
 
-      <Text tone="secondary" size="xs" className="block pb-1">
-        单价的单位是美元 / 百万 Token。命中规则按四级顺序判定：优先级大的优先，其次匹配式里
-        字面字符更多的优先，再次更新时间更晚的优先，最后按规则 ID 排序。改动规则不会自动
-        改写已经落库的历史成本，需要点一次「重算历史成本」。
-      </Text>
-
       <PricingRuleDialog
         open={creating || editing !== null}
         onClose={() => {
@@ -538,23 +532,20 @@ export const PricingSettings: React.FC<PricingSettingsProps> = ({ compact = fals
         onSubmit={(input) => applyRule(input, editing)}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={removing !== null}
         onClose={() => setRemoving(null)}
-        title="删除定价"
-        size="sm"
-        secondary={{ label: '取消', onClick: () => setRemoving(null) }}
-        primary={{
-          label: '删除',
-          onClick: () => {
-            if (removing !== null) void removeRule(removing);
-          },
+        onConfirm={() => {
+          if (removing !== null) void removeRule(removing);
         }}
-      >
-        <Text size="row" tone="secondary" className="block whitespace-pre-wrap break-words">
-          {`确定删除规则 ${removing?.modelPattern ?? ''} 吗？\n删除后命中它的请求会回到「未定价」，已落库的历史成本保持原值，需要重算才会更新。`}
-        </Text>
-      </Dialog>
+        title="删除定价规则？"
+        description="删除后命中它的请求会回到「未定价」，已落库的历史成本保持原值，需要重算才会更新。"
+        subject={removing?.modelPattern ?? null}
+        tone="danger"
+        icon={<TrashIcon size={16} />}
+        confirmLabel="删除"
+        cancelLabel="取消"
+      />
     </div>
   );
 };

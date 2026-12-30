@@ -182,25 +182,11 @@ yino memory export --output <path.zip>
 
 ---
 
-## 8. 一致性、自愈与旧版存储迁移说明
-
-### 8.1 磁盘文件是唯一真相
+## 8. 一致性与自愈
 
 - 每张记忆卡片就是磁盘上的一个可读 Markdown 文件：个人记忆位于 `$HOME/.yino/memory/cards/<类型>/`，普通 Git 仓库的工作区记忆位于该仓库主工作区根的 `.yino/memory/cards/<类型>/`（同一仓库的子目录、不同分支与 worktree 共用同一份），在 `$HOME/.yino` 里写的工作区记忆位于 `$HOME/.yino/workspace-memory/cards/<类型>/`（界面显示为「Yino 主目录」）。这些 `.md` 可直接用编辑器打开查看、手工修改，仓库内 `.yino/memory/` 可按需纳入 Git 管理或加进 `.gitignore`。
 - 你可以直接用外部编辑器改这些 `.md` 文件：系统会自动监听并增量同步，正常 1 秒内即可搜到新内容。若保存到一半导致 frontmatter 暂时无法解析，系统会保留上一份有效版本继续可召回，并在 `yino memory doctor` 中报告该文件的解析诊断，绝不会因为半截文件清空你的记忆。
 - 加速索引存放在各记忆目录的 `.index/` 下。整个 `.index/` 都是纯派生缓存：**手动删掉 `.index/` 目录不会有任何数据损失**，搜索期间先用内存索引正常召回，后台会在数秒内自动重建索引。也可以用 `yino memory doctor --repair` 主动检查并重建索引。
-
-### 8.2 旧版数据库不再读取（重要）
-
-自本版本起，长期记忆改用 **Markdown 文件 + 内存映射加速索引** 存放，**不再读取也不再写入旧版 SQLite / 全文 / 向量索引文件**。升级不会自动删除你的旧文件，请确认新界面与新检索正常后自行手工清理：
-
-- `$HOME/.yino/data/memory/memory.db`
-- 与 `memory.db` 同目录、以 `memory.db-` 开头的临时日志与共享缓存文件（例如 `memory.db-` 加日志后缀的文件，直接在文件管理器里一并删掉即可）
-- `$HOME/.yino/data/memory/hnsw.idx`
-- `$HOME/.yino/data/memory/tantivy/`（整个目录）
-- `$HOME/.yino/data/memory/raw_memories.md`、`$HOME/.yino/data/memory/turn_summaries/`、`$HOME/.yino/data/memory/extensions/`（若存在）
-
-> 如果旧版数据库里还有你舍不得丢、且尚未写入新 Markdown 的记忆，请在升级前先用旧版导出功能备份；新版本不会自动把旧 `memory.db` 里的内容搬过来，也不会替你删除它们。
 
 ---
 

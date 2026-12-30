@@ -47,7 +47,7 @@ Yino 使用以下用户级目录布局：
 | `agent.post_turn_compact_threshold_percent` | 无符号整数（可省略） | `0..=100`；省略或 `0` 表示关闭 | 省略（关闭） |
 | `agent.log_level` | 字符串 | `trace`、`debug`、`info`、`warn`、`error` | `"warn"` |
 
-`agent.default_model` 是**没有更高优先级来源时**的兜底模型：优先级从高到低是「本轮显式模型」→「会话仍在运行时，最近一轮使用的模型」→ `agent.default_model`。本轮显式模型由入口在用户明确选择时随该轮下传（TUI 的 `/model`、桌面输入坞的模型选择器），优先级最高；桌面端还会把输入坞里选过的模型名称与思考强度记进客户端状态文件，新开会话时优先沿用它作为本轮显式模型，模型名称已不在 `[[models]]` 里时整份记录作废、回到配置默认值。未显式选择时，只有**会话仍在运行**（上一轮还没收口）才沿用最近一轮的模型，按模型**名称**匹配启用模型，同名的多条渠道交给渠道均衡重新选择；会话已完成、中断或失败之后再继续，一律从 `agent.default_model` 起步，不再继承历史模型。思考强度同一口径：本轮显式 → 运行中沿用最近一轮 → `agent.reasoning_effort`。
+`agent.default_model` 是**没有更高优先级来源时**的兜底模型：优先级从高到低是「本轮显式模型」→「会话仍在运行时，最近一轮使用的模型」→ `agent.default_model`。本轮显式模型由入口在用户明确选择时随该轮下传（TUI 的 `/model`、桌面输入坞的模型选择器），优先级最高；桌面端还会把输入坞里选过的模型名称与思考强度记进客户端状态文件，新开会话时优先沿用它作为本轮显式模型，模型名称已不在 `[[models]]` 里时整份记录作废、回到配置默认值。未显式选择时，只有**会话仍在运行**（上一轮还没收口）才沿用最近一轮的模型，按模型**名称**匹配启用模型，同名的多条渠道交给渠道均衡重新选择；会话已完成、中断或失败之后再继续，一律从 `agent.default_model` 起步，不继承上一轮模型。思考强度同一口径：本轮显式 → 运行中沿用最近一轮 → `agent.reasoning_effort`。
 
 `[tui]` 当前为空配置段；视觉 MIME 与本地确认开关属于内部固定策略，不接受用户配置。
 
@@ -89,7 +89,7 @@ Yino 使用以下用户级目录布局：
 
 ### 语音
 
-语音配置独立成 `[voice]` 段，一期支持火山引擎（`volcengine-ark-multimodal`）与阿里百炼（`dashscope`）两家供应商，统一走双向流式 WebSocket，配好供应商与名下 ASR / TTS 语音产品即可用，保存配置或密钥后即时热生效，没有总开关也没有默认模型。同一角色的多个候选按「渠道优先级 → 模型优先级 → 渠道权重 × 模型权重 → 声明顺序」排序，运行时取第一个凭据齐全的候选。
+语音配置位于 `[voice]` 段，支持火山引擎（`volcengine-ark-multimodal`）与阿里百炼（`dashscope`）两家供应商，统一走双向流式 WebSocket，配好供应商与名下 ASR / TTS 语音产品即可用，保存配置或密钥后即时热生效，没有总开关也没有默认模型。同一角色的多个候选按「渠道优先级 → 模型优先级 → 渠道权重 × 模型权重 → 声明顺序」排序，运行时取第一个凭据齐全的候选。
 
 | 配置项 | 类型 | 可选值/范围 | 默认值 |
 | --- | --- | --- | --- |
@@ -158,7 +158,7 @@ Yino 使用以下用户级目录布局：
 | `remote.push.relay_url` | 字符串 | 可选无状态 `yino-push-relay` HTTP/HTTPS 地址（APNs 与 FCM 转发使用；UnifiedPush 与 Webhook 可留空直投） | `""` |
 | `remote.push.default_privacy_mode` | 字符串 | `redacted`（默认，隐藏正文，仅提示可用事件）或 `summary`（简短摘要） | `"redacted"` |
 
-推送中继 Bearer 鉴权令牌固定从 `YINO_PUSH_RELAY_TOKEN` 读取；该项与 `remote.push.relay_url` 当前通过 `.env`、`config.toml` 或命令行配置，暂不在图形设置页展示。
+推送中继 Bearer 鉴权令牌固定从 `YINO_PUSH_RELAY_TOKEN` 读取；该项与 `remote.push.relay_url` 通过 `.env`、`config.toml` 或命令行配置，不在图形设置页展示。
 
 Gateway 默认仅监听本机回环地址；对外提供服务时将 `remote.gateway.http_bind` 改到目标网卡（例如 `0.0.0.0:3143`）并放行端口，同 port 同时提供 HTTP 与 `/gateway/v1/ws` 接入，且自动按绑定网卡启用 `_yino._tcp.local.` mDNS 局域网发现（仅公开主机名、端口与协议版本，不包含任何密钥或令牌；回环地址会自动跳过广播）。
 
@@ -182,7 +182,7 @@ Gateway 默认仅监听本机回环地址；对外提供服务时将 `remote.gat
 | `memory.embedding.model` | 字符串 | `supports_embedding = true` 模型的 `name` 或 `id`；启用时不能为空 | `""` |
 | `skills.disabled` | 字符串数组 | 任意 Skill name | `[]` |
 
-启用后向量维度直接取所选模型的 `embedding_dimension`，没有单独的全局维度配置；未启用或未匹配到模型维度时回落 `1024`；旧配置中残留的 `memory.embedding.dimension` 会被忽略。
+启用后向量维度直接取所选模型的 `embedding_dimension`，没有单独的全局维度配置；未启用或未匹配到模型维度时回落 `1024`。
 
 ### 地理位置上下文
 
@@ -196,7 +196,7 @@ Gateway 默认仅监听本机回环地址；对外提供服务时将 `remote.gat
 
 开启后仅采信卫星、Wi-Fi 与蜂窝基站定位（自动过滤代理 IP 定位及误差大于 500 米的结果），在配置相邻 `.env` 中存入对应 API 密钥即可使用，默认关闭时不采集也不发送位置信息。也可用 `yino setup location` 或交互式 `yino setup` 读写 `[location]` 配置与相邻 `.env` 密钥（含腾讯签名 SK）。
 
-完整可复制模板见仓库根目录的 [`config.example.toml`](../config.example.toml)。其中 `[channel_balancer]` 与 `[remote.*]` 配置段采用严格字段校验，出现未知或已移除字段时会直接拒绝加载；其余部分未声明字段保持忽略并在下次保存时丢弃。
+完整可复制模板见仓库根目录的 [`config.example.toml`](../config.example.toml)。其中 `[channel_balancer]` 与 `[remote.*]` 配置段采用严格字段校验，出现未知字段时会直接拒绝加载；其余部分未声明字段保持忽略并在下次保存时丢弃。
 
 ### 子进程资源围栏
 
@@ -230,11 +230,11 @@ yino run "…"
 | 打开文件数 | `RLIMIT_NOFILE` | 无等价物 |
 | 地址空间 | `RLIMIT_AS` | `JOB_OBJECT_LIMIT_PROCESS_MEMORY` |
 
-交互式终端会话（`tty: true`）使用更宽的限额（文件 8 GiB、进程数 16384、打开文件数 8192），因为它会自建并行作业编排。Windows 的 ConPTY 会话无法绑定 Job Object，因此不做进程数与内存围栏。
+Windows 的 ConPTY 会话无法绑定 Job Object，因此不做进程数与内存围栏。
 
 ### 动态风格引擎
 
-Yino 内置默认人格内核，不再依赖或读取 `~/.yino/SOUL.md`，也不会在安装时写入该文件。沟通风格与默契在使用过程中随交互动态演化，并按 session-stable 缓存段注入上下文。
+Yino 内置默认人格内核，沟通风格与默契在使用过程中随交互动态演化，并按 session-stable 缓存段注入上下文。
 
 ## 面向新用户的最小设置
 
@@ -354,19 +354,18 @@ Provider streaming 的 WebSocket 当前只适用于 OpenAI Responses（`protocol
 
 ### 自动上下文压缩
 
-`[agent].auto_compaction_threshold` 是 `0.0..=1.0` 的比例，默认值为 `0.8`。自动压缩阈值固定按当前模型的 `context_window × auto_compaction_threshold` 计算；Provider 请求不再额外建立独立的 `output_token_reserve` 发送门禁，避免出现两套口径。
+`[agent].auto_compaction_threshold` 是 `0.0..=1.0` 的比例，默认值为 `0.8`。自动压缩阈值固定按当前模型的 `context_window × auto_compaction_threshold` 计算。
 
 自动压缩只依据 Provider 上报的当前请求上下文 usage：OpenAI Responses、Chat Completions 与 Anthropic Messages 均使用归一化后的 `current_context_tokens`。统计层的完整输入统一为 `total_input_tokens`，缓存命中率按 `cache_read_input_tokens / total_input_tokens` 计算。Provider 未返回有效 usage 时不触发自动压缩，不使用历史字符数或本地 token 估算兜底。
 
 自动压缩在触发判断时选定的 `ChannelBalancedModel` 会贯穿整个压缩请求，阈值、摘要 Provider、输出上限和 replacement history 使用同一模型与渠道；渠道健康状态或亲和缓存变化不会在摘要阶段悄然改写上下文窗口语义。模型主动请求换窗（`builtin.new_context`）发生在同一 turn 内，沿用的仍是本轮已选定的渠道。
 
-压缩替换历史时遵循 Codex 的保留顺序：保留稳定的 system/developer 与 session-stable 上下文，保留最近真实用户消息和压缩 checkpoint；动态工作区 Context 不会重新插入稳定缓存前缀，避免无关状态变化扩大 Prompt Cache 失配范围。压缩生命周期会展示 `0%`、`50%`、`100%` 阶段；完成摘要只报消息数与耗时，不呈现换窗前后 token 读数——这类读数只认 Provider 实测，而新窗口在换窗瞬间还没有请求。摘要和 checkpoint 输出统一限制为模型 `context_window / 8`，并取配置 `max_output_tokens` 的较小值。
+压缩替换历史按固定顺序保留：保留稳定的 system/developer 与 session-stable 上下文，保留最近真实用户消息和压缩 checkpoint；动态工作区 Context 不会重新插入稳定缓存前缀，避免无关状态变化扩大 Prompt Cache 失配范围。压缩生命周期会展示 `0%`、`50%`、`100%` 阶段；完成摘要只报消息数与耗时，不呈现换窗前后 token 读数——这类读数只认 Provider 实测，而新窗口在换窗瞬间还没有请求。摘要和 checkpoint 输出统一限制为模型 `context_window / 8`，并取配置 `max_output_tokens` 的较小值。
 
-换窗提交不再用本地 token 估算复查「新窗口是否仍超线」，只要求自动路径的消息数取得收敛（新窗口消息数少于旧窗口）；窗口体量以 Provider 上报的当前上下文为准。
+换窗提交只要求自动路径的消息数取得收敛（新窗口消息数少于旧窗口），窗口体量以 Provider 上报的当前上下文为准。
 
 压缩 replacement history 会先做 Provider 工具历史归一化，再按工具单元分配尾部预算。已结算的 assistant tool call 与对应 tool result 必须整组保留或整组淘汰；活动 tool call 会连同稳定的中止回执保留，并继续由 canonical checkpoint 记录其调用 ID。提交前会拒绝重复 call、孤立 result 或未配对 call，避免把结构损坏的投影发布给 Provider。
 
-`[agent].post_turn_compact_threshold_percent` 控制 **turn 收口后的主动换窗**：本轮拿到最终答复、没有待续工具调用、也没有排队的会话输入时，如果 Provider 实测的当前上下文占模型窗口的比例达到该阈值，就执行一次换窗，让用户离开后下一次对话从一个很小的上下文开始。省略默认关闭，`0` 同义于关闭。它与 `auto_compaction_threshold` 分工不同：后者管「请求发出前是否必须换」，前者管「turn 已经结束、用户可能马上离开时要不要提前换掉」。与自动压缩一致，这里只认 Provider 上报的实测 usage，没有实测读数时不触发。换窗前会先追加一轮内部便签刷新回合（该回合的过程与正文不展示给用户），换窗后新窗口只承接交接摘要与最后答复要点：已完成轮次的正式答复在时间线上只展示一次，已答完的提问也不会重新进入新窗口等待作答。换窗失败只记录告警，不改变已完成 turn 的结果。
 `[agent].post_turn_compact_threshold_percent` 控制 **turn 收口后的主动换窗**：本轮拿到最终答复、没有待续工具调用、也没有排队的会话输入时，如果 Provider 实测的当前上下文占模型窗口的比例达到该阈值，就执行一次换窗，让用户离开后下一次对话从一个很小的上下文开始。省略默认关闭，`0` 同义于关闭。它与 `auto_compaction_threshold` 分工不同：后者管「请求发出前是否必须换」，前者管「turn 已经结束、用户可能马上离开时要不要提前换掉」。与自动压缩一致，这里只认 Provider 上报的实测 usage，没有实测读数时不触发。换窗前会先追加一轮内部便签刷新回合（该回合的过程与正文不展示给用户），换窗后新窗口只承接交接摘要与最后答复要点：已完成轮次的正式答复在时间线上只展示一次，已答完的提问也不会重新进入新窗口等待作答。换窗失败只记录告警，不改变已完成 turn 的结果。
 
 摘要请求或完整性门禁失败时，Yino 会记录当前模型可见历史的指纹。同一视图不重复发起压缩；Provider 产生新消息、工具回执或其他历史变化后，下一安全 turn 才恢复尝试，避免持续产生相同失败事件。
@@ -456,7 +455,7 @@ yino setup --non-interactive --clear-websocket-url --clear-api-key
 | `YINO_CLIENT_ROOT` | 桌面端客户端数据根，覆盖默认的 `$HOME/.yino-desktop`；不得指向后端运行时根之内 |
 | `YINO_RUNTIME_ROOT` | 后端运行时根，覆盖默认的 `$HOME/.yino`；只影响后端与草稿历史定位 |
 
-出站 HTTP(S) 与 WebSocket（`ws` / `wss`）请求按 `HTTP_PROXY` / `HTTPS_PROXY` → `ALL_PROXY` → Windows 系统代理的顺序选择代理；`NO_PROXY` 非空时作为绕过列表，否则沿用 Windows 的代理例外列表。Windows 系统代理以 500ms 进程内缓存按需刷新，运行中的 daemon 与桌面端无需重启即可跟随系统代理的开关与端口变化（约半秒内生效）；回环地址（`localhost` / `127.0.0.1` / `::1`）始终直连。WebSocket 经 HTTP CONNECT 隧道转发，暂仅支持 `http://` 代理地址；系统代理中的 SOCKS 项暂不启用。
+出站 HTTP(S) 与 WebSocket（`ws` / `wss`）请求按 `HTTP_PROXY` / `HTTPS_PROXY` → `ALL_PROXY` → Windows 系统代理的顺序选择代理；`NO_PROXY` 非空时作为绕过列表，否则沿用 Windows 的代理例外列表。Windows 系统代理以 500ms 进程内缓存按需刷新，运行中的 daemon 与桌面端无需重启即可跟随系统代理的开关与端口变化（约半秒内生效）；回环地址（`localhost` / `127.0.0.1` / `::1`）始终直连。WebSocket 经 HTTP CONNECT 隧道转发，仅支持 `http://` 代理地址；系统代理中的 SOCKS 项不启用。
 
 ### 两个根互不推导
 
@@ -474,8 +473,6 @@ YINO_RUNTIME_ROOT（后端运行时根）
 客户端数据根存放桌面端自己的状态与暂存数据：`desktop-state.v2.json`（连接档案、工作区与会话投影，以及输入坞最近选过的模型名称与思考强度）、`attachments/`、`logs/desktop-ui-failure.jsonl` 与云档案的输入历史（按档案 id 分文件）。后端运行时根继续存放 `config.toml`、配置相邻的 `.env`、`data/`、`skills/`、`.mcp.json` 与 `AGENTS.md`；本机档案的输入历史仍是后端根下的 `data/runtime/draft_history.jsonl`，与 TUI 共用同一份文件。
 
 `YINO_CLIENT_ROOT` 指向后端运行时根之内时会被忽略并退回默认位置，因为那会把桌面端状态写进 daemon 的运行态目录。
-
-历史版本把客户端数据放在别处（平台应用数据目录、短暂的 `~/.yino/client`，以及后端根下的 v1 状态 `~/.yino/desktop-state.json`）。代码不做自动迁移：需要保留旧数据的人由管理员手工跑一次一次性迁移脚本（不随仓库与发行包交付）。脚本语义固定为：默认只打印计划，加执行开关才复制，复制后逐字节校验，旧文件保持原样；目标已有 v2 时可显式选择「以 v1 为准」，此时先把现有 v2 改名备份，再放入 v1，由桌面端在下次启动完成 v1 到 v2 的格式迁移。
 
 首字链路性能遥测仅在 `config.toml` 的 `[agent].log_level = "trace"` 时启用。`YINO_LOG_LEVEL=trace` 仍可临时提高日志详细度，但不会开启遥测；修改配置后需重启当前 CLI 或 Daemon 进程。
 
@@ -566,7 +563,7 @@ relay_urls = "wss://relay.example.com/relay/v1/ws"
 
 Memory 以 Markdown 文件为唯一权威来源：个人记忆位于 `$HOME/.yino/memory/cards/` 下；普通仓库的工作区记忆位于仓库主工作区根的 `.yino/memory/cards/` 下（同仓库不同分支/子目录共享）；在 `$HOME/.yino` 内写入的工作区记忆归入 `$HOME/.yino/workspace-memory/cards/`。加速索引位于各记忆目录的 `.index/` 下。检索参数与内部批次由运行时管理，不暴露线程扫描数、固定候选数、治理扫描容量或作业总 timeout 等伪配置。自动召回范围是「个人记忆 + 当前工作区记忆」（子代理与群聊等非私密场景不会带出个人记忆），召回数量由当前模型的 `context_window` 与统一 Context Budget 决定；CLI 的 `--limit` 只表示用户显式请求的展示或操作范围。
 
-长期记忆默认不按 TTL 自动过期。时间衰减按类型区分基准半衰期：画像与偏好约 365 天、知识与流程约 180 天、经验约 60 天；半衰期会根据成功/失败反馈在 14 到 365 天内动态伸缩。`consolidate` 维护会把极低活性卡片归档、自动合并同主题碎片卡（归档结果可从「已归档」列表恢复），而 `forget` 会把指定卡片移入 `.trash/` 回收目录（30 天内可人工恢复）。旧版 `data/memory/memory.db`、`tantivy/` 与 `hnsw.idx` 不再被读取，也不会被自动删除，确认迁移完成后请手工清理。
+长期记忆默认不按 TTL 自动过期。时间衰减按类型区分基准半衰期：画像与偏好约 365 天、知识与流程约 180 天、经验约 60 天；半衰期会根据成功/失败反馈在 14 到 365 天内动态伸缩。`consolidate` 维护会把极低活性卡片归档、自动合并同主题碎片卡（归档结果可从「已归档」列表恢复），而 `forget` 会把指定卡片移入 `.trash/` 回收目录（30 天内可人工恢复）。
 
 ## 配置验证
 

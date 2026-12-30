@@ -7,7 +7,6 @@ import type { GoalCardView } from '@yino/ui-core/goalTypes';
 import type { SessionSubagentSummary } from '@yino/ui-core/subagentTypes';
 import type { WorkspaceItem } from '@yino/ui-core/types';
 import type { InspectorPlacement } from '../layout/inspectorPlacement';
-import { MobileAttachSheet } from './MobileAttachSheet';
 import { MobileFilePreviewSheet } from './MobileFilePreviewSheet';
 import { MobileGoalsSheet } from './MobileGoalsSheet';
 import { MobileJobsSheet } from './MobileJobsSheet';
@@ -18,10 +17,6 @@ export interface MobileConversationSheetsProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   docInputRef: React.RefObject<HTMLInputElement | null>;
   onFilesSelected: (event: React.ChangeEvent<HTMLInputElement>) => void;
-  attachSheetOpen: boolean;
-  onCloseAttachSheet: () => void;
-  onStartVoice: () => void;
-  onClipboardText?: (text: string) => void;
   previewAddress: string | null;
   onSelectPreviewAddress: (nextAddress: string) => void;
   onClosePreview: () => void;
@@ -52,10 +47,6 @@ export const MobileConversationSheets: React.FC<MobileConversationSheetsProps> =
   fileInputRef,
   docInputRef,
   onFilesSelected,
-  attachSheetOpen,
-  onCloseAttachSheet,
-  onStartVoice,
-  onClipboardText,
   previewAddress,
   onSelectPreviewAddress,
   onClosePreview,
@@ -100,16 +91,6 @@ export const MobileConversationSheets: React.FC<MobileConversationSheetsProps> =
         onChange={onFilesSelected}
       />
       <input ref={docInputRef} type="file" className="hidden" onChange={onFilesSelected} />
-
-      <MobileAttachSheet
-        open={attachSheetOpen}
-        onClose={onCloseAttachSheet}
-        onCamera={() => cameraInputRef.current?.click()}
-        onAlbum={() => fileInputRef.current?.click()}
-        onFile={() => docInputRef.current?.click()}
-        onStartVoice={onStartVoice}
-        onClipboardText={onClipboardText}
-      />
 
       <MobileFilePreviewSheet
         address={previewAddress}

@@ -43,6 +43,15 @@ export interface FreePosition {
   yPermille: number;
 }
 
+/** 展开态抽屉自定义内容尺寸（逻辑像素，不含阴影安全边距）。 */
+export interface DrawerSize {
+  width: number;
+  height: number;
+}
+
+/** 抽屉原生八向缩放方向。 */
+export type IslandResizeDirection = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
+
 /** 悬浮球与唤醒词客户端偏好。 */
 export interface IslandPreferences {
   /** 是否启用独立系统级悬浮球浮窗。 */
@@ -63,6 +72,8 @@ export interface IslandPreferences {
   monitorId?: string | null;
   /** 悬浮球自由坐标（隐式记忆）。 */
   assistantPosition?: FreePosition | null;
+  /** 展开态抽屉自定义内容尺寸（隐式记忆）。 */
+  drawerSize?: DrawerSize | null;
   /** 抽屉顶栏图钉态（隐式记忆）。 */
   drawerPinned?: boolean;
   /** 临时勿扰截止时间戳（毫秒，隐式记忆）。 */

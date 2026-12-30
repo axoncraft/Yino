@@ -96,6 +96,8 @@ export const AutomationSessionsPanel: React.FC<AutomationSessionsPanelProps> = (
   const [taskPage, setTaskPage] = React.useState(1);
   const [taskResult, setTaskResult] = React.useState<CronListResult | null>(null);
   const [taskLoading, setTaskLoading] = React.useState(false);
+  /** 记住已选任务名称：翻页或任务尚无会话时触发按钮仍能正确回显。 */
+  const [selectedTaskName, setSelectedTaskName] = React.useState<string | null>(null);
   const serial = React.useRef(0);
   const taskSerial = React.useRef(0);
   const focusedId = focusedJobId;
@@ -184,7 +186,8 @@ export const AutomationSessionsPanel: React.FC<AutomationSessionsPanelProps> = (
   const focusedName =
     focusedId === null
       ? null
-      : (taskResult?.jobs.find((job) => job.jobId === focusedId)?.name ??
+      : (selectedTaskName ??
+        taskResult?.jobs.find((job) => job.jobId === focusedId)?.name ??
         sessions[0]?.jobName ??
         "任务会话");
 
@@ -240,10 +243,16 @@ export const AutomationSessionsPanel: React.FC<AutomationSessionsPanelProps> = (
                 className="h-9"
                 icon={<SearchIcon size={13} />}
                 value={taskQuery}
-                onChange={(event) => setTaskQuery(event.target.value)}
+                onChange={(event) => {
+                  setTaskQuery(event.target.value);
+                  setTaskPage(1);
+                }}
                 placeholder="搜索任务"
                 aria-label="搜索任务"
-                onClear={() => setTaskQuery("")}
+                onClear={() => {
+                  setTaskQuery("");
+                  setTaskPage(1);
+                }}
               />
               <SegmentedControl
                 label="任务状态筛选"
@@ -257,14 +266,23 @@ export const AutomationSessionsPanel: React.FC<AutomationSessionsPanelProps> = (
               />
             </div>
             <div className="max-h-[300px] overflow-y-auto scroll-visible border-t border-border-hairline p-1">
-              <MenuItem selected={focusedId === null} onSelect={onClearFocus}>
+              <MenuItem
+                selected={focusedId === null}
+                onSelect={() => {
+                  setSelectedTaskName(null);
+                  onClearFocus();
+                }}
+              >
                 全部任务
               </MenuItem>
               {taskResult?.jobs.map((job) => (
                 <MenuItem
                   key={job.jobId}
                   selected={job.jobId === focusedId}
-                  onSelect={() => onFocusJob(job.jobId)}
+                  onSelect={() => {
+                    setSelectedTaskName(job.name);
+                    onFocusJob(job.jobId);
+                  }}
                 >
                   {job.name}
                 </MenuItem>

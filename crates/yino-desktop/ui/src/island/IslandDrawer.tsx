@@ -12,7 +12,9 @@ import type { IslandRuntimeSyncState } from '@yino/ui-core/ipcPreferences';
 import type { WakeListenerStatus } from '@yino/ui-core/speech/wakeWord';
 import { Button, IconButton, SegmentedControl, type SegmentedOption } from '@yino/ui-core/components/ui/controls';
 import { Banner } from '@yino/ui-core/components/ui/surfaces';
+import type { IslandResizeDirection } from '@yino/ui-core/types';
 import { IslandCallStage } from './IslandCallStage';
+import { IslandResizeHandles } from './IslandResizeHandles';
 import { CompanionActivityView } from './CompanionActivityView';
 import { ClipboardSenseChip } from './ClipboardSenseChip';
 import { CompanionComposer, type CompanionComposerSubmitOptions } from './CompanionComposer';
@@ -113,6 +115,9 @@ export interface IslandDrawerProps {
   onTogglePinned?: () => void;
   onBeginDrag: () => void;
   onEndDrag?: () => void;
+  onBeginResize?: (direction: IslandResizeDirection) => void;
+  onEndResize?: () => void;
+  fillHeight?: boolean;
   onResetPosition: () => void;
   onOpenMain: () => void;
   onCollapse: () => void;
@@ -174,6 +179,9 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
   onTogglePinned,
   onBeginDrag,
   onEndDrag,
+  onBeginResize,
+  onEndResize,
+  fillHeight = false,
   onResetPosition,
   onOpenMain,
   onCollapse,
@@ -243,10 +251,15 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
   return (
     <div
       ref={drawerRef}
-      className={`island-panel-in w-[396px] rounded-lg bg-island-panel hairline shadow-island overflow-clip select-none flex flex-col ${
+      className={`island-panel-in relative w-full ${
+        fillHeight ? 'h-full' : ''
+      } rounded-lg bg-island-panel hairline shadow-island overflow-clip select-none flex flex-col ${
         dragActive ? 'border-focus' : 'border-island-border'
       }`}
     >
+      {onBeginResize && onEndResize && (
+        <IslandResizeHandles onBeginResize={onBeginResize} onEndResize={onEndResize} />
+      )}
       {/* 顶栏（40px 全站统一高度，空白处支持原生拖拽、双击复位与原生右键菜单） */}
       <div
         onPointerDown={handleHeaderPointerDown}
@@ -325,13 +338,14 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
       ) : tab === 'activity' ? (
         <CompanionActivityView
           active={active}
+          fillHeight={fillHeight}
           onEnterSession={(target) => {
             onSelectOrbSession(target);
             onTabChange('chat');
           }}
         />
       ) : (
-        <div className="p-3 space-y-2.5">
+        <div className={fillHeight ? 'flex-1 min-h-0 flex flex-col gap-2.5 p-3' : 'p-3 space-y-2.5'}>
           {onStageClipboardImage && (
             <ClipboardSenseChip
               open={tab === 'chat'}
@@ -365,6 +379,7 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
             workspacePath={activeWorkspacePath}
             sessionTitle={sessionLabel}
             followToken={followToken}
+            fillHeight={fillHeight}
             onOpenMain={onOpenMain}
           />
 

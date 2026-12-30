@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "工作台主窗口与独立灵动岛浮窗的核心权限：事件通道、窗口、系统通知与基础 IPC。",
-  "windows": ["main", "companion-island"],
+  "description": "工作台主窗口、独立悬浮球与系统托盘浮窗的核心权限：事件通道、窗口、系统通知与基础 IPC。",
+  "windows": ["main", "companion-island", "tray-menu"],
   "permissions": [
     "core:default",
     "core:window:allow-set-title",

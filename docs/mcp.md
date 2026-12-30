@@ -19,7 +19,7 @@ Model Context Protocol 是一个开放协议，允许 AI 应用通过标准化�
 
 ### MCP 客户端
 
-通过 `yino-mcp-runtime` 在 turn-time 发现、握手并调用外部 MCP server，支持 `stdio` 与 `streamable_http` 的工具流；runtime 同时提供 `resources/list`、`resources/templates/list`、`resources/read`、`prompts/list`、`prompts/get` 与 `completion/complete` 访问 API。`completion/complete` 完整保留 server 返回的 values 与 `hasMore` 分页信号，client 不再进行固定条数二次裁剪；需要更多结果时由调用方按 MCP 分页协议继续请求。
+通过 `yino-mcp-runtime` 在 turn-time 发现、握手并调用外部 MCP server，支持 `stdio` 与 `streamable_http` 的工具流；runtime 同时提供 `resources/list`、`resources/templates/list`、`resources/read`、`prompts/list`、`prompts/get` 与 `completion/complete` 访问 API。`completion/complete` 完整保留 server 返回的 values 与 `hasMore` 分页信号，client 不进行二次裁剪；需要更多结果时由调用方按 MCP 分页协议继续请求。
 
 每个 session 的完整 `ToolRegistry` 是工具定义与授权范围的唯一事实源。Provider 直接接收注册表中的全部工具 schema（含 MCP），模型在已下发的 `mcp__<server>__<tool>` 名称中直接选型并调用完整名称；不存在 capability proxy、激活步骤或能力发现工具。执行层使用同一实例校验和调用真实工具。CLI 的 `--tool` 只在 session registry 派生时应用一次，并同时约束 Provider `tools` 数组与执行层。
 
@@ -40,7 +40,7 @@ MCP 失败按阶段治理，粒度与后果不同：
 
 Yino 完整保留 MCP `tools/list` 返回的 tool description 与 schema，不设置客户端私有的描述长度上限，也不通过截断规避注册失败。配置解析、协议握手、`tools/list`、空工具列表与 schema 注册失败都会形成独立的 server load report；负缓存保存同一条已脱敏原因。TUI `/mcp` 直接展示对应 server 的实际失败原因，恢复探测会绕过负缓存并用本次结果更新状态。
 
-每个 server 可在 `.mcp.json` 使用 `toolTimeoutMs`（或 `tool_timeout_ms`）为 `tools/call` 设置显式超时毫秒数，值必须大于 `0`；未设置时默认超时为 `300` 秒，非法值（`0`）在调用前 fast-fail 且不写任何负缓存。显式值不受 30 秒上限限制。stdio 握手与 `tools/call` 使用独立预算；运行取消时 stdio 会终止对应的本机 MCP 子进程。Streamable HTTP 的 `tools/call` 使用同一默认或显式请求超时，并继续投影 server 的 `notifications/cancelled` 事件；初始化、schema 发现与资源访问仍使用各自的有限预算。
+每个 server 可在 `.mcp.json` 使用 `toolTimeoutMs`（或 `tool_timeout_ms`）为 `tools/call` 设置显式超时毫秒数，值必须大于 `0`；未设置时默认超时为 `300` 秒，非法值（`0`）在调用前 fast-fail 且不写任何负缓存。显式值不受 30 秒上限限制。stdio 握手与 `tools/call` 使用独立预算：`initialize` 60 秒、`tools/list` 单次 30 秒、发现期整体 90 秒、握手后单次业务响应 60 秒；冷启动较重的本地 server 由分段预算覆盖，同时保留整体上界防止无响应进程拖死发现流程。运行取消时 stdio 会终止对应的本机 MCP 子进程。Streamable HTTP 的 `tools/call` 使用同一默认或显式请求超时，并继续投影 server 的 `notifications/cancelled` 事件；初始化、schema 发现与资源访问仍使用各自的有限预算。
 
 MCP 真正执行时使用调度当轮的 `execution_tools` 快照校验参数，不使用执行阶段重新发现得到的新 Schema。执行阶段的重新发现仅用于解析 transport 路由和检测契约漂移，不会替代当轮 Schema；若新发现的 Schema、权限或并发策略与当轮快照不一致，本轮调用 fail-closed，要求下一轮基于新契约重新发起。
 
@@ -201,7 +201,7 @@ yino doctor --check mcp --verbose
 - MCP 工具没有信任开关：注册后即可直接调用，不存在 `trusted` 或写入审批映射。需要收紧某个 server 的可用范围时，用 `--tool` 约束 session registry 的工具集合。
 - `bearerTokenEnvVar` 只保存环境变量名，运行时读取变量值并生成 `Authorization: Bearer <token>`；配置、CLI JSON 输出和资源投影都不会输出 token 原文。
 - server 名会规范化为小写下划线形式的稳定 `server_id`；User 配置优先于 Workspace 配置，同名或规范化后同 ID 的 Workspace 项不重复加载。
-- MCP 配置契约保持收敛：stdio 仅接受 `type`、`command`、`args`、`cwd` 等字段；已移除的 `trusted` 不再被消费。
+- MCP 配置契约保持收敛：stdio 仅接受 `type`、`command`、`args`、`cwd` 等字段。
 
 ## 相关文档
 

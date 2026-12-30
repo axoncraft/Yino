@@ -18,19 +18,22 @@ use yino_client_core::island_prefs::IslandPreferences;
 
 use crate::companion_floating_platform::{compute_assistant_frame, default_assistant_position};
 pub(crate) use crate::companion_island_drag::{
-    cancel_drag_state, finish_drag_now, mark_drag_begin, record_window_moved,
-    spawn_drag_settle_watcher,
+    cancel_drag_state, cancel_resize_state, finish_drag_now, finish_resize_now, is_interacting,
+    mark_drag_begin, mark_resize_begin, record_window_moved, record_window_resized,
+    spawn_drag_settle_watcher, spawn_resize_settle_watcher,
 };
 pub(crate) use crate::companion_island_ipc::dispatch_dev_command;
 pub use crate::companion_island_ipc::{
-    island_begin_drag, island_end_drag, island_get_state, island_get_wake_status,
-    island_notify_ready, island_notify_session_changed, island_open_main,
+    island_begin_drag, island_begin_resize, island_end_drag, island_end_resize, island_get_state,
+    island_get_wake_status, island_notify_ready, island_notify_session_changed, island_open_main,
     island_play_audio_fallback, island_set_surface, island_set_voice_active, island_sync_state,
     island_sync_wake_status, island_test_notification, island_trigger_wake_call,
 };
 pub use crate::companion_island_menu::island_show_context_menu;
 use crate::companion_island_platform::{
-    IslandCapability, IslandSurfaceMode, IslandWindowFrame, WorkAreaRect, detect_capability,
+    EDGE_MARGIN, EXPANDED_MAX_HEIGHT, EXPANDED_MAX_WIDTH, EXPANDED_MIN_HEIGHT, EXPANDED_MIN_WIDTH,
+    IslandCapability, IslandSurfaceMode, IslandWindowFrame, WINDOW_SHADOW_PAD, WorkAreaRect,
+    detect_capability,
 };
 
 /// 主工作台窗口标签。
@@ -125,12 +128,25 @@ pub(crate) fn compute_active_frame(
     prefs: &IslandPreferences,
     mode: IslandSurfaceMode,
 ) -> IslandWindowFrame {
+    let effective_mode = match (mode, prefs.drawer_size) {
+        (
+            IslandSurfaceMode::Expanded {
+                content_width: None,
+                ..
+            },
+            Some(saved),
+        ) => IslandSurfaceMode::Expanded {
+            content_width: Some(f64::from(saved.width)),
+            content_height: f64::from(saved.height),
+        },
+        _ => mode,
+    };
     compute_assistant_frame(
         work_area,
         prefs
             .assistant_position
             .unwrap_or_else(default_assistant_position),
-        mode,
+        effective_mode,
     )
 }
 
@@ -426,7 +442,10 @@ fn watch_window_events(window: &WebviewWindow) {
         WindowEvent::Moved(_) => {
             record_window_moved();
         }
-        WindowEvent::ScaleFactorChanged { .. } if !crate::companion_island_drag::is_dragging() => {
+        WindowEvent::Resized(_) => {
+            record_window_resized();
+        }
+        WindowEvent::ScaleFactorChanged { .. } if !is_interacting() => {
             let prefs = crate::connection::runtime().island_preferences();
             if prefs.enabled {
                 position_window(&handle, &prefs, current_surface_mode(), true);
@@ -476,13 +495,41 @@ pub(crate) fn position_window(
         (frame.width > prev.width || frame.height > prev.height)
             && (frame.x < prev.x || frame.y < prev.y)
     });
-    if growing_up_or_left {
-        let _ = window.set_position(phys_pos);
-        let _ = window.set_size(LogicalSize::new(frame.width, frame.height));
-    } else {
-        let _ = window.set_size(LogicalSize::new(frame.width, frame.height));
-        let _ = window.set_position(phys_pos);
-    }
+    let is_expanded = matches!(mode, IslandSurfaceMode::Expanded { .. });
+    let work = monitor.logical_work_area();
+    let win = window.clone();
+    // 在单次主线程回调内原子更新尺寸/位置与缩放约束，避免 Win32 跨帧撕裂或闪烁。
+    let _ = window.run_on_main_thread(move || {
+        if is_expanded {
+            let _ = win.set_resizable(true);
+            if growing_up_or_left {
+                let _ = win.set_position(phys_pos);
+                let _ = win.set_size(LogicalSize::new(frame.width, frame.height));
+            } else {
+                let _ = win.set_size(LogicalSize::new(frame.width, frame.height));
+                let _ = win.set_position(phys_pos);
+            }
+            let min_w = EXPANDED_MIN_WIDTH + WINDOW_SHADOW_PAD * 2.0;
+            let min_h = EXPANDED_MIN_HEIGHT + WINDOW_SHADOW_PAD * 2.0;
+            let max_w = (work.width - EDGE_MARGIN * 2.0)
+                .clamp(min_w, EXPANDED_MAX_WIDTH + WINDOW_SHADOW_PAD * 2.0);
+            let max_h = (work.height - EDGE_MARGIN * 2.0)
+                .clamp(min_h, EXPANDED_MAX_HEIGHT + WINDOW_SHADOW_PAD * 2.0);
+            let _ = win.set_min_size(Some(LogicalSize::new(min_w, min_h)));
+            let _ = win.set_max_size(Some(LogicalSize::new(max_w, max_h)));
+        } else {
+            let _ = win.set_min_size(None::<LogicalSize<f64>>);
+            let _ = win.set_max_size(None::<LogicalSize<f64>>);
+            let _ = win.set_resizable(false);
+            if growing_up_or_left {
+                let _ = win.set_position(phys_pos);
+                let _ = win.set_size(LogicalSize::new(frame.width, frame.height));
+            } else {
+                let _ = win.set_size(LogicalSize::new(frame.width, frame.height));
+                let _ = win.set_position(phys_pos);
+            }
+        }
+    });
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -597,11 +644,12 @@ fn last_frame_slot() -> &'static Mutex<Option<IslandWindowFrame>> {
     LAST_FRAME.get_or_init(|| Mutex::new(None))
 }
 
-/// 复位悬浮球位置至默认右下角并同步浮窗。
+/// 复位悬浮球位置与抽屉尺寸至默认值并同步浮窗。
 pub fn reset_position() -> Result<IslandPreferences, String> {
     let runtime = crate::connection::runtime();
     let mut prefs = runtime.island_preferences();
     prefs.assistant_position = None;
+    prefs.drawer_size = None;
     prefs.monitor_id = None;
     let saved = runtime.set_island_preferences(prefs)?;
     apply_preferences(&saved);

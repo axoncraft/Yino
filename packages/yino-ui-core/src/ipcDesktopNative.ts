@@ -1,5 +1,6 @@
 import { call, callRaw, isDesktopHost } from './backend';
 import { mobileShowConfirmDialog } from './ipcMobileNative';
+import { presentThemedConfirm, type ConfirmTone } from './components/ui/confirmBus';
 
 /** 原生上下文菜单单条输入。 */
 export interface NativeMenuItemInput {
@@ -124,33 +125,23 @@ export const desktopConfirmDialog = (options: DesktopConfirmOptions): Promise<bo
   });
 
 /**
- * 跨平台破坏性二次确认：
- * - 桌面 Tauri 宿主走 `tauri-plugin-dialog` 原生模态框；
- * - 移动端原生宿主走 Material 3 `MaterialAlertDialogBuilder`；
- * - 纯浏览器预览返回 `null`，由调用方回退至 Web `<Dialog>`。
+ * 跨平台短文本与破坏性二次确认：
+ * - 移动端原生宿主走 Material 3 `MaterialAlertDialogBuilder` / iOS 原生弹框；
+ * - 桌面端与浏览器预览统一走契合素宣 / 曜石双主题的 `ConfirmDialog`（Win32 MessageBox
+ *   无法跟随应用暖色调表面与暗色极性，故放弃原生消息框）。
  */
 export async function confirmDestructiveAction(options: {
   title: string;
   message: string;
+  subject?: string | null;
   confirmLabel?: string;
   cancelLabel?: string;
+  tone?: ConfirmTone;
   danger?: boolean;
+  hint?: string;
 }): Promise<boolean | null> {
-  if (isDesktopHost()) {
-    try {
-      return await desktopConfirmDialog({
-        title: options.title,
-        message: options.message,
-        confirmLabel: options.confirmLabel,
-        cancelLabel: options.cancelLabel,
-        kind: options.danger ? 'warning' : 'info',
-      });
-    } catch {
-      return null;
-    }
-  }
   const hasTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-  if (hasTauri) {
+  if (!isDesktopHost() && hasTauri) {
     try {
       return await mobileShowConfirmDialog({
         title: options.title,
@@ -163,7 +154,7 @@ export async function confirmDestructiveAction(options: {
       return null;
     }
   }
-  return null;
+  return presentThemedConfirm(options);
 }
 
 /** 更新任务栏 / Dock 进度条、未读角标与注意力提醒。 */

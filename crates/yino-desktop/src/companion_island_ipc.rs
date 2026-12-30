@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_runtime::ResizeDirection;
 use yino_client_core::island_prefs::IslandPreferences;
 
 use crate::companion_island::{
@@ -129,6 +130,8 @@ pub struct IslandSurfaceParams {
     pub tucked: Option<bool>,
     /// 是否从边缘探头态因鼠标悬停原位滑出。
     pub edge_peek: Option<bool>,
+    /// 展开抽屉内容宽度（可选，未传时读取持久化偏好或默认宽度）。
+    pub width: Option<f64>,
     /// 展开或横幅内容高度。
     pub height: Option<f64>,
     /// 是否抢占窗口焦点。
@@ -143,12 +146,14 @@ pub fn island_set_surface(app: AppHandle, params: IslandSurfaceParams) -> Result
         alert,
         tucked,
         edge_peek,
+        width,
         height,
         focus,
     } = params;
-    let allow_tuck = tucked.unwrap_or(false) && !crate::companion_island_drag::is_dragging();
+    let allow_tuck = tucked.unwrap_or(false) && !crate::companion_island::is_interacting();
     let mode = if expanded {
         IslandSurfaceMode::Expanded {
+            content_width: width,
             content_height: height.unwrap_or(EXPANDED_DEFAULT_HEIGHT),
         }
     } else if alert.unwrap_or(false) {
@@ -261,6 +266,42 @@ pub fn island_end_drag(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Tauri IPC 命令：开始原生 OS 八向拖拽缩放悬浮球抽屉。
+#[tauri::command(async)]
+pub fn island_begin_resize(app: AppHandle, direction: String) -> Result<(), String> {
+    let dir = match direction.trim().to_ascii_lowercase().as_str() {
+        "n" => ResizeDirection::North,
+        "s" => ResizeDirection::South,
+        "e" => ResizeDirection::East,
+        "w" => ResizeDirection::West,
+        "nw" => ResizeDirection::NorthWest,
+        "ne" => ResizeDirection::NorthEast,
+        "sw" => ResizeDirection::SouthWest,
+        "se" => ResizeDirection::SouthEast,
+        _ => return Err("无效的缩放方向".to_owned()),
+    };
+    let Some(window) = app.get_webview_window(ISLAND_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    let _ = window.set_resizable(true);
+    crate::companion_island::mark_resize_begin();
+    if let Err(error) = window.as_ref().window().start_resize_dragging(dir) {
+        crate::companion_island::cancel_resize_state();
+        return Err(format!("缩放悬浮球失败：{error}"));
+    }
+    crate::companion_island::spawn_resize_settle_watcher(window);
+    Ok(())
+}
+
+/// Tauri IPC 命令：前端松手时 0ms 主动持久化抽屉缩放尺寸。
+#[tauri::command(async)]
+pub fn island_end_resize(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(ISLAND_WINDOW_LABEL) {
+        crate::companion_island::finish_resize_now(&window);
+    }
+    Ok(())
+}
+
 /// Tauri IPC 命令：触发唤醒词通话（展开并聚焦灵动岛，冷启动时持久化载荷防丢事件）。
 #[tauri::command(async)]
 pub fn island_trigger_wake_call(
@@ -286,6 +327,7 @@ pub fn island_trigger_wake_call(
             }
         }
         let target_mode = IslandSurfaceMode::Expanded {
+            content_width: None,
             content_height: 392.0,
         };
         set_surface_mode(target_mode);
@@ -413,6 +455,8 @@ pub(crate) fn dispatch_dev_command(command: &str, args: &Value) -> Option<Result
         "island_set_surface"
         | "island_begin_drag"
         | "island_end_drag"
+        | "island_begin_resize"
+        | "island_end_resize"
         | "island_open_main"
         | "island_notify_session_changed"
         | "island_trigger_wake_call"

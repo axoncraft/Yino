@@ -322,7 +322,7 @@ fn read_stdio_handshake(
         let _ = sender.send(parsed);
     });
     match receiver.recv_timeout(Duration::from_secs(
-        crate::runtime_limits::MCP_HANDSHAKE_TIMEOUT_SECS,
+        crate::runtime_limits::MCP_STDIO_HANDSHAKE_TIMEOUT_SECS,
     )) {
         Ok(parsed) => parsed,
         Err(mpsc::RecvTimeoutError::Timeout) => Ok(ParsedHandshake {
@@ -355,7 +355,7 @@ fn read_stdio_responses(
         let _ = sender.send(parsed);
     });
     match receiver.recv_timeout(Duration::from_secs(
-        crate::runtime_limits::MCP_HANDSHAKE_TIMEOUT_SECS,
+        crate::runtime_limits::MCP_STDIO_RESPONSE_TIMEOUT_SECS,
     )) {
         Ok(parsed) => parsed,
         Err(mpsc::RecvTimeoutError::Timeout) => Err(YinoError::InvalidMcpDefinition(

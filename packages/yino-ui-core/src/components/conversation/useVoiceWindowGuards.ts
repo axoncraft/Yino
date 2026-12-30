@@ -22,7 +22,7 @@ export function useVoiceWindowGuards(
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.repeat) return;
       if (event.defaultPrevented) return;
-      // 全屏移动通话层打开时由通话层自行编排 Esc（先收文字插话条，再收成微岛或挂断）。
+      // 全屏移动通话层打开时由通话层自行编排 Esc（先收文字插话条，再收起为浮窗或挂断）。
       if (
         typeof document !== 'undefined' &&
         document.querySelector('[data-yino-call-modal="true"]') !== null

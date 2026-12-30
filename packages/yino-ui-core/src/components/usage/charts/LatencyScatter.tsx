@@ -47,11 +47,6 @@ export const LatencyScatter: React.FC<{
       }
       empty={geometry.dots.length === 0 ? '这一周期还没有可用的延迟样本' : undefined}
       emptyHeight={180}
-      footnote={
-        geometry.skipped > 0
-          ? `另有 ${geometry.skipped} 个零值样本（失败或未计量）未参与描点，它们会在原点堆成一团`
-          : '只统计首字延迟与总耗时都有观测的请求'
-      }
     >
       <PlotArea
         height={180}

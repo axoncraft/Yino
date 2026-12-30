@@ -33,6 +33,16 @@ const COLORS = {
   reasoning: 'var(--color-chart-reasoning)',
 } as const;
 
+export function sessionUsageCardProps(cumulative: SessionCumulative) {
+  return {
+    icon: <DatabaseIcon size={14} />,
+    title: 'Token 用量',
+    total: formatDecimalCount(cumulative.totalTokens),
+    bar: barSegments(cumulative),
+    rows: rows(cumulative),
+  };
+}
+
 export const SessionUsagePopover: React.FC<{
   cumulative: SessionCumulative;
   children: React.ReactNode;
@@ -40,15 +50,7 @@ export const SessionUsagePopover: React.FC<{
   <HoverCard
     tone="surface"
     width={SURFACE_CARD_WIDTH}
-    content={
-      <MetricUsageCard
-        icon={<DatabaseIcon size={14} />}
-        title="Token 用量"
-        total={formatDecimalCount(cumulative.totalTokens)}
-        bar={barSegments(cumulative)}
-        rows={rows(cumulative)}
-      />
-    }
+    content={<MetricUsageCard {...sessionUsageCardProps(cumulative)} />}
   >
     {children}
   </HoverCard>

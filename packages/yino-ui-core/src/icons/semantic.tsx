@@ -66,7 +66,7 @@ export const CompassRuleIcon: React.FC<IconProps> = ({ size = 16, className = ''
   </svg>
 );
 
-/** 伴侣悬浮球 / 微岛（替代分享三节点）。 */
+/** 桌面悬浮球 / 应用内浮窗（替代分享三节点）。 */
 export const CompanionOrbIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className} {...props}>
     <circle cx="8" cy="8" r="5.8" />
@@ -104,13 +104,21 @@ export const InfoCircleIcon: React.FC<IconProps> = ({ size = 16, className = '',
   </svg>
 );
 
-/** 选区截屏框（替代含义模糊的剪刀）。 */
+/** 区域截屏剪刀图标。 */
 export const ScreenCaptureIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className} {...props}>
-    <path d="M2.2 5.4V3.4A1.2 1.2 0 0 1 3.4 2.2H5.4" />
-    <path d="M10.6 2.2H12.6A1.2 1.2 0 0 1 13.8 3.4V5.4" />
-    <path d="M13.8 10.6V12.6A1.2 1.2 0 0 1 12.6 13.8H10.6" />
-    <path d="M5.4 13.8H3.4A1.2 1.2 0 0 1 2.2 12.6V10.6" />
-    <circle cx="8" cy="8" r="1.8" />
+    <circle cx="4.4" cy="4.4" r="2.1" />
+    <circle cx="4.4" cy="11.6" r="2.1" />
+    <path d="M6.0 5.9L13.6 12.6" />
+    <path d="M6.0 10.1L13.6 3.4" />
+  </svg>
+);
+
+/** 键盘模式切换图标（移动端语音按住说话态切回文字输入）。 */
+export const KeyboardIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className} {...props}>
+    <rect x="1.6" y="3.2" width="12.8" height="9.6" rx="2" />
+    <path d="M4.4 6.2H4.41M7.0 6.2H7.01M9.6 6.2H9.61M11.6 6.2H11.61M4.4 8.5H4.41M7.0 8.5H7.01M9.6 8.5H9.61M11.6 8.5H11.61" strokeWidth="1.5" />
+    <path d="M5.4 10.6H10.6" />
   </svg>
 );

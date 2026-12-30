@@ -43,7 +43,7 @@ export const MobileWorkspaceHome: React.FC<MobileWorkspaceHomeProps> = ({
   const [callMinimized, setCallMinimized] = useState(false);
   const [pendingSettingsSection, setPendingSettingsSection] = useState<SettingsSection | null>(null);
   const [islandEnabled] = useMobileIslandEnabled();
-  /** 会话视图把「开始语音」「收线」「文字插话」挂进来，顶栏、微岛与通话页共用同一条链路。 */
+  /** 会话视图把「开始语音」「收线」「文字插话」挂进来，顶栏、浮窗与通话页共用同一条链路。 */
   const voiceStartRef = useRef<(() => void) | null>(null);
   const voiceStopRef = useRef<(() => void) | null>(null);
   const textSubmitRef = useRef<((text: string) => void) | null>(null);
@@ -98,7 +98,7 @@ export const MobileWorkspaceHome: React.FC<MobileWorkspaceHomeProps> = ({
     setConfigRevision((value) => value + 1);
   }, []);
 
-  // 无论用户在「设置 › 系统设置」关闭随身微岛，若有通话被最小化立即还原全屏，杜绝无界面僵尸通话。
+  // 无论用户在「设置 › 系统设置」关闭应用内浮窗，若有通话被最小化立即还原全屏，杜绝无界面僵尸通话。
   React.useEffect(() => {
     if (!islandEnabled && callMinimized) {
       setCallMinimized(false);

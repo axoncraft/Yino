@@ -25,6 +25,10 @@ export interface JobLedgerInput {
    * 对账是定期请求（名册 + 收口事实），只在真正展示作业列表时才有意义：
    * 面板关闭、下拉收起时置 false，避免后台空转打接口。关闭期间只读启动快照。
    */
+  /**
+   * 外部传入的活作业标识集合；传入后直接复用该集合，跳过内部重复轮询。
+   */
+  externalLiveJobIds?: ReadonlySet<string> | null;
   enabled?: boolean;
 }
 
@@ -41,14 +45,21 @@ export interface JobLedger {
   liveJobIds: ReadonlySet<string> | null;
 }
 
-export function useJobLedger({ jobs, sessionId, enabled = true }: JobLedgerInput): JobLedger {
+export function useJobLedger({
+  jobs,
+  sessionId,
+  externalLiveJobIds,
+  enabled = true,
+}: JobLedgerInput): JobLedger {
+  const usesExternal = externalLiveJobIds !== undefined;
   /**
    * 后端此刻真正持有的作业标识。
    *
    * `null` 表示还没对过账（例如刚打开面板）：此时不把任何行判成失效，
    * 免得网络慢一拍就把正在跑的作业显示成已结束。
    */
-  const [liveJobIds, setLiveJobIds] = React.useState<Set<string> | null>(null);
+  const [internalLiveJobIds, setInternalLiveJobIds] = React.useState<Set<string> | null>(null);
+  const liveJobIds = usesExternal ? (externalLiveJobIds ?? null) : internalLiveJobIds;
   /** 作业行的最新快照：对账回调里要按当前台账点名，不能读挂载时那一份。 */
   const jobsRef = React.useRef<readonly JobRow[]>(jobs);
 
@@ -58,18 +69,18 @@ export function useJobLedger({ jobs, sessionId, enabled = true }: JobLedgerInput
 
   // 换车道即重置活名册，避免上一条车道的名册短暂污染当前会话。
   React.useEffect(() => {
-    setLiveJobIds(null);
-  }, [sessionId]);
+    if (!usesExternal) setInternalLiveJobIds(null);
+  }, [sessionId, usesExternal]);
 
   const hasActiveSnapshot = React.useMemo(
     () => jobs.some((job) => isActiveJob(job.status)),
     [jobs],
   );
 
-  // 只有存在进行中快照行时才拉取并轮询活名册；名册确认无活跃作业后立即停表。
+  // 只有存在进行中快照行且未传入外部名册时才拉取并轮询活名册；名册确认无活跃作业后立即停表。
   React.useEffect(() => {
-    if (!enabled || sessionId === null || !hasActiveSnapshot) {
-      setLiveJobIds(null);
+    if (usesExternal || !enabled || sessionId === null || !hasActiveSnapshot) {
+      if (!usesExternal) setInternalLiveJobIds(null);
       return undefined;
     }
     let cancelled = false;
@@ -86,7 +97,7 @@ export function useJobLedger({ jobs, sessionId, enabled = true }: JobLedgerInput
         .then((roster) => {
           if (cancelled) return;
           const live = new Set(roster.jobIds);
-          setLiveJobIds(live);
+          setInternalLiveJobIds(live);
           if (activeJobCount(jobsRef.current, live) === 0) {
             stopTimer();
           }
@@ -101,7 +112,7 @@ export function useJobLedger({ jobs, sessionId, enabled = true }: JobLedgerInput
       cancelled = true;
       stopTimer();
     };
-  }, [enabled, sessionId, hasActiveSnapshot]);
+  }, [usesExternal, enabled, sessionId, hasActiveSnapshot]);
 
   /**
    * 同一个作业标识可能对应多行：作业 ID 在进程内单调，但**重启后会从 1 重新计数**，

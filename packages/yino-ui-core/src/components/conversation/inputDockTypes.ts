@@ -55,6 +55,12 @@ export interface InputDockProps {
   voiceControlsSink?: (controls: VoiceDockControls | null) => void;
   /** 移动端按住说话手势触觉反馈回调（仅原生移动壳传入）。 */
   onHoldHaptic?: (kind: 'selection' | 'long_press' | 'confirm') => void;
+  /** 移动端附件托盘是否已展开（用于 `+` / `×` 状态联动）。 */
+  attachOpen?: boolean;
+  /** 关闭移动端附件托盘。 */
+  onCloseAttach?: () => void;
+  /** 输入框聚焦回调（移动端用于自动收起展开的附件托盘）。 */
+  onInputFocus?: () => void;
   /** 是否可提交。 */
   enabled: boolean;
   /**

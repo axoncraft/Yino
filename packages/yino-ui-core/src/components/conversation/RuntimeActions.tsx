@@ -45,7 +45,7 @@ function statusDotState(status: string): StateDotState {
 }
 
 /** 子代理一行：状态图标打头，点开进入它的运行轨迹。 */
-const SubagentLine: React.FC<{
+export const SubagentLine: React.FC<{
   row: SubagentRow;
   /**
    * 后端对账后的真实状态。

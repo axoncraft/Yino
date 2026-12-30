@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 const STORAGE_KEY = 'yino.mobile.companionIsland.enabled';
 const CHANGE_EVENT = 'yino:mobile-island-pref-change';
 
-/** 读取移动端「App 内随身微岛」开关（默认开启，仅本地存储）。 */
+/** 读取移动端「应用内浮窗」开关（默认开启，仅本地存储）。 */
 export function isMobileIslandEnabled(): boolean {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -14,7 +14,7 @@ export function isMobileIslandEnabled(): boolean {
   }
 }
 
-/** 写入移动端「App 内随身微岛」开关并同步当前视图。 */
+/** 写入移动端「应用内浮窗」开关并同步当前视图。 */
 export function setMobileIslandEnabled(enabled: boolean): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, enabled ? '1' : '0');
@@ -26,7 +26,7 @@ export function setMobileIslandEnabled(enabled: boolean): void {
   }
 }
 
-/** 订阅移动端「App 内随身微岛」开关状态。 */
+/** 订阅移动端「应用内浮窗」开关状态。 */
 export function useMobileIslandEnabled(): [boolean, (enabled: boolean) => void] {
   const [enabled, setEnabledState] = useState<boolean>(() => isMobileIslandEnabled());
 

@@ -283,17 +283,21 @@ export interface DocumentText {
 }
 
 import type {
+  DrawerSize,
   IslandCapability,
   IslandNotificationPayload,
   IslandNotificationSound,
   FreePosition,
   IslandNotificationTone,
   IslandPreferences,
+  IslandResizeDirection,
   QuickShortcutPreset,
 } from './islandTypes';
 export type {
+  DrawerSize,
   FreePosition,
   IslandCapability,
+  IslandResizeDirection,
   IslandNotificationPayload,
   IslandNotificationSound,
   QuickShortcutPreset,

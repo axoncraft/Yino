@@ -106,6 +106,8 @@ pub mod stream_window_router;
 pub mod system_info;
 /// 会话工作区内的交互式终端。
 pub mod terminal;
+/// 应用系统托盘右击主题浮窗。
+pub mod tray_menu;
 /// 界面进程失败时的兜底引导页。
 pub mod ui_failure;
 /// 程序内自更新协调器与版本树热切换。
@@ -141,8 +143,8 @@ use clipboard::{
     clipboard_inspect_summary, clipboard_read_text, clipboard_stage_image, clipboard_write_text,
 };
 use companion_island::{
-    island_begin_drag, island_end_drag, island_get_state, island_get_wake_status,
-    island_notify_ready, island_notify_session_changed, island_open_main,
+    island_begin_drag, island_begin_resize, island_end_drag, island_end_resize, island_get_state,
+    island_get_wake_status, island_notify_ready, island_notify_session_changed, island_open_main,
     island_play_audio_fallback, island_set_surface, island_set_voice_active,
     island_show_context_menu, island_sync_state, island_sync_wake_status, island_test_notification,
     island_trigger_wake_call,
@@ -599,6 +601,8 @@ pub fn run() {
             island_set_surface,
             island_begin_drag,
             island_end_drag,
+            island_begin_resize,
+            island_end_resize,
             island_show_context_menu,
             island_shortcut_status,
             island_trigger_wake_call,
@@ -611,6 +615,10 @@ pub fn run() {
             island_open_main,
             island_test_notification,
             island_play_audio_fallback,
+            tray_menu::tray_menu_get_state,
+            tray_menu::tray_menu_notify_ready,
+            tray_menu::tray_menu_hide,
+            tray_menu::tray_menu_action,
             window_state::desktop_notify_ready,
             usage_overview,
             usage_distribution,

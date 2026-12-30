@@ -23,7 +23,7 @@ The installer automatically:
 1. Deploys the immutable binary version tree to `~/.yino/bin`;
 2. Configures a stable launcher and adds it to `PATH`;
 3. Installs and starts the per-user daemon service (on Windows, registers scheduled task `YinoDaemon` for boot persistence and crash recovery);
-4. Initializes default config and Soul persona files without overwriting existing user files.
+4. Initializes default configuration without overwriting existing user files.
 
 ### Build from source
 
@@ -57,7 +57,7 @@ Source installation builds release binaries, builds the frontend, replaces the c
 .\scripts\install-from-source.ps1 -Components desktop
 ```
 
-`-BinariesOnly` has been removed; use `-Components backend` instead. The stable launcher and `current.json` are installed for every component combination.
+The stable launcher and `current.json` are installed for every component combination.
 
 #### Must run in an independent process tree
 

@@ -8,7 +8,7 @@
 
 ## 1. 项目架构与 Crate 布局
 
-Yino 是基于 Rust 2024 Edition 构建的 Cargo Workspace，包含 41 个 `yino-*` crate。系统严格遵循**洋葱架构（Onion Architecture）**设计范式；核心领域层 `yino-domain` 不依赖 CLI、TUI、Provider、数据库、异步 Runtime 或文件系统等基础设施实现，边界由 Cargo manifest 与架构守卫共同约束。
+Yino 是基于 Rust 2024 Edition 构建的 Cargo Workspace，包含 48 个 `yino-*` crate。系统严格遵循**洋葱架构（Onion Architecture）**设计范式；核心领域层 `yino-domain` 不依赖 CLI、TUI、Provider、数据库、异步 Runtime 或文件系统等基础设施实现，边界由 Cargo manifest 与架构守卫共同约束。
 
 按依赖方向由外向内分层，完整清单以根 `Cargo.toml` 的 `[workspace].members` 为准：
 
@@ -16,19 +16,22 @@ Yino 是基于 Rust 2024 Edition 构建的 Cargo Workspace，包含 41 个 `yino
 入口与宿主层
   yino-cli                 CLI 命令解析、子命令编排与多端入口
   yino-desktop             基于 Tauri 2 的跨平台桌面工作台
+  yino-mobile              基于 Tauri 2 的 Android / iOS 移动远程客户端
+  yino-client-core         桌面与移动端共享的纯 Rust 客户端核心
   yino-tui-runtime         基于 Ratatui 的全屏终端交互
   yino-launcher            稳定入口与不可变版本树切换
   yino-daemon              后台常驻宿主、网关与排他调度
+  yino-relay               无状态内网穿透中继与信令服务端
+  yino-push-relay          无状态移动端离线系统推送转发中继
 
 应用与运行时层
   yino-agent-runtime       Agent 循环、工具分发与子代理委派
   yino-session-runtime     Session 运行时引擎与状态分发
   yino-session             Interaction、Goal、Turn 持久化与领域服务
   yino-eventlog            分帧压缩的会话事件日志
-  yino-memory              Memory 权威存储与 Schema
-  yino-memory-read         Memory 召回与检索投影
-  yino-memory-write        Memory 准入与显式写入
-  yino-memory-ops          Memory 治理与自愈流水线
+  yino-memory              Markdown 卡片记忆存储、索引、检索与治理
+  yino-memory-mmap         只读内存映射安全宿主
+  yino-memory-simd         跨平台向量距离计算（AVX2 / NEON / 标量分派）
   yino-apply               文件编辑应用执行与安全审计
   yino-output-filter       工具输出过滤与 Token 节省
   yino-patch-model         补丁数据模型与纯计算
@@ -46,6 +49,10 @@ Yino 是基于 Rust 2024 Edition 构建的 Cargo Workspace，包含 41 个 `yino
   yino-provider-transport  Provider HTTP / WebSocket 通信与流式处理
   yino-rustls-provider     进程级 Rustls TLS 证书与 Provider
   yino-mcp-runtime         外部 MCP 客户端适配与工具注册
+  yino-tunnel-protocol     零配置内网穿透 Noise_IK 加密与多路复用协议
+  yino-tunnel-host         Daemon 侧内网穿透宿主机适配
+  yino-proxy               运行时环境变量与系统代理发现
+  yino-geolocation         跨平台定位采集与腾讯 / 高德逆地理编码
   yino-voice / yino-voice-bridge / yino-voice-protocol
                            语音领域模型、桥状态机与管道帧协议
 
@@ -85,7 +92,7 @@ Yino 是基于 Rust 2024 Edition 构建的 Cargo Workspace，包含 41 个 `yino
 | 校验项 | 命令 | 说明 |
 |---|---|---|
 | **代码格式** | `cargo fmt --all --check` | 验证 Rust 源码风格 |
-| **静态分析（含类型检查）** | `cargo clippy --workspace --all-targets -- -D warnings` | 全工作区零警告。不再单跑 `cargo check`：clippy 内部就是用 clippy-driver 跑一遍 check 再叠加 lint，两者产物因编译器不同无法复用，单跑 check 只会多编一遍 |
+| **静态分析（含类型检查）** | `cargo clippy --workspace --all-targets -- -D warnings` | 全工作区零警告。不单独运行 `cargo check`：clippy 内部就是用 clippy-driver 跑一遍 check 再叠加 lint，两者产物因编译器不同无法复用，单跑 check 只会多编一遍 |
 | **单元与集成测试** | `cargo test --workspace` | 全模块自动化功能测试。本地门禁只跑变更 crate；CI 的 Linux 腿跑全量，Windows / macOS 腿只跑含平台条件编译的 15 个 crate |
 | **架构合规性** | `python tools/check-architecture.py` | 校验洋葱分层、命名一致性、单文件 ≤ 700 行 |
 | **文档与链接** | `python tools/check-docs.py` | 校验全仓 Markdown 零坏链、UTF-8 without BOM 与产品文档清洁度 |

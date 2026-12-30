@@ -323,7 +323,7 @@ pub fn observe_stream_event(app: &AppHandle, event: &StreamEvent) {
 
     if foreground {
         // 前台绝不弹系统通知，但先完成双通道去重再投递应用内活态横幅事件，
-        // 避免后台推送补发同条旧消息，并让随身微岛在跨会话/跨页时实时提示。
+        // 避免后台推送补发同条旧消息，并让应用内浮窗在跨会话/跨页时实时提示。
         if let Some(ref key) = notice_key {
             let memory_fresh = claim_notice_delivery(key);
             let cursor_fresh = record_cursor_consumed_for_active_profile(key);

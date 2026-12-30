@@ -105,12 +105,12 @@ msiexec /i yino.msi /quiet ADDLOCAL=YinoCore,YinoBackend
 
 ## 配方不变量（改动前必读）
 
-1. **MSI 只写入程序目录 `%USERPROFILE%\.yino\bin`，不接管配置和运行数据。** 用户配置、Soul、identity 和运行态数据由 Yino 自己在用户目录维护；安装末尾的 `yino-launcher.exe daemon install` 只补齐缺失的默认 Soul，绝不覆盖用户内容。配方里不存在指向配置、`skills/`、identity 与运行数据目录的写入。
+1. **MSI 只写入程序目录 `%USERPROFILE%\.yino\bin`，不接管配置和运行数据。** 用户配置、skills、identity 和运行态数据由 Yino 自己在用户目录维护，绝不覆盖用户内容。配方里不存在指向配置、`skills/`、identity 与运行数据目录的写入。
 2. **`yino.cmd` 的 Source 按仓库根解析**（`installer\windows\yino.cmd`），与其余四个路径参数保持一致，因此构建必须从仓库根发起。
-3. **程序组件随 MSI 生命周期管理**：卸载会删除已安装 Feature 内的 `yino.exe`、`yino-desktop.exe`、launcher、`yino.cmd`、`current.json` 与版本目录，并删除开始菜单里为空的 `Yino` 目录；配置、Soul、identity 与运行数据位于 `.yino` 的其他目录中，不会被安装器清理。
-4. **安装末尾会执行 `yino-launcher.exe daemon install`**，即注册当前用户计划任务并播种 `SOUL.md`，条件是 `&YinoBackend = 3`（后端组件被选中）。`Return="ignore"` 表示该动作失败不阻断安装，因此**不得用安装退出码判断服务注册成功**，必须用 `yino daemon status` 或计划任务列表核验。只装桌面端或只装核心时不执行该动作，不会留下后台常驻任务。
+3. **程序组件随 MSI 生命周期管理**：卸载会删除已安装 Feature 内的 `yino.exe`、`yino-desktop.exe`、launcher、`yino.cmd`、`current.json` 与版本目录，并删除开始菜单里为空的 `Yino` 目录；配置、skills、identity 与运行数据位于 `.yino` 的其他目录中，不会被安装器清理。
+4. **安装末尾会执行 `yino-launcher.exe daemon install`**，即注册当前用户计划任务，条件是 `&YinoBackend = 3`（后端组件被选中）。`Return="ignore"` 表示该动作失败不阻断安装，因此**不得用安装退出码判断服务注册成功**，必须用 `yino daemon status` 或计划任务列表核验。只装桌面端或只装核心时不执行该动作，不会留下后台常驻任务。
 5. **`YinoCore` 的必装语义**用 WiX 5 接受的 `AllowAbsent="no"` 表达，落到 MSI Feature 表就是 `DisallowAbsent`（Attributes `0x10`），与 `Absent="disallow"` 是同一语义。WiX 5 不接受 Feature 上的 `Absent` 属性写法。
-6. **`YinoCore` 与 `DesktopShortcut` 的 ID 不可改名或删除**：`MajorUpgrade` 的 Feature 状态迁移按 ID 匹配，换 ID 会中断既有安装的升级映射。`DesktopShortcut` 已不承载组件，只保留 ID。
+6. **`YinoCore` 与 `DesktopShortcut` 的 ID 不可改名或删除**：`MajorUpgrade` 的 Feature 状态迁移按 ID 匹配，换 ID 会中断既有安装的升级映射。`DesktopShortcut` 为无组件的隐藏 Feature，仅保留 ID 以维持升级映射。
 
 ## winget 配方参考
 

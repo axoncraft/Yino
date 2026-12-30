@@ -5,10 +5,10 @@ import type { LocalNoticePayload } from './MobileNavigationShell';
 import type { MobileNavSection } from './MobileNavDrawer';
 
 /*
- * 移动端「App 内随身微岛」纯状态裁决模型。
+ * 移动端「应用内浮窗」纯状态裁决模型。
  *
  * 静息时返回 null（彻底隐藏，不与 52px 顶栏叠双头），有跨页活跃事实时按严格优先级返回唯一形态：
- * 1. 通话最小化悬浮条（call）：用户主动收成微岛时最高优先，支持一键静音、挂断或还原全屏；
+ * 1. 通话最小化悬浮条（call）：用户主动收起为浮窗时最高优先，支持一键静音、挂断或还原全屏；
  * 2. 跨会话待确认提问（question）：非当前正在查看的会话有待答提问时亮琥珀点，一键直达速答；
  * 3. 应用内活态消息横幅（alert）：展示完成/待确认结果并可直达会话，6.5 秒自动收口且支持上滑关闭；
  * 4. 跨页后台运行进度（progress）：离开运行会话浏览其他页面或会话时展示实时阶段。
@@ -118,13 +118,13 @@ export function findRunningSessions(
   return hits;
 }
 
-/** 裁决当前应展示的 App 内随身微岛形态；静息或关闭时返回 null。 */
+/** 裁决当前应展示的应用内浮窗形态；静息或关闭时返回 null。 */
 export function resolveMobileIslandState(
   input: MobileIslandResolveInput,
 ): MobileIslandState | null {
   if (!input.enabled) return null;
 
-  // 1. 最小化语音通话条：只要通话仍活跃且被用户收成微岛，始终最高优先。
+  // 1. 最小化语音通话条：只要通话仍活跃且被用户收起为浮窗，始终最高优先。
   if (input.callActive && input.callMinimized) {
     return {
       kind: 'call',
@@ -161,7 +161,7 @@ export function resolveMobileIslandState(
     };
   }
 
-  // 4. 跨页/后台运行进度：当用户不在该运行会话正文页时，将实时阶段或后台活跃会话挂上微岛。
+  // 4. 跨页/后台运行进度：当用户不在该运行会话正文页时，将实时阶段或后台活跃会话呈现在顶部浮窗。
   const runningElsewhere = findRunningSessions(input.workspaces, viewingSessionId);
   const liveProgressApplies =
     input.turnProgress.working &&

@@ -28,7 +28,7 @@ use crate::{
     McpToolCallResultProjection,
     mcp_stdio_launcher::{McpStdioChild, spawn_mcp_stdio_child},
     mcp_transport::{tool_annotations, tool_call_result_projection},
-    runtime_limits::MCP_HANDSHAKE_TIMEOUT_SECS,
+    runtime_limits::{MCP_INITIALIZE_TIMEOUT_SECS, MCP_TOOLS_LIST_TIMEOUT_SECS},
 };
 
 /// 持久会话握手完成原因。
@@ -165,7 +165,7 @@ impl McpPersistentSession {
         self.write_message(&initialize_request())?;
         let initialize_response = self.wait_for_id(
             MCP_INITIALIZE_ID,
-            Some(Duration::from_secs(MCP_HANDSHAKE_TIMEOUT_SECS)),
+            Some(Duration::from_secs(MCP_INITIALIZE_TIMEOUT_SECS)),
             None,
         )?;
         if initialize_response.get("result").is_none() {
@@ -182,7 +182,7 @@ impl McpPersistentSession {
             self.write_message(&tools_list_request(cursor.as_deref()))?;
             let tools_response = self.wait_for_id(
                 MCP_TOOLS_LIST_ID,
-                Some(Duration::from_secs(MCP_HANDSHAKE_TIMEOUT_SECS)),
+                Some(Duration::from_secs(MCP_TOOLS_LIST_TIMEOUT_SECS)),
                 None,
             )?;
             self.tools.extend(parse_tools(&tools_response));

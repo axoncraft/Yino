@@ -35,6 +35,7 @@ export interface CompanionMicroChatProps {
   workspacePath?: string | null;
   sessionTitle?: string | null;
   followToken?: number;
+  fillHeight?: boolean;
   onOpenMain: () => void;
 }
 
@@ -46,6 +47,7 @@ export const CompanionMicroChat: React.FC<CompanionMicroChatProps> = ({
   workspacePath = null,
   sessionTitle = null,
   followToken = 0,
+  fillHeight = false,
   onOpenMain,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -180,11 +182,13 @@ export const CompanionMicroChat: React.FC<CompanionMicroChatProps> = ({
 
   return (
     <ConversationActionsProvider value={microActions}>
-      <div className="relative">
+      <div className={fillHeight ? 'relative flex-1 min-h-0 flex flex-col' : 'relative'}>
         <div
           ref={scrollRef}
           data-allow-native-menu
-          className="max-h-[260px] overflow-y-auto scroll-visible pr-0.5 select-text"
+          className={`${
+            fillHeight ? 'flex-1 min-h-0' : 'max-h-[260px]'
+          } overflow-y-auto scroll-visible pr-0.5 select-text`}
         >
           <div ref={contentRef} className="space-y-2.5">
             {hasEarlier && (
