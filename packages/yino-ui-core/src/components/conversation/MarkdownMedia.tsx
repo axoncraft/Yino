@@ -1,9 +1,10 @@
 import React from 'react';
 import { isDesktopHost, isNativeHost } from '../../backend';
 import { attachmentMediaUrl } from '../../ipc';
-import { isMobileNativeHost, mobileOpenVideoPlayer } from '../../ipcMobileNative';
+import { isMobileNativeHost } from '../../ipcMobileNative';
 import { SpeakerIcon } from '../../icons';
 import { isAbsoluteMediaPath, type MediaKind } from './media';
+import { MobileAudioPlayer, MobileVideoPlayer } from './MobileMediaPlayers';
 import {
   DOWNLOAD_KIND_ATTR,
   DOWNLOAD_NAME_ATTR,
@@ -15,9 +16,7 @@ import {
  * 正文里的一段音频或视频。
  *
  * 桌面端保留系统 WebView 的 `<audio controls>` / `<video controls>`；
- * 移动端原生宿主下：
- * - 视频改为简洁原生播放卡片，点击拉起原生全屏播放器（`YinoVideoPlayerActivity`）；
- * - 音频隐藏浏览器默认灰白播放条，渲染符合设计令牌的极简播放控件。
+ * 移动端原生宿主下使用内嵌自定义播放控件（支持拖动进度、静音与全屏无缝续播）。
  */
 
 const READ_AHEAD_MARGIN = '400px';
@@ -28,78 +27,6 @@ function pauseOtherMedia(current: HTMLMediaElement): void {
     if (node !== current && !node.paused) node.pause();
   }
 }
-
-function formatDuration(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return '0:00';
-  const total = Math.floor(sec);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-const MobileAudioBar: React.FC<{
-  src: string;
-  label: string;
-  onError: (event: React.SyntheticEvent<HTMLMediaElement>) => void;
-}> = ({ src, label, onError }) => {
-  const audioRef = React.useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = React.useState(false);
-  const [currentTime, setCurrentTime] = React.useState(0);
-  const [duration, setDuration] = React.useState(0);
-
-  const toggle = () => {
-    const el = audioRef.current;
-    if (el === null) return;
-    if (el.paused) {
-      pauseOtherMedia(el);
-      void el.play().catch(() => setPlaying(false));
-    } else {
-      el.pause();
-    }
-  };
-
-  const progress = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
-
-  return (
-    <span className="flex w-full items-center gap-2.5 rounded-xl bg-surface-sunken px-3 py-2 hairline border-border-hairline">
-      <audio
-        ref={audioRef}
-        src={src}
-        preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => {
-          setPlaying(false);
-          setCurrentTime(0);
-        }}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
-        onError={onError}
-        className="hidden"
-      />
-      <button
-        type="button"
-        aria-label={playing ? `暂停 ${label}` : `播放 ${label}`}
-        onClick={toggle}
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-semibold active:opacity-80"
-      >
-        {playing ? '❚❚' : '▶'}
-      </button>
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="truncate text-meta font-medium text-text-primary">{label}</span>
-        <span className="relative h-1.5 w-full overflow-hidden rounded-full bg-border">
-          <span
-            className="block h-full origin-left bg-primary"
-            style={{ transform: `scaleX(${progress / 100})` }}
-          />
-        </span>
-      </span>
-      <span className="shrink-0 text-micro tabular-nums text-text-tertiary">
-        {formatDuration(currentTime)} / {formatDuration(duration)}
-      </span>
-    </span>
-  );
-};
 
 export const MarkdownMedia: React.FC<{
   kind: MediaKind;
@@ -259,8 +186,12 @@ export const MarkdownMedia: React.FC<{
   if (kind === 'audio') {
     if (mobileNative) {
       return (
-        <span ref={anchor} {...downloadAttrs} className="my-2 block w-full max-w-[520px]">
-          <MobileAudioBar src={source} label={label} onError={handleMediaError} />
+        <span
+          ref={anchor}
+          {...downloadAttrs}
+          className={variant === 'shelf' ? 'block h-full w-full' : 'my-2 block w-full max-w-[520px]'}
+        >
+          <MobileAudioPlayer src={source} label={label} variant={variant} onError={handleMediaError} />
         </span>
       );
     }
@@ -308,27 +239,19 @@ export const MarkdownMedia: React.FC<{
 
   if (mobileNative) {
     return (
-      <span ref={anchor} {...downloadAttrs} className={variant === 'shelf' ? 'block h-full w-full' : 'my-2 block w-full max-w-[440px]'}>
-        <button
-          type="button"
-          onClick={() => {
-            void mobileOpenVideoPlayer(source, label, downloadTarget?.source).catch(() => {
-              setFailureReason('无法打开原生视频播放器');
-              setFailed(true);
-            });
-          }}
-          className={`flex w-full items-center gap-3 rounded-xl bg-surface-sunken px-3.5 py-3 text-left hairline border-border-hairline active:opacity-80 ${
-            variant === 'shelf' ? 'h-full min-h-[76px]' : 'min-h-[68px]'
-          }`}
-        >
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground text-sm font-semibold">
-            ▶
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm font-semibold text-text-primary">{label}</span>
-            <span className="truncate text-meta text-text-secondary">点击原生全屏播放</span>
-          </span>
-        </button>
+      <span
+        ref={anchor}
+        {...downloadAttrs}
+        className={variant === 'shelf' ? 'block h-full w-full' : 'my-2 block w-full max-w-[520px]'}
+      >
+        <MobileVideoPlayer
+          src={source}
+          label={label}
+          alt={alt}
+          variant={variant}
+          remotePath={downloadTarget?.source}
+          onError={handleMediaError}
+        />
       </span>
     );
   }

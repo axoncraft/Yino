@@ -12,6 +12,8 @@ import { markAttachmentDownloaded } from '@yino/ui-core/components/conversation/
 import { CodeBlock } from '@yino/ui-core/components/conversation/CodeBlock';
 import { FileTree } from '@yino/ui-core/components/conversation/fileTree';
 import { Markdown } from '@yino/ui-core/components/conversation/Markdown';
+import { MarkdownMedia } from '@yino/ui-core/components/conversation/MarkdownMedia';
+import { mediaKindOf } from '@yino/ui-core/components/conversation/media';
 import { Button, IconButton, SegmentedControl } from '@yino/ui-core/components/ui/controls';
 import { EmptyState, ListRow, LoadingState, Panel, Text } from '@yino/ui-core/components/ui/surfaces';
 import { ChevronRightIcon, FileIcon, RefreshIcon } from '@yino/ui-core/icons';
@@ -99,6 +101,7 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
   const isImage = IMAGE_EXTS.has(ext);
   const isPdf = ext === 'pdf';
   const isMarkdown = MARKDOWN_EXTS.has(ext);
+  const mediaKind = useMemo(() => (targetPath !== null ? mediaKindOf(targetPath) : null), [targetPath]);
   const [pdfOpening, setPdfOpening] = useState(false);
 
   const openPdfNatively = useCallback(async () => {
@@ -145,6 +148,9 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
       if (isPdf && isMobileNativeHost()) {
         return;
       }
+      if (mediaKind !== null) {
+        return;
+      }
       if (isImage) {
         const bytes = await ipc.readWorkspaceBytes(base, targetPath);
         if (serial !== requestSerialRef.current) return;
@@ -166,7 +172,7 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
         setLoading(false);
       }
     }
-  }, [isImage, isPdf, needsWorkspace, targetPath, workspaceRoot]);
+  }, [isImage, isPdf, mediaKind, needsWorkspace, targetPath, workspaceRoot]);
 
   useEffect(() => {
     void loadTarget();
@@ -280,6 +286,13 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
                   {pdfOpening ? '正在准备 PDF…' : '下载并用原生阅读器打开'}
                 </Button>
               </Panel>
+            ) : mediaKind !== null ? (
+              <MarkdownMedia
+                kind={mediaKind}
+                destination={targetPath}
+                candidates={[targetPath]}
+                alt={sheetTitle}
+              />
             ) : loading ? (
               <LoadingState label="正在读取远端文件" />
             ) : error !== null ? (

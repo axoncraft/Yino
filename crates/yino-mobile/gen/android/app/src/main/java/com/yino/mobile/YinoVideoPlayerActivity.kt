@@ -34,12 +34,20 @@ class YinoVideoPlayerActivity : AppCompatActivity() {
     private const val EXTRA_URL = "video_url"
     private const val EXTRA_TITLE = "video_title"
     private const val EXTRA_LOCAL_PATH = "local_path"
+    private const val EXTRA_START_MS = "start_ms"
 
-    fun launch(context: Context, url: String, title: String, localPath: String?): Boolean {
+    fun launch(
+      context: Context,
+      url: String,
+      title: String,
+      localPath: String?,
+      startMs: Int = 0,
+    ): Boolean {
       return try {
         val intent = Intent(context, YinoVideoPlayerActivity::class.java).apply {
           putExtra(EXTRA_URL, url)
           putExtra(EXTRA_TITLE, title)
+          putExtra(EXTRA_START_MS, startMs.coerceAtLeast(0))
           if (!localPath.isNullOrBlank()) putExtra(EXTRA_LOCAL_PATH, localPath)
           if (context !is Activity) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -74,6 +82,7 @@ class YinoVideoPlayerActivity : AppCompatActivity() {
     val rawUrl = intent.getStringExtra(EXTRA_URL)?.trim().orEmpty()
     videoTitle = intent.getStringExtra(EXTRA_TITLE)?.trim().orEmpty().ifEmpty { "视频播放" }
     localPath = intent.getStringExtra(EXTRA_LOCAL_PATH)?.trim()?.takeIf { File(it).isFile }
+    val startMs = intent.getIntExtra(EXTRA_START_MS, 0).coerceAtLeast(0)
 
     val uri = when {
       localPath != null -> YinoFileOpener.buildFileUri(this, File(localPath!!))
@@ -166,6 +175,9 @@ class YinoVideoPlayerActivity : AppCompatActivity() {
 
     vv.setOnPreparedListener { mp ->
       sp.visibility = View.GONE
+      if (startMs > 0) {
+        mp.seekTo(startMs)
+      }
       mp.start()
     }
     vv.setOnErrorListener { _, _, _ ->

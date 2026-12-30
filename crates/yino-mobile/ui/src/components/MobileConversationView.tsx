@@ -12,6 +12,7 @@ import { deriveTurnProgress, publishTurnProgress } from '@yino/ui-core/conversat
 import { useConversationMcp } from '@yino/ui-core/conversation/useConversationMcp';
 import { effectiveSessionModelHint, resolveEffectiveModel } from '@yino/ui-core/conversation/viewConfig';
 import { sessionWriteGate } from '@yino/ui-core/sessionOpening';
+import { useLatestTurnDiff } from '@yino/ui-core/conversation/dockCells';
 import { ConversationActionsProvider, UnfoldingProvider } from '@yino/ui-core/components/conversation/actions';
 import { ConversationCover } from '@yino/ui-core/components/conversation/ConversationCover';
 import { ConversationStream } from '@yino/ui-core/components/conversation/ConversationStream';
@@ -235,6 +236,7 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
   useExpiringNotice(createError, clearCreateError);
 
   const shown = useSettledValue<StageFrame>({ key: sessionKey, turns: conversation.state.turns }, settling);
+  const dockDiff = useLatestTurnDiff(shown.turns);
   const heroVisible = showsHero({
     noSelection: selection === null,
     pending: selection?.pending === true,
@@ -487,6 +489,8 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
               incomingShareSource={incomingShareSource}
               onClearIncomingShareText={onClearIncomingShareText}
               dockPlan={dockPlan}
+              dockDiff={dockDiff}
+              onOpenDiff={actions.openChanges}
               notifications={conversation.state.notifications}
               voiceStartToken={voiceStartToken}
               voiceStopToken={voiceStopToken}

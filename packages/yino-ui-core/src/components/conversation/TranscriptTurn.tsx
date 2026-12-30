@@ -148,6 +148,8 @@ export interface TurnBlockProps {
    * 正文被挤得只剩几行。桌面端保留它们作为工作台证据，移动端只看对话本身。
    */
   mobile?: boolean;
+  /** 最新一轮改动已提升到输入坞上方统一收敛容器时，隐藏时间线内的重复改动卡片。 */
+  hideChangedFiles?: boolean;
 }
 
 export const TurnBlock = React.memo<TurnBlockProps>(
@@ -161,6 +163,7 @@ export const TurnBlock = React.memo<TurnBlockProps>(
     live = false,
     memoized = false,
     mobile = false,
+    hideChangedFiles = false,
   }) => {
     const files = changedFilesOf(turn.changes);
     const cells = orderTurnCells(applyHiddenCells(turn.cells, hiddenCells));
@@ -207,7 +210,7 @@ export const TurnBlock = React.memo<TurnBlockProps>(
      * 因此卡片不会被读成下一轮的开场白；没有收尾时卡片落在轮末。
      */
     const card =
-      mobile || files.length === 0 ? null : (
+      mobile || hideChangedFiles || files.length === 0 ? null : (
         <ChangedFilesCard
           files={files}
           onOpen={(index) => onOpenChange(turn.id, turnNumber, index)}

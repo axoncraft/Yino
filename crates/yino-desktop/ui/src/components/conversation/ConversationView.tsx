@@ -15,8 +15,8 @@ import { goalSessionSelection } from '@yino/ui-core/sessionOpening';
 import { ConversationStream } from '@yino/ui-core/components/conversation/ConversationStream';
 import { ConversationCover } from '@yino/ui-core/components/conversation/ConversationCover';
 import { InputDock } from '@yino/ui-core/components/conversation/InputDock';
-import { PlanDock } from '@yino/ui-core/components/conversation/PlanDock';
-import { NotificationDock } from '@yino/ui-core/components/conversation/NotificationDock';
+import { ConversationDockTray } from '@yino/ui-core/components/conversation/ConversationDockTray';
+import { useLatestTurnDiff } from '@yino/ui-core/conversation/dockCells';
 import { SidebarRight } from '../../sidebarRight/SidebarRight';
 import { useRailLayout } from '../../sidebarRight/useRailLayout';
 import { ConversationActionsProvider, UnfoldingProvider } from '@yino/ui-core/components/conversation/actions';
@@ -419,6 +419,7 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
     { key: sessionKey, turns: conversation.state.turns },
     settling,
   );
+  const dockDiff = useLatestTurnDiff(shown.turns);
 
   /**
    * 首屏条件：还没有选中会话，或者这一屏没有正文可看（判据见 `stage.ts` 的 `showsHero`）。
@@ -512,6 +513,7 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                         prependToken={conversation.prependToken}
                         reflectionNotice={visibleReflection}
                         readOnly={gate.readOnly}
+                        hideLatestChangedFiles
                       />
                     </UnfoldingProvider>
                   </div>
@@ -582,12 +584,15 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                   backgroundImage: 'linear-gradient(to top, var(--color-canvas), transparent)',
                 }}
               />
-              {/*
-                固定计划坞：会话级「当前计划」，与时间线里的计划单元分工不同。
-                钉在输入坞正上方，随会话重挂载，展开态不跨会话沿用。
-              */}
-              <PlanDock key={shown.key} plan={dockPlan} />
-              <NotificationDock notifications={conversation.state.notifications} />
+              {/* 输入坞上方三类单元格（计划 / 改动 / 通知）单类直显、多类两级收敛。 */}
+              <ConversationDockTray
+                sessionKey={shown.key}
+                plan={dockPlan}
+                diff={dockDiff}
+                notifications={conversation.state.notifications}
+                onOpenDiff={actions.openChanges}
+                variant="desktop"
+              />
               <InputDock
                 workspaceRoot={workspace?.path ?? null}
                 workspaceId={selection?.workspaceId ?? workspace?.id ?? null}

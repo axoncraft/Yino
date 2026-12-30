@@ -26,6 +26,38 @@ export interface ChangedFilesCardProps {
   onOpen: (index: number) => void;
 }
 
+export const ChangedFilesList: React.FC<{
+  files: ChangedFile[];
+  onOpen: (index: number) => void;
+  className?: string;
+}> = ({ files, onOpen, className = '' }) => (
+  <ul className={`pr-1 space-y-0.5 ${className}`}>
+    {files.map((file, index) => (
+      <li key={file.path}>
+        <button
+          type="button"
+          onClick={() => onOpen(index)}
+          title={file.path}
+          aria-label={`查看 ${file.path} 的改动`}
+          className="group/file yino-hit-y relative w-full h-7 px-1 flex items-center gap-1.5 rounded-xs text-left transition-colors duration-100 hover:bg-hover"
+        >
+          <span className="flex-1 min-w-0 truncate text-row text-text-prose">
+            {file.path}
+            {file.movePath !== null && (
+              <span className="text-text-tertiary"> → {file.movePath}</span>
+            )}
+          </span>
+          <DiffStat added={file.added} removed={file.removed} className="shrink-0" />
+          <ChevronRightIcon
+            size={12}
+            className="shrink-0 text-text-tertiary opacity-0 transition-opacity duration-150 group-hover/file:opacity-100"
+          />
+        </button>
+      </li>
+    ))}
+  </ul>
+);
+
 export const ChangedFilesCard: React.FC<ChangedFilesCardProps> = ({ files, onOpen }) => {
   const [open, setOpen] = React.useState(false);
   const single = files.length === 1 ? files[0] : null;
@@ -52,31 +84,7 @@ export const ChangedFilesCard: React.FC<ChangedFilesCardProps> = ({ files, onOpe
 
       {open && (
         <DisclosureBody>
-          <ul className="pr-1 space-y-0.5">
-            {files.map((file, index) => (
-              <li key={file.path}>
-                <button
-                  type="button"
-                  onClick={() => onOpen(index)}
-                  title={file.path}
-                  aria-label={`查看 ${file.path} 的改动`}
-                  className="group/file w-full h-7 px-1 flex items-center gap-1.5 rounded-xs text-left transition-colors duration-100 hover:bg-hover"
-                >
-                  <span className="flex-1 min-w-0 truncate text-row text-text-prose">
-                    {file.path}
-                    {file.movePath !== null && (
-                      <span className="text-text-tertiary"> → {file.movePath}</span>
-                    )}
-                  </span>
-                  <DiffStat added={file.added} removed={file.removed} className="shrink-0" />
-                  <ChevronRightIcon
-                    size={12}
-                    className="shrink-0 text-text-tertiary opacity-0 transition-opacity duration-150 group-hover/file:opacity-100"
-                  />
-                </button>
-              </li>
-            ))}
-          </ul>
+          <ChangedFilesList files={files} onOpen={onOpen} />
         </DisclosureBody>
       )}
     </div>

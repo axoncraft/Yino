@@ -178,7 +178,7 @@ type NotificationCell = {
 ```
 
 - 同 `correlationKey` 折叠为一条，保留最新状态。
-- 组件名 `NotificationDock`，挂在 `PlanDock` 之后、`InputDock` 之前；折叠态只留最新一条，展开态列出全部历史（容器内滚动）。通知不进正文时间线，因此不提供时间线卡片；共享的状态元数据与图标解析在 `notificationVisual.tsx`。组件必须遵守 `docs/design/ui-constraints.md` 与 `docs/design/workbench-design-system.md`。
+- 组件名 `NotificationDock`，挂在 `PlanDock` 之后、`InputDock` 之前；当 `plan`、`diff`（最新一轮改动）与 `notify` 同时存在任意两类及以上时，由 `ConversationDockTray` 收敛为单行入口并向上展开两级浮层（一级选分类、二级看明细）。折叠态只留最新一条，展开态列出全部历史（容器内滚动）。通知不进正文时间线，因此不提供时间线卡片；共享的状态元数据与图标解析在 `notificationVisual.tsx`。组件必须遵守 `docs/design/ui-constraints.md` 与 `docs/design/workbench-design-system.md`。
 - 链接按钮只走系统浏览器打开 http/https 地址；打不开时把地址复制到剪贴板并直说打不开，不允许出现静默无响应。
 
 ### TUI

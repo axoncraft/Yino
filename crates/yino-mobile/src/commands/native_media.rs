@@ -210,13 +210,14 @@ fn fetch_and_cache_viewer_image(
     })))
 }
 
-/// 拉起原生全屏视频播放器（本地已下载附件优先）。
+/// 拉起原生全屏视频播放器（本地已下载附件优先，支持从内嵌播放位置无缝续播）。
 #[tauri::command(async)]
 pub fn mobile_open_video_player(
     app: tauri::AppHandle,
     url: String,
     title: Option<String>,
     remote_path: Option<String>,
+    start_position_ms: Option<u32>,
 ) -> Result<bool, String> {
     let local_path = remote_path
         .as_deref()
@@ -230,7 +231,13 @@ pub fn mobile_open_video_player(
                 .map(|entry| entry.local_path)
         })
         .unwrap_or_default();
-    call_native_open_video_player(&url, title.as_deref().unwrap_or("视频播放"), &local_path)
+    let start_ms = start_position_ms.unwrap_or(0).min(i32::MAX as u32) as i32;
+    call_native_open_video_player(
+        &url,
+        title.as_deref().unwrap_or("视频播放"),
+        &local_path,
+        start_ms,
+    )
 }
 
 /// 将前端已读取的图片字节写入应用缓存目录并拉起系统分享菜单。
@@ -331,7 +338,12 @@ fn call_native_open_image_viewer(_items_json: &str, _initial_index: usize) -> Re
 }
 
 #[cfg(target_os = "android")]
-fn call_native_open_video_player(url: &str, title: &str, local_path: &str) -> Result<bool, String> {
+fn call_native_open_video_player(
+    url: &str,
+    title: &str,
+    local_path: &str,
+    start_ms: i32,
+) -> Result<bool, String> {
     use jni::objects::JValue;
     crate::android_tls::with_android_activity(|env, handles, activity| {
         let j_url = env.new_string(url)?;
@@ -341,13 +353,14 @@ fn call_native_open_video_player(url: &str, title: &str, local_path: &str) -> Re
             &handles.native_platform_class,
             jni::jni_str!("openVideoPlayer"),
             jni::jni_sig!(
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z"
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Z"
             ),
             &[
                 JValue::Object(activity),
                 JValue::Object(j_url.as_ref()),
                 JValue::Object(j_title.as_ref()),
                 JValue::Object(j_local.as_ref()),
+                JValue::Int(start_ms),
             ],
         )?;
         res.z()
@@ -360,6 +373,7 @@ fn call_native_open_video_player(
     _url: &str,
     _title: &str,
     _local_path: &str,
+    _start_ms: i32,
 ) -> Result<bool, String> {
     Err("当前平台未启用移动端原生视频播放器".to_owned())
 }

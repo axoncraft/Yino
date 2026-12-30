@@ -13,8 +13,9 @@ import {
   voiceCapabilityPending,
 } from '@yino/ui-core/sessionOpening';
 import { InputDock, type InputDockProps } from '@yino/ui-core/components/conversation/InputDock';
-import { NotificationDock } from '@yino/ui-core/components/conversation/NotificationDock';
-import { PlanDock } from '@yino/ui-core/components/conversation/PlanDock';
+import { ConversationDockTray } from '@yino/ui-core/components/conversation/ConversationDockTray';
+import type { DockDiffSource } from '@yino/ui-core/conversation/dockCells';
+import type { NotificationCell, PlanProjection } from '@yino/ui-core/conversation/transcript';
 import { dispatchInsertComposerDraft } from '@yino/ui-core/hostBridge';
 import { Button } from '@yino/ui-core/components/ui/controls';
 import { Panel, Text } from '@yino/ui-core/components/ui/surfaces';
@@ -36,8 +37,10 @@ export interface MobileConversationDockProps {
   incomingShareText: string | null;
   incomingShareSource?: 'share' | 'clipboard';
   onClearIncomingShareText?: () => void;
-  dockPlan: React.ComponentProps<typeof PlanDock>['plan'];
-  notifications: React.ComponentProps<typeof NotificationDock>['notifications'];
+  dockPlan: PlanProjection | null;
+  dockDiff?: DockDiffSource | null;
+  onOpenDiff?: (turnId: string, turnNumber: number, fileIndex: number) => void;
+  notifications: NotificationCell[];
   voiceStartToken: number;
   voiceStopToken: number;
   busy: boolean;
@@ -113,6 +116,8 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
   incomingShareSource = 'share',
   onClearIncomingShareText,
   dockPlan,
+  dockDiff = null,
+  onOpenDiff,
   notifications,
   voiceStartToken,
   voiceStopToken,
@@ -250,8 +255,14 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
         </Panel>
       </div>
     )}
-    <PlanDock key={shownKey} plan={dockPlan} />
-    <NotificationDock notifications={notifications} variant="mobile" />
+    <ConversationDockTray
+      sessionKey={shownKey}
+      plan={dockPlan}
+      diff={dockDiff}
+      notifications={notifications}
+      onOpenDiff={onOpenDiff}
+      variant="mobile"
+    />
     <InputDock
       workspaceRoot={workspace?.path ?? null}
       workspaceId={selection?.workspaceId ?? workspace?.id ?? null}

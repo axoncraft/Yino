@@ -17,12 +17,12 @@ import { DisclosureBody, DisclosureRow } from './DisclosureRow';
 const SUMMARY_MAX_CHARS = 48;
 
 /** 标题：这条通知在说什么（轮次开始 / 输出加快 / 长时间无输出 / 会话结束）。 */
-function notificationTitle(cell: NotificationCell): string {
+export function notificationTitle(cell: NotificationCell): string {
   return cell.title.trim();
 }
 
 /** 摘要首行：取第一行非空文本，超出上限按字符截断，避免长日志把行压扁。 */
-function notificationSummaryLine(cell: NotificationCell): string {
+export function notificationSummaryLine(cell: NotificationCell): string {
   const line = cell.summary
     .split(/\r?\n/)
     .map((part) => part.trim())
@@ -65,6 +65,59 @@ export function notificationElapsedMs(
   return latest - earliest;
 }
 
+export const NotificationRowsList: React.FC<{
+  notifications: NotificationCell[];
+  variant?: 'desktop' | 'mobile';
+  className?: string;
+}> = ({ notifications, variant = 'desktop', className = '' }) => {
+  /* 新到旧：展开后第一眼看到的仍是最新那条。 */
+  const ordered = [...notifications].reverse();
+  return (
+    <ul className={`dock-scroll mb-1 overflow-y-auto pr-1 ${className}`}>
+      {ordered.map((cell) => {
+        const rowMeta = NOTIFICATION_STATUS_META[cell.status] ?? NOTIFICATION_STATUS_META.info;
+        const cellTitle = notificationTitle(cell);
+        const cellSummary = notificationSummaryLine(cell);
+        const showTitle = variant === 'desktop' && cellTitle.length > 0;
+        const elapsed = notificationElapsedMs(notifications, cell);
+        return (
+          <li
+            key={cell.id}
+            className="flex h-7 items-center gap-2 min-w-0"
+            data-notification-id={cell.notificationId}
+            data-notification-status={cell.status}
+            title={`${cell.title} ${cell.summary}`.trim()}
+          >
+            <span className={`shrink-0 ${rowMeta.tone}`} aria-hidden="true">
+              {notificationIcon(cell.icon, rowMeta.icon)}
+            </span>
+            {showTitle && (
+              <span className="shrink-0 max-w-[38%] truncate text-row text-text-prose">
+                {cellTitle}
+              </span>
+            )}
+            <span
+              className={`min-w-0 flex-1 truncate text-meta ${
+                showTitle ? 'text-text-tertiary' : 'text-row text-text-prose'
+              }`}
+            >
+              {cellSummary || cellTitle}
+            </span>
+            <span className={`shrink-0 tabular-nums text-meta ${rowMeta.tone}`}>
+              {rowMeta.label}
+            </span>
+            {elapsed !== null && (
+              <span className="shrink-0 tabular-nums text-meta text-text-caption">
+                {formatDurationPadded(elapsed)}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+};
+
 export const NotificationDock: React.FC<{
   notifications: NotificationCell[];
   /**
@@ -90,13 +143,13 @@ export const NotificationDock: React.FC<{
   const elapsed = notificationElapsedMs(notifications, latest);
   const metaText =
     elapsed === null ? meta.label : `${meta.label} · ${formatDurationPadded(elapsed)}`;
-  /* 新到旧：展开后第一眼看到的仍是最新那条。 */
-  const ordered = [...notifications].reverse();
   return (
     <section
       aria-label="通知"
       data-testid="notification-dock"
-      className="popover-up-in shrink-0 flex justify-center px-4 pt-2"
+      className={`popover-up-in shrink-0 flex justify-center ${
+        variant === 'mobile' ? 'px-2.5 pt-1.5' : 'px-4 pt-2'
+      }`}
     >
       <div className="w-full max-w-chat rounded-md hairline border-border shadow-card bg-surface px-1.5 py-0.5">
         <DisclosureRow
@@ -111,50 +164,11 @@ export const NotificationDock: React.FC<{
         {open && (
           <DisclosureBody>
             {/* 一屏 6 条（6 × 28px）；更早的历史在容器内纵向滑动查看。 */}
-            <ul className="dock-scroll mb-1 max-h-[168px] overflow-y-auto pr-1">
-              {ordered.map((cell) => {
-                const rowMeta =
-                  NOTIFICATION_STATUS_META[cell.status] ?? NOTIFICATION_STATUS_META.info;
-                const cellTitle = notificationTitle(cell);
-                const cellSummary = notificationSummaryLine(cell);
-                // 桌面两段并列；移动端只留摘要，摘要为空时退回标题。
-                const showTitle = variant === 'desktop' && cellTitle.length > 0;
-                const elapsed = notificationElapsedMs(notifications, cell);
-                return (
-                  <li
-                    key={cell.id}
-                    className="flex h-7 items-center gap-2 min-w-0"
-                    data-notification-id={cell.notificationId}
-                    data-notification-status={cell.status}
-                    title={`${cell.title} ${cell.summary}`.trim()}
-                  >
-                    <span className={`shrink-0 ${rowMeta.tone}`} aria-hidden="true">
-                      {notificationIcon(cell.icon, rowMeta.icon)}
-                    </span>
-                    {showTitle && (
-                      <span className="shrink-0 max-w-[38%] truncate text-row text-text-prose">
-                        {cellTitle}
-                      </span>
-                    )}
-                    <span
-                      className={`min-w-0 flex-1 truncate text-meta ${
-                        showTitle ? 'text-text-tertiary' : 'text-row text-text-prose'
-                      }`}
-                    >
-                      {cellSummary || cellTitle}
-                    </span>
-                    <span className={`shrink-0 tabular-nums text-meta ${rowMeta.tone}`}>
-                      {rowMeta.label}
-                    </span>
-                    {elapsed !== null && (
-                      <span className="shrink-0 tabular-nums text-meta text-text-caption">
-                        {formatDurationPadded(elapsed)}
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <NotificationRowsList
+              notifications={notifications}
+              variant={variant}
+              className="max-h-[168px]"
+            />
           </DisclosureBody>
         )}
       </div>

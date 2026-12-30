@@ -95,9 +95,15 @@ object YinoNativePlatform {
   }
 
   @JvmStatic
-  fun openVideoPlayer(context: Context?, url: String, title: String, localPath: String): Boolean {
+  fun openVideoPlayer(
+    context: Context?,
+    url: String,
+    title: String,
+    localPath: String,
+    startMs: Int = 0,
+  ): Boolean {
     val ctx = context ?: return false
-    return YinoVideoPlayerActivity.launch(ctx, url, title, localPath.ifBlank { null })
+    return YinoVideoPlayerActivity.launch(ctx, url, title, localPath.ifBlank { null }, startMs)
   }
 
   @JvmStatic

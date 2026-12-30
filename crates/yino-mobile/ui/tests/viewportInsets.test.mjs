@@ -8,6 +8,7 @@ import {
   resolveEffectiveSafeBottomValue,
   resolveImeAnimationStep,
   resolveImeTweenDuration,
+  resolveViewportOffsetTop,
 } from '../src/layout/useViewportInsets.ts';
 
 test('软键盘抬起超过阈值时计算底部避让高度，微小变化返回 0', () => {
@@ -286,4 +287,27 @@ test('IME 动画决策器：开键盘区分 adjustResize 与纯 Edge-to-Edge', (
   assert.equal(edgeToEdge.direction, 'opening');
   assert.equal(edgeToEdge.nextHeightPx, null);
   assert.equal(edgeToEdge.glideOffsetPx, 176);
+
+  const vvShrunkOnly = resolveImeAnimationStep({
+    imeBottom: 200,
+    imeTargetBottom: 310,
+    safeBottom: 24,
+    windowInnerHeight: 915,
+    viewportHeight: 605,
+    baselineInnerHeight: 915,
+    committedHeight: 915,
+    peakImePx: 0,
+    closeLayoutExpanded: false,
+  });
+  assert.equal(vvShrunkOnly.direction, 'opening');
+  assert.equal(vvShrunkOnly.nextHeightPx, 605);
+  assert.equal(vvShrunkOnly.glideOffsetPx, 0);
+});
+
+test('visualViewport.offsetTop 补偿夹取与异常值防御', () => {
+  assert.equal(resolveViewportOffsetTop(915, 605, 0, 605), 0);
+  assert.equal(resolveViewportOffsetTop(915, 605, 0.4, 605), 0);
+  assert.equal(resolveViewportOffsetTop(915, 605, Number.NaN, 605), 0);
+  assert.equal(resolveViewportOffsetTop(915, 605, 120.46, 605), 120.5);
+  assert.equal(resolveViewportOffsetTop(915, 605, 500, 605), 310);
 });

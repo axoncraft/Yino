@@ -237,21 +237,40 @@ fn handle_connection(mut stream: TcpStream) {
         return;
     }
     let end = chunk.start + chunk.bytes.len() as u64 - 1;
-    let head = format!(
-        "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-        Content-Range: bytes {}-{end}/{}\r\nAccept-Ranges: bytes\r\n\
-        Cache-Control: private, max-age=3600\r\nConnection: close\r\n\r\n",
-        chunk.mime,
-        chunk.bytes.len(),
+    let is_full_body = should_return_full_ok(
+        range_header.is_some(),
         chunk.start,
+        chunk.bytes.len() as u64,
         chunk.total,
     );
+    let head = if is_full_body {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+            Accept-Ranges: bytes\r\nCache-Control: private, max-age=3600\r\n\
+            Connection: close\r\n\r\n",
+            chunk.mime, chunk.total,
+        )
+    } else {
+        format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+            Content-Range: bytes {}-{end}/{}\r\nAccept-Ranges: bytes\r\n\
+            Cache-Control: private, max-age=3600\r\nConnection: close\r\n\r\n",
+            chunk.mime,
+            chunk.bytes.len(),
+            chunk.start,
+            chunk.total,
+        )
+    };
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(&chunk.bytes);
     let _ = stream.flush();
 }
 
 const DOWNLOAD_CHUNK_LIMIT: usize = 512 * 1024;
+
+fn should_return_full_ok(has_range_header: bool, start: u64, len: u64, total: u64) -> bool {
+    !has_range_header && start == 0 && len == total
+}
 
 fn is_truthy_flag(raw: &str) -> bool {
     matches!(raw, "1" | "true" | "yes")
@@ -416,5 +435,13 @@ mod tests {
             super::attachment_disposition("报告.apk")
                 .starts_with("attachment; filename=\"__.apk\"; filename*=UTF-8''")
         );
+    }
+
+    #[test]
+    fn full_unranged_response_uses_200_ok() {
+        assert!(super::should_return_full_ok(false, 0, 1024, 1024));
+        assert!(!super::should_return_full_ok(true, 0, 1024, 1024));
+        assert!(!super::should_return_full_ok(false, 0, 512, 1024));
+        assert!(!super::should_return_full_ok(false, 10, 512, 1024));
     }
 }

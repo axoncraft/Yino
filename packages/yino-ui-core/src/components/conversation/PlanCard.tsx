@@ -56,6 +56,32 @@ export interface PlanCardProps {
   defaultOpen: boolean;
 }
 
+export const PlanStepsList: React.FC<{
+  steps: readonly { step: string; status: string }[];
+  className?: string;
+}> = ({ steps, className = '' }) => (
+  <ul className={`space-y-1 ${className}`}>
+    {steps.map((step, index) => {
+      const kind = planStepKind(step.status);
+      return (
+        <li key={`${index}:${step.step}`} className="flex items-start gap-2">
+          {/* 标记槽与正文首行等高并居中，圆点与转圈尺寸不同也不会错位。 */}
+          <span className="shrink-0 w-4 h-5 flex items-center justify-center">
+            <StateDot state={planStepState(kind)} />
+          </span>
+          <Text
+            size="meta"
+            tone={kind === 'completed' ? 'tertiary' : 'secondary'}
+            className="break-words"
+          >
+            {step.step}
+          </Text>
+        </li>
+      );
+    })}
+  </ul>
+);
+
 /** 计划卡：时间线单元与固定计划坞共用的一处实现。 */
 export const PlanCard: React.FC<PlanCardProps> = ({ title, steps, defaultOpen }) => {
   const [open, setOpen] = React.useState(defaultOpen);
@@ -76,26 +102,10 @@ export const PlanCard: React.FC<PlanCardProps> = ({ title, steps, defaultOpen })
         meta={summary.length > 0 ? summary : undefined}
       />
       {open && (
-        <ul className={`disclosure-enter ${DISCLOSURE_BODY_INDENT} mr-1 mb-1 border-l-[2px] border-border-hairline pl-3 space-y-1`}>
-          {steps.map((step, index) => {
-            const kind = planStepKind(step.status);
-            return (
-              <li key={`${index}:${step.step}`} className="flex items-start gap-2">
-                {/* 标记槽与正文首行等高并居中，圆点与转圈尺寸不同也不会错位。 */}
-                <span className="shrink-0 w-4 h-5 flex items-center justify-center">
-                  <StateDot state={planStepState(kind)} />
-                </span>
-                <Text
-                  size="meta"
-                  tone={kind === 'completed' ? 'tertiary' : 'secondary'}
-                  className="break-words"
-                >
-                  {step.step}
-                </Text>
-              </li>
-            );
-          })}
-        </ul>
+        <PlanStepsList
+          steps={steps}
+          className={`disclosure-enter ${DISCLOSURE_BODY_INDENT} mr-1 mb-1 border-l-[2px] border-border-hairline pl-3`}
+        />
       )}
     </div>
   );

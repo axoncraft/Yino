@@ -179,6 +179,25 @@ export interface ImeAnimationStepResult {
 }
 
 /**
+ * 限制瞬时 `visualViewport.offsetTop` 补偿范围，避免根容器被推离屏幕顶边。
+ */
+export function resolveViewportOffsetTop(
+  windowInnerHeight: number,
+  viewportHeight: number,
+  viewportOffsetTop: number,
+  appViewportHeight: number,
+): number {
+  if (!Number.isFinite(viewportOffsetTop) || viewportOffsetTop <= 0.5) return 0;
+  const maxBase = Math.max(
+    Number.isFinite(windowInnerHeight) ? windowInnerHeight : 0,
+    Number.isFinite(viewportHeight) ? viewportHeight : 0,
+  );
+  const safeAppHeight = Number.isFinite(appViewportHeight) ? Math.max(0, appViewportHeight) : 0;
+  const limit = Math.max(0, maxBase - safeAppHeight);
+  return Math.min(Math.round(viewportOffsetTop * 10) / 10, limit);
+}
+
+/**
  * 原生 IME 动画逐帧决策器（纯函数）：
  * 全程最多只触发 1 次高度布局变更，其余每一帧只返回纯 GPU `translate3d` 偏移量。
  */
@@ -238,8 +257,8 @@ export function resolveImeAnimationStep(input: ImeAnimationStepInput): ImeAnimat
     };
   }
 
-  // 打开键盘：若系统 adjustResize 已压矮 WebView，则一次性对齐到压缩高度，后续帧零写入。
-  const resized = safeWin < base - KEYBOARD_THRESHOLD_PX;
+  // 打开键盘：若系统 adjustResize 或 visualViewport 已压矮视口，则一次性对齐到压缩高度，后续帧零写入。
+  const resized = Math.min(safeWin, safeVv) < base - KEYBOARD_THRESHOLD_PX;
   if (resized) {
     const openHeight = Math.max(1, Math.round(Math.min(safeVv, safeWin) * 10) / 10);
     const changed = Math.abs(openHeight - input.committedHeight) > 0.5;
@@ -328,6 +347,7 @@ export function useViewportInsets(): ViewportInsetsState {
     let lastCommittedKeyboardVisible: boolean | null = null;
     let lastCommittedKeyboardInset: number | null = null;
     let baselineCalTimer: ReturnType<typeof setTimeout> | null = null;
+    let scrollResetRaf: number | null = null;
     const style = document.documentElement.style;
     const writtenVars = new Map<string, string>();
 
@@ -335,6 +355,44 @@ export function useViewportInsets(): ViewportInsetsState {
       if (writtenVars.get(name) === value) return;
       writtenVars.set(name, value);
       style.setProperty(name, value);
+    };
+
+    const cancelScrollResetRaf = (): void => {
+      if (scrollResetRaf !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(scrollResetRaf);
+        scrollResetRaf = null;
+      }
+    };
+
+    const resetRootScroll = (): void => {
+      const docEl = document.documentElement;
+      const body = document.body;
+      if (docEl.scrollTop !== 0) docEl.scrollTop = 0;
+      if (docEl.scrollLeft !== 0) docEl.scrollLeft = 0;
+      if (body && body.scrollTop !== 0) body.scrollTop = 0;
+      if (body && body.scrollLeft !== 0) body.scrollLeft = 0;
+      const vv = window.visualViewport;
+      if (
+        window.scrollY !== 0 ||
+        window.scrollX !== 0 ||
+        (vv !== undefined && vv !== null && (Math.abs(vv.offsetTop) > 0.5 || Math.abs(vv.offsetLeft) > 0.5))
+      ) {
+        window.scrollTo(0, 0);
+      }
+      const nextVv = window.visualViewport;
+      const offset = resolveViewportOffsetTop(
+        window.innerHeight,
+        nextVv?.height ?? window.innerHeight,
+        nextVv?.offsetTop ?? 0,
+        committedHeight,
+      );
+      setVar('--app-viewport-offset-top', `${offset}px`);
+      if (offset > 0.5 && scrollResetRaf === null && typeof requestAnimationFrame === 'function') {
+        scrollResetRaf = requestAnimationFrame(() => {
+          scrollResetRaf = null;
+          resetRootScroll();
+        });
+      }
     };
 
     const cancelBaselineCalibration = (): void => {
@@ -405,6 +463,7 @@ export function useViewportInsets(): ViewportInsetsState {
         peakImePx = 0;
         scheduleBaselineCalibration();
       }
+      resetRootScroll();
     };
 
     const runAnimatingStep = (payload: NativeInsetsPayload): void => {
@@ -444,6 +503,7 @@ export function useViewportInsets(): ViewportInsetsState {
         offsetPx: step.glideOffsetPx,
         peakPx: peakImePx,
       });
+      resetRootScroll();
     };
 
     const updateInset = (): void => {
@@ -489,10 +549,25 @@ export function useViewportInsets(): ViewportInsetsState {
     };
 
     const onViewportScroll = (): void => {
-      if (window.scrollY !== 0 || window.scrollX !== 0) {
-        window.scrollTo(0, 0);
-      }
+      resetRootScroll();
       updateInset();
+    };
+
+    const onFocusIn = (event: FocusEvent): void => {
+      const target = event.target;
+      if (
+        !(target instanceof HTMLElement) ||
+        (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA' && !target.isContentEditable)
+      ) {
+        return;
+      }
+      resetRootScroll();
+      if (scrollResetRaf === null && typeof requestAnimationFrame === 'function') {
+        scrollResetRaf = requestAnimationFrame(() => {
+          scrollResetRaf = null;
+          resetRootScroll();
+        });
+      }
     };
 
     const onCompStart = (): void => setImeComposing(true);
@@ -540,6 +615,7 @@ export function useViewportInsets(): ViewportInsetsState {
     document.addEventListener('compositionstart', onCompStart);
     document.addEventListener('compositionend', onCompEnd);
     document.addEventListener('compositioncancel', onCompEnd);
+    document.addEventListener('focusin', onFocusIn, true);
     document.addEventListener('blur', onFocusOutResetComp, true);
     document.addEventListener('visibilitychange', onVisibility);
     const offBackground = registerBackgroundHandler(releaseMicOnBackground);
@@ -547,6 +623,7 @@ export function useViewportInsets(): ViewportInsetsState {
     return () => {
       publishImeGlide({ active: false, direction: 'idle', offsetPx: 0, peakPx: 0 });
       cancelBaselineCalibration();
+      cancelScrollResetRaf();
       if (vv) {
         vv.onscroll = prevVvScroll;
       }
@@ -556,6 +633,7 @@ export function useViewportInsets(): ViewportInsetsState {
       document.removeEventListener('compositionstart', onCompStart);
       document.removeEventListener('compositionend', onCompEnd);
       document.removeEventListener('compositioncancel', onCompEnd);
+      document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('blur', onFocusOutResetComp, true);
       document.removeEventListener('visibilitychange', onVisibility);
       offBackground();
@@ -564,6 +642,7 @@ export function useViewportInsets(): ViewportInsetsState {
       style.removeProperty('--keyboard-inset');
       style.removeProperty('--effective-safe-bottom');
       style.removeProperty('--app-viewport-height');
+      style.removeProperty('--app-viewport-offset-top');
       delete document.documentElement.dataset.keyboardOpen;
     };
   }, []);

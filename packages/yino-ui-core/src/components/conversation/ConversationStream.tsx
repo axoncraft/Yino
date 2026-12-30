@@ -107,6 +107,8 @@ export interface ConversationStreamProps {
   reflectionNotice?: string | null;
   /** 移动端阅读模式：采用窄屏全宽边距、触控尺寸按钮，并隐藏桌面右侧轨道条。 */
   mobile?: boolean;
+  /** 最新一轮改动已由输入坞上方统一容器承接时，避免时间线内重复渲染改动卡片。 */
+  hideLatestChangedFiles?: boolean;
 }
 
 export const ConversationStream: React.FC<ConversationStreamProps> = ({
@@ -121,6 +123,7 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
   prependToken = 0,
   reflectionNotice = null,
   mobile = false,
+  hideLatestChangedFiles = false,
 }) => {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const sentinelRef = React.useRef<HTMLDivElement>(null);
@@ -542,6 +545,7 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
                 live={turn.id === lastTurn?.id}
                 memoized={!mobile && windowPos < windowedTurns.length - MEMOIZED_TURNS}
                 mobile={mobile}
+                hideChangedFiles={hideLatestChangedFiles && turn.id === lastTurn?.id}
               />
             </div>
           ))}

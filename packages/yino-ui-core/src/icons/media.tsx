@@ -77,3 +77,16 @@ export const ImageIcon: React.FC<IconProps> = ({ size = 16, className = '', ...p
     <path d="M9.6 9.8L11.4 8C11.75 7.67 12.3 7.67 12.65 8L13.6 8.9" stroke="currentColor" />
   </svg>
 );
+
+export const PlayIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className} {...props}>
+    <path d="M4.5 3.1C4.5 2.45 5.22 2.06 5.77 2.41L12.7 6.81C13.21 7.13 13.21 7.87 12.7 8.19L5.77 12.59C5.22 12.94 4.5 12.55 4.5 11.9V3.1Z" fill="currentColor" />
+  </svg>
+);
+
+export const PauseIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className} {...props}>
+    <rect x="3.5" y="2.5" width="3" height="11" rx="1" fill="currentColor" />
+    <rect x="9.5" y="2.5" width="3" height="11" rx="1" fill="currentColor" />
+  </svg>
+);

@@ -13,7 +13,10 @@ import { PlanCard } from './PlanCard';
  * 默认收起：它长期占位在输入框上方，展开是用户的显式动作，不是默认状态。
  */
 
-export const PlanDock: React.FC<{ plan: PlanProjection | null }> = ({ plan }) => {
+export const PlanDock: React.FC<{
+  plan: PlanProjection | null;
+  variant?: 'desktop' | 'mobile';
+}> = ({ plan, variant = 'desktop' }) => {
   if (plan === null || plan.steps.length === 0 || planSettled(plan.steps)) return null;
   return (
     /*
@@ -23,7 +26,9 @@ export const PlanDock: React.FC<{ plan: PlanProjection | null }> = ({ plan }) =>
     <section
       aria-label="计划"
       data-testid="plan-dock"
-      className="popover-up-in shrink-0 flex justify-center px-4 pt-2"
+      className={`popover-up-in shrink-0 flex justify-center ${
+        variant === 'mobile' ? 'px-2.5 pt-1.5' : 'px-4 pt-2'
+      }`}
     >
       <div className="w-full max-w-chat">
         <PlanCard title={plan.title} steps={plan.steps} defaultOpen={false} />

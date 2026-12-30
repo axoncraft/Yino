@@ -104,13 +104,19 @@ export const mobileOpenImageViewer = (
   initialIndex = 0,
 ): Promise<boolean> => call('mobile_open_image_viewer', { items, initialIndex });
 
-/** 打开原生全屏视频播放器。 */
+/** 打开原生全屏视频播放器（可选传入当前播放毫秒位置无缝续播）。 */
 export const mobileOpenVideoPlayer = (
   url: string,
   title?: string,
   remotePath?: string,
+  startPositionMs?: number,
 ): Promise<boolean> =>
-  call('mobile_open_video_player', { url, title: title ?? null, remotePath: remotePath ?? null });
+  call('mobile_open_video_player', {
+    url,
+    title: title ?? null,
+    remotePath: remotePath ?? null,
+    startPositionMs: startPositionMs ?? null,
+  });
 
 /** 原生文本输入弹窗配置。 */
 export interface NativeInputDialogSpec {

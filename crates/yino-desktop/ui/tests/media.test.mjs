@@ -5,6 +5,10 @@ import {
   isAbsoluteMediaPath,
   mediaKindOf,
 } from '../src/components/conversation/media.ts';
+import {
+  clampMediaProgress,
+  formatMediaDuration,
+} from '../src/components/conversation/MobileMediaPlayers.tsx';
 
 test('正文媒体按后缀分流，图片与普通文件不误判', () => {
     for (const path of ['a.mp3', 'a.wav', 'a.m4a', 'a.aac', 'a.ogg', 'a.flac', 'a.opus']) {
@@ -50,4 +54,15 @@ test('附件后缀按白名单分流，图片与音视频不误判', () => {
     assert.equal(attachmentKindOf('a.mp4'), null);
     assert.equal(attachmentKindOf('setup.exe'), null);
     assert.equal(attachmentKindOf('README'), null);
+});
+
+test('移动端内嵌播放器时长格式化与进度夹取', () => {
+    assert.equal(formatMediaDuration(0), '0:00');
+    assert.equal(formatMediaDuration(Number.NaN), '0:00');
+    assert.equal(formatMediaDuration(65), '1:05');
+    assert.equal(formatMediaDuration(3661), '1:01:01');
+    assert.equal(clampMediaProgress(5, 0), 0);
+    assert.equal(clampMediaProgress(-1, 10), 0);
+    assert.equal(clampMediaProgress(5, 10), 0.5);
+    assert.equal(clampMediaProgress(20, 10), 1);
 });
