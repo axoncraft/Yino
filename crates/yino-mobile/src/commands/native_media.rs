@@ -221,7 +221,7 @@ pub fn mobile_open_video_player(
     let local_path = remote_path
         .as_deref()
         .and_then(|remote| {
-            let data_dir = app.path().app_data_dir().ok()?;
+            let data_dir = super::attachment_download::attachments_storage_root(&app).ok()?;
             let profile_id = yino_client_core::connection::runtime()
                 .active()
                 .map(|p| p.id)

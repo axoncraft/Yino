@@ -72,8 +72,8 @@
 
 1. **共用原生操作底座**：Android 侧统一由 `YinoNativeSheet`（Material 3 `BottomSheetDialog` 与 `MaterialAlertDialogBuilder`）与 `YinoNativePlatform` 门面承接所有短交互操作单、打开方式菜单、单选列表与危险二次确认，避免业务侧重复编写 JNI 与布局。
 2. **附件持久化托管与标准 `ACTION_VIEW`**：
-   - 正文附件下载至应用私有持久目录（`app_data_dir/attachments/<hash>/<name>`），按 `(profile_id, normalized_remote_path)` 建立索引并支持存在性自愈、同名覆盖与设置页一键清理；
-   - 点击已下载附件弹出原生 Material 3「选择打开方式」操作单：按类型提供「安装应用」（APK 前置 `canRequestPackageInstalls()` 引导与回前台自动续装）、「在 Yino 中阅读」（内置 `PdfRenderer`）、「在 Yino 中预览」（文本/Markdown），以及通用「其他应用中打开」（标准 `Intent.ACTION_VIEW`，支持系统「设为默认 / 仅一次」并带 `ClipData` 权限透传）、「换其他应用打开」（`createChooser`）、「分享文件」（`ACTION_SEND`）、「保存到系统下载」（导出至 `Download/Yino`）、「重新下载」与「清理本地文件」。
+   - Android 侧正文附件下载至 `context.filesDir/attachments/<hash>/<name>`（与 `FileProvider` 的 `<files-path>` 严格对齐，并对旧版 `dataDir` 索引执行启动期自动幂等迁移），按 `(profile_id, normalized_remote_path)` 建立索引并支持存在性自愈、同名覆盖与设置页一键清理；
+   - 点击已下载附件弹出原生 Material 3「4 列圆角卡片宫格」操作单（与输入坞「+」托盘一致：顶部文件类型角标、文件名与体积、关闭键及 4 列图标卡片，支持下滑/遮罩/返回键关闭），按类型提供「安装应用」（APK 前置 `canRequestPackageInstalls()` 引导与回前台自动续装）、「内置阅读」（原生 `PdfRenderer`）、「内置预览」（文本/Markdown），以及统一的单个「其他应用」入口（非 APK 走标准 `Intent.ACTION_VIEW` 支持设为默认/仅一次，APK 走外部应用选择器以便选用文件管理器或工具软件）、「分享文件」（`ACTION_SEND` 带 `ClipData` 权限透传与 APK MIME 兜底）、「存到下载」（导出至 `Download/Yino`）、「重新下载」与「清理文件」。
 3. **原生媒体、扫码与系统集成**：
    - 拍照、选相册与选文件走官方 `ActivityResultContracts`（`TakePicture` / `PickMultipleVisualMedia` / `OpenMultipleDocuments`）；
    - 二维码扫码走 `YinoQrScannerActivity`（Camera2 + ZXing 离线解码 + 手电筒 + Photo Picker）；

@@ -334,6 +334,77 @@ pub fn clear_all(base_data_dir: &Path) -> Result<AttachmentCacheClearDto, String
     })
 }
 
+/// 将旧版 `dataDir` 下的附件索引与文件迁移到 `filesDir`（幂等，无旧索引时立即返回）。
+pub fn migrate_legacy_root(legacy_dir: &Path, target_dir: &Path) {
+    if legacy_dir == target_dir || !legacy_dir.join(INDEX_FILE_NAME).is_file() {
+        return;
+    }
+    let _guard = index_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let legacy_index_path = index_path(legacy_dir);
+    let Ok(raw) = fs::read_to_string(&legacy_index_path) else {
+        return;
+    };
+    let Ok(legacy_index) = serde_json::from_str::<IndexFile>(&raw) else {
+        return;
+    };
+    if legacy_index.entries.is_empty() {
+        let _ = fs::remove_file(&legacy_index_path);
+        return;
+    }
+    let mut target_index = read_index(target_dir);
+    let mut changed = false;
+    for (key, mut entry) in legacy_index.entries {
+        if target_index
+            .entries
+            .get(&key)
+            .is_some_and(entry_exists_on_disk)
+        {
+            let old_path = Path::new(&entry.local_path);
+            if old_path.is_file() {
+                let _ = fs::remove_file(old_path);
+            }
+            continue;
+        }
+        let old_path = Path::new(&entry.local_path);
+        if !old_path.is_file() {
+            continue;
+        }
+        let profile_id = key
+            .split_once("::")
+            .map(|(profile, _)| profile)
+            .unwrap_or("default");
+        let new_path =
+            target_storage_path(target_dir, profile_id, &entry.remote_path, &entry.file_name);
+        if let Some(parent) = new_path.parent()
+            && fs::create_dir_all(parent).is_err()
+        {
+            continue;
+        }
+        if new_path.exists() {
+            let _ = fs::remove_file(&new_path);
+        }
+        if fs::rename(old_path, &new_path).is_err() {
+            if fs::copy(old_path, &new_path).is_err() {
+                continue;
+            }
+            let _ = fs::remove_file(old_path);
+        }
+        entry.local_path = new_path.to_string_lossy().to_string();
+        target_index.entries.insert(key, entry);
+        changed = true;
+    }
+    if changed {
+        let _ = write_index(target_dir, &target_index);
+    }
+    let _ = fs::remove_file(&legacy_index_path);
+    let legacy_attachments = legacy_dir.join(ATTACHMENTS_DIR_NAME);
+    if legacy_attachments.is_dir() {
+        let _ = fs::remove_dir_all(&legacy_attachments);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,5 +472,40 @@ mod tests {
         assert_eq!(cleared.removed_count, 1);
         assert_eq!(cleared.freed_bytes, 11);
         assert_eq!(cache_stats(&dir.0).file_count, 0);
+    }
+
+    #[test]
+    fn migrates_legacy_root_entries_into_files_dir() {
+        let root = TempDir::new();
+        let legacy = root.0.join("legacy");
+        let target = root.0.join("files");
+        fs::create_dir_all(&legacy).expect("create legacy");
+        let part = legacy.join("demo.part");
+        fs::write(&part, b"apk-bytes").expect("write part");
+        let saved = commit_downloaded_file(
+            &legacy,
+            "profile-1",
+            "/tmp/demo.apk",
+            &part,
+            "demo.apk",
+            "application/vnd.android.package-archive",
+        )
+        .expect("commit legacy");
+        assert!(Path::new(&saved.local_path).is_file());
+
+        migrate_legacy_root(&legacy, &target);
+        assert!(!legacy.join(INDEX_FILE_NAME).exists());
+        let migrated =
+            lookup_existing(&target, "profile-1", "/tmp/demo.apk").expect("migrated entry");
+        assert!(
+            migrated
+                .local_path
+                .starts_with(&target.to_string_lossy().to_string())
+        );
+        assert!(Path::new(&migrated.local_path).is_file());
+
+        // 幂等再执行一次不应丢失或破坏数据。
+        migrate_legacy_root(&legacy, &target);
+        assert!(lookup_existing(&target, "profile-1", "/tmp/demo.apk").is_some());
     }
 }

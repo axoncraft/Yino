@@ -64,10 +64,26 @@ fn active_profile_id() -> String {
         .unwrap_or_else(|| "default".to_owned())
 }
 
-fn app_data_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
+pub(crate) fn attachments_storage_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let data_dir = app
+        .path()
         .app_data_dir()
-        .map_err(|error| format!("无法获取应用数据目录：{error}"))
+        .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
+    #[cfg(target_os = "android")]
+    {
+        // Tauri PathPlugin::getDataDir 返回 context.dataDir，而 FileProvider 的 <files-path>
+        // 指向 context.filesDir（即 dataDir/files）。统一落盘到 files/ 并在首次访问时迁移旧数据。
+        let files_root = data_dir.join("files");
+        static MIGRATED: OnceLock<()> = OnceLock::new();
+        MIGRATED.get_or_init(|| {
+            attachment_store::migrate_legacy_root(&data_dir, &files_root);
+        });
+        Ok(files_root)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(data_dir)
+    }
 }
 
 /// 去掉 MIME 参数后返回规范值。
@@ -116,7 +132,7 @@ pub fn mobile_download_attachment(
     let (_root, remote_name) = media_target(&path)?;
     let display_name = sanitize_attachment_name(file_name.as_deref().unwrap_or(&remote_name));
     let part_path = temp_part_path(&app)?;
-    let data_dir = app_data_root(&app)?;
+    let data_dir = attachments_storage_root(&app)?;
     let profile_id = active_profile_id();
 
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -202,7 +218,7 @@ pub fn mobile_attachment_status(
     app: tauri::AppHandle,
     paths: Vec<String>,
 ) -> Result<HashMap<String, DownloadedAttachmentDto>, String> {
-    let data_dir = app_data_root(&app)?;
+    let data_dir = attachments_storage_root(&app)?;
     let profile_id = active_profile_id();
     Ok(attachment_store::lookup_batch(
         &data_dir,
@@ -217,7 +233,7 @@ pub fn mobile_delete_downloaded_attachment(
     app: tauri::AppHandle,
     path: String,
 ) -> Result<bool, String> {
-    let data_dir = app_data_root(&app)?;
+    let data_dir = attachments_storage_root(&app)?;
     let profile_id = active_profile_id();
     let removed = attachment_store::delete_entry(&data_dir, &profile_id, &path)?;
     if removed {
@@ -231,7 +247,7 @@ pub fn mobile_delete_downloaded_attachment(
 pub fn mobile_attachment_cache_stats(
     app: tauri::AppHandle,
 ) -> Result<AttachmentCacheStatsDto, String> {
-    let data_dir = app_data_root(&app)?;
+    let data_dir = attachments_storage_root(&app)?;
     Ok(attachment_store::cache_stats(&data_dir))
 }
 
@@ -240,7 +256,7 @@ pub fn mobile_attachment_cache_stats(
 pub fn mobile_clear_attachment_cache(
     app: tauri::AppHandle,
 ) -> Result<AttachmentCacheClearDto, String> {
-    let data_dir = app_data_root(&app)?;
+    let data_dir = attachments_storage_root(&app)?;
     let outcome = attachment_store::clear_all(&data_dir)?;
     notify_native_toast(&format!(
         "已清理 {} 个附件，释放 {}",
@@ -258,7 +274,7 @@ pub fn mobile_open_attachment(
     mode: Option<String>,
     can_preview_text: Option<bool>,
 ) -> Result<AttachmentOpenOutcomeDto, String> {
-    let data_dir = app_data_root(&app)?;
+    let data_dir = attachments_storage_root(&app)?;
     let profile_id = active_profile_id();
     let Some(entry) = attachment_store::lookup_existing(&data_dir, &profile_id, &path) else {
         return Ok(AttachmentOpenOutcomeDto {
@@ -314,71 +330,53 @@ fn build_attachment_action_sheet_json(
         items.push(json!({
             "id": "install",
             "label": "安装应用",
-            "subtitle": "使用系统安装器安装此 APK",
-            "section": "推荐打开方式",
-            "chevron": true
+            "icon": "install"
         }));
     } else if is_pdf {
         items.push(json!({
             "id": "preview_pdf",
-            "label": "在 Yino 中阅读",
-            "subtitle": "原生 PDF 阅读器",
-            "section": "推荐打开方式",
-            "chevron": true
+            "label": "内置阅读",
+            "icon": "read"
         }));
     } else if text_preview {
         items.push(json!({
             "id": "preview",
-            "label": "在 Yino 中预览",
-            "subtitle": "排版或代码查看",
-            "section": "推荐打开方式",
-            "chevron": true
+            "label": "内置预览",
+            "icon": "preview"
         }));
     }
     items.push(json!({
         "id": "open_external",
-        "label": "其他应用中打开",
-        "subtitle": "使用系统打开方式（支持设为默认 / 仅一次）",
-        "section": "外部应用",
-        "chevron": true
-    }));
-    items.push(json!({
-        "id": "open_chooser",
-        "label": "换其他应用打开",
-        "subtitle": "重新选择手机中已安装的应用",
-        "section": "外部应用",
-        "chevron": true
+        "label": "其他应用",
+        "icon": "open_external"
     }));
     items.push(json!({
         "id": "share",
         "label": "分享文件",
-        "subtitle": "发送到微信、邮件或其他应用",
-        "section": "外部应用"
+        "icon": "share"
     }));
     items.push(json!({
         "id": "save_downloads",
-        "label": "保存到系统下载",
-        "subtitle": "导出副本到 Download/Yino",
-        "section": "管理本地副本"
+        "label": "存到下载",
+        "icon": "download"
     }));
     items.push(json!({
         "id": "redownload",
         "label": "重新下载",
-        "subtitle": "从主机重新拉取最新版本",
-        "section": "管理本地副本"
+        "icon": "refresh"
     }));
     items.push(json!({
         "id": "delete",
-        "label": "清理本地文件",
-        "subtitle": "删除已下载副本，可随时重新下载",
-        "section": "管理本地副本",
+        "label": "清理文件",
+        "icon": "trash",
         "danger": true
     }));
 
     json!({
+        "layout": "grid",
+        "badge": ext,
         "title": entry.file_name,
         "subtitle": subtitle,
-        "cancelLabel": "取消",
         "items": items
     })
     .to_string()
@@ -442,6 +440,7 @@ fn execute_attachment_action(
                 call_native_open_default(&entry.local_path, &entry.mime, &entry.file_name)?;
             let message = match status.as_str() {
                 "launched" => "已调起系统打开方式",
+                "permission_required" => "请先允许安装未知应用，授权返回后将自动继续安装",
                 "fallback_shared" => "未找到直接打开的应用，已调起系统分享",
                 "missing_file" => "本地文件不存在，请重新下载",
                 _ => "没有找到可打开此文件的应用",
@@ -455,10 +454,17 @@ fn execute_attachment_action(
         "open_chooser" => {
             let status =
                 call_native_open_chooser(&entry.local_path, &entry.mime, &entry.file_name)?;
+            let message = match status.as_str() {
+                "launched" => "已调起应用选择器",
+                "permission_required" => "请先允许安装未知应用，授权返回后将自动继续安装",
+                "missing_file" => "本地文件不存在，请重新下载",
+                "no_app" => "没有找到可打开此文件的应用",
+                _ => "调起应用选择器失败，请重试",
+            };
             Ok(AttachmentOpenOutcomeDto {
                 action: "opened".to_owned(),
                 status,
-                message: "已调起应用选择器".to_owned(),
+                message: message.to_owned(),
             })
         }
         "share" => {
@@ -505,3 +511,33 @@ fn notify_native_toast(message: &str) {
 
 #[cfg(not(target_os = "android"))]
 fn notify_native_toast(_message: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apk_action_sheet_uses_grid_layout_with_single_external_open() {
+        let entry = DownloadedAttachmentDto {
+            remote_path: "/tmp/Yino.apk".to_owned(),
+            local_path: "/data/user/0/com.yino.mobile/files/attachments/hash/Yino.apk".to_owned(),
+            file_name: "Yino.apk".to_owned(),
+            mime: "application/vnd.android.package-archive".to_owned(),
+            size_bytes: 31_352_422,
+            downloaded_at_ms: 1,
+        };
+        let raw = build_attachment_action_sheet_json(&entry, true, false, false);
+        let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(parsed["layout"], "grid");
+        assert_eq!(parsed["badge"], "APK");
+        let items = parsed["items"].as_array().expect("items array");
+        assert_eq!(items.len(), 6);
+        let ids: Vec<&str> = items
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        assert!(ids.contains(&"install"));
+        assert!(ids.contains(&"open_external"));
+        assert!(!ids.contains(&"open_chooser"));
+    }
+}

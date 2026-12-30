@@ -392,6 +392,12 @@ export interface NativeInsetsPayload {
   navMode: 'gesture' | 'buttons' | 'unknown';
   rootWidth: number;
   rootHeight: number;
+  /** 原生实时推送单调递增序号，用于丢弃乱序到达的旧快照；IPC/缓存快照缺省。 */
+  seq?: number;
+  /** 是否处于原生 IME `WindowInsetsAnimation` 逐帧回调中。 */
+  imeAnimating?: boolean;
+  /** 原生 IME 动画的目标底部高度（CSS px）；0 表示正在收起。 */
+  imeTargetBottom?: number;
 }
 
 /** 移动宿主设备能力探测结果。 */

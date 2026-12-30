@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { AttachmentRef } from '@yino/ui-core/conversation/transcript';
 import type { SessionSelection } from '@yino/ui-core/conversation/useConversation';
 import type { VoicePhase } from '@yino/ui-core/speech/voiceProtocol';
 import type { VoiceDockControls } from '@yino/ui-core/components/conversation/useVoiceDockBridge';
+import { readImeGlide, subscribeImeGlide } from '@yino/ui-core/components/conversation/imeGlideBus';
 import type { WorkspaceItem } from '@yino/ui-core/types';
 import {
   CAPABILITY_PENDING_PLACEHOLDER,
@@ -147,8 +148,29 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
   onVoiceStartingSink,
   onVoiceControlsSink,
   onHoldHaptic,
-}) => (
-  <div className="relative z-40 shrink-0 bg-canvas">
+}) => {
+  const dockRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const apply = (state: ReturnType<typeof readImeGlide>): void => {
+      const node = dockRef.current;
+      if (node === null) return;
+      if (state.active && state.offsetPx > 0.1) {
+        node.style.willChange = 'transform';
+        node.style.transform = `translate3d(0, ${(-state.offsetPx).toFixed(1)}px, 0)`;
+        node.dataset.imeGliding = 'true';
+      } else {
+        node.style.transform = '';
+        node.style.willChange = '';
+        delete node.dataset.imeGliding;
+      }
+    };
+    apply(readImeGlide());
+    return subscribeImeGlide(apply);
+  }, []);
+
+  return (
+  <div ref={dockRef} className="mobile-conversation-dock relative z-40 shrink-0 bg-canvas">
     <div
       aria-hidden="true"
       className="pointer-events-none absolute inset-x-0 -top-6 h-6"
@@ -305,4 +327,5 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
       />
     )}
   </div>
-);
+  );
+};

@@ -10,6 +10,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
 import android.media.MediaScannerConnection
 import android.location.Location
 import android.location.LocationListener
@@ -52,7 +53,11 @@ object YinoNativeUi {
     val rootWidth: Float,
     val rootHeight: Float,
   ) {
-    fun toJsonObject(): JSONObject =
+    fun toJsonObject(
+      seq: Long? = null,
+      imeAnimating: Boolean = false,
+      imeTargetBottom: Float? = null,
+    ): JSONObject =
       JSONObject().apply {
         put("safeTop", safeTop.toDouble())
         put("safeRight", safeRight.toDouble())
@@ -64,9 +69,21 @@ object YinoNativeUi {
         put("navMode", navMode)
         put("rootWidth", rootWidth.toDouble())
         put("rootHeight", rootHeight.toDouble())
+        if (seq != null) {
+          put("seq", seq)
+        }
+        put("imeAnimating", imeAnimating)
+        if (imeTargetBottom != null) {
+          put("imeTargetBottom", imeTargetBottom.toDouble())
+        }
       }
 
-    fun toJsonString(): String = toJsonObject().toString()
+    fun toJsonString(
+      seq: Long? = null,
+      imeAnimating: Boolean = false,
+      imeTargetBottom: Float? = null,
+    ): String =
+      toJsonObject(seq, imeAnimating, imeTargetBottom).toString()
   }
 
   @Volatile
@@ -132,6 +149,10 @@ object YinoNativeUi {
   }
 
   @JvmStatic
+  fun canvasColorForTheme(dark: Boolean): Int =
+    if (dark) Color.rgb(22, 22, 20) else Color.rgb(252, 252, 251)
+
+  @JvmStatic
   fun setSystemBarsDark(context: Context?, dark: Boolean): Boolean {
     YinoNativeSheet.setDarkTheme(dark)
     val activity = context as? Activity ?: return false
@@ -146,6 +167,7 @@ object YinoNativeUi {
       if (AppCompatDelegate.getDefaultNightMode() != targetNight) {
         AppCompatDelegate.setDefaultNightMode(targetNight)
       }
+      (activity as? MainActivity)?.applyThemeBackground(dark)
       val window = activity.window ?: return@runOnUiThread
       val controller = WindowInsetsControllerCompat(window, window.decorView)
       controller.isAppearanceLightStatusBars = !dark

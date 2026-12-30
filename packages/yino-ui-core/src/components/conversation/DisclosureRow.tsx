@@ -41,8 +41,8 @@ export const DISCLOSURE_BODY_INDENT = 'ml-[34px]';
  */
 export const DISCLOSURE_TITLE_COLUMN = 'pl-[102px]';
 
-export const DISCLOSURE_ROW_HEIGHT =
-  "h-7 [[data-pointer='coarse']_&]:h-auto [[data-pointer='coarse']_&]:min-h-[44px] [[data-pointer='coarse']_&]:py-1.5";
+/** 全端统一 28px 行高；触屏靠 `.yino-hit-y` 外扩 44px 透明命中区，不靠撑高行制造间距。 */
+export const DISCLOSURE_ROW_HEIGHT = 'h-7';
 
 export interface DisclosureRowProps {
   /**
@@ -166,7 +166,7 @@ export const DisclosureRow: React.FC<DisclosureRowProps> = ({
             onClick={onToggle}
             aria-expanded={open}
             title={titleText}
-            className={`group min-w-0 flex-1 ${DISCLOSURE_ROW_HEIGHT} flex items-center gap-1.5 rounded-sm pl-0.5 pr-1 text-left transition-colors duration-100 cursor-pointer`}
+            className={`yino-hit-y relative group min-w-0 flex-1 ${DISCLOSURE_ROW_HEIGHT} flex items-center gap-1.5 rounded-sm pl-0.5 pr-1 text-left transition-colors duration-100 cursor-pointer`}
           >
             {content}
           </button>

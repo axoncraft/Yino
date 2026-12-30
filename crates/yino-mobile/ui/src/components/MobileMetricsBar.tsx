@@ -224,8 +224,7 @@ export const MobileMetricsBar: React.FC<MobileMetricsBarProps> = ({
             </Panel>
           )}
 
-          <div className="@container">
-          <div className="grid grid-cols-1 @[340px]:grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {segments.map((seg) => (
               <Panel key={seg.kind} clip className="px-3 py-2.5 space-y-0.5">
                 <Text tone="tertiary" size="micro" className="block">
@@ -268,7 +267,6 @@ export const MobileMetricsBar: React.FC<MobileMetricsBarProps> = ({
                 </Text>
               </Panel>
             )}
-          </div>
           </div>
 
           {cumulative !== null && cumulative.totalTokens > 0 && (

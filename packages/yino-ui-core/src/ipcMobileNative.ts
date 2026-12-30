@@ -26,6 +26,7 @@ export interface NativeActionSheetItem {
   chevron?: boolean;
   danger?: boolean;
   disabled?: boolean;
+  icon?: string;
 }
 
 /** 原生底部操作单配置。 */
@@ -33,6 +34,8 @@ export interface NativeActionSheetSpec {
   title: string;
   subtitle?: string;
   cancelLabel?: string;
+  layout?: 'list' | 'grid';
+  badge?: string;
   items: NativeActionSheetItem[];
 }
 

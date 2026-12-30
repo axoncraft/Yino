@@ -26,22 +26,39 @@ export interface ConversationCoverProps {
   hero?: ConversationHeroProps;
 }
 
-export const ConversationCover: React.FC<ConversationCoverProps> = ({ cover, content, hero }) => (
-  <div
-    data-conversation-stage="cover"
-    data-cover={cover}
-    className={`${Z_CONTENT_OVERLAY} absolute inset-0 flex flex-col bg-canvas pointer-events-none transition-opacity ease-out ${
-      cover === 'none' ? 'duration-150 opacity-0' : 'duration-75 opacity-100'
-    }`}
-    inert={cover === 'none'}
-    aria-hidden={cover === 'none'}
-  >
-    {content === 'skeleton' ? (
-      <ConversationOpening />
-    ) : (
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center pb-24">
-        <ConversationHero {...hero} interactive={cover === 'hero'} />
-      </div>
-    )}
-  </div>
-);
+export const ConversationCover: React.FC<ConversationCoverProps> = ({ cover, content, hero }) => {
+  const [rendered, setRendered] = React.useState(cover !== 'none');
+
+  React.useEffect(() => {
+    if (cover !== 'none') {
+      setRendered(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setRendered(false), 160);
+    return () => window.clearTimeout(timer);
+  }, [cover]);
+
+  if (!rendered && cover === 'none') {
+    return null;
+  }
+
+  return (
+    <div
+      data-conversation-stage="cover"
+      data-cover={cover}
+      className={`${Z_CONTENT_OVERLAY} absolute inset-0 flex flex-col bg-canvas pointer-events-none transition-opacity ease-out ${
+        cover === 'none' ? 'duration-150 opacity-0' : 'duration-75 opacity-100'
+      }`}
+      inert={cover === 'none'}
+      aria-hidden={cover === 'none'}
+    >
+      {content === 'skeleton' ? (
+        <ConversationOpening />
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center pb-24">
+          <ConversationHero {...hero} interactive={cover === 'hero'} />
+        </div>
+      )}
+    </div>
+  );
+};

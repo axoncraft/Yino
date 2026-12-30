@@ -8,6 +8,7 @@ import { DividerMetaRow } from './DividerMetaRow';
 import { turnWindow, visibleStreamTurns } from './turnWindow';
 import { useConversationActions } from './actions';
 import { failureBanner } from '../../conversation/failureBanner';
+import { subscribeImeBeforeLayout, subscribeImeGlide } from './imeGlideBus';
 
 /*
  * 对话流：定宽居中、贴底跟随、按窗口托管渲染。
@@ -127,6 +128,9 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
   /** 每轮首个单元的节点登记表，供消息导航条定位与高亮。 */
   const anchors = React.useRef<Map<string, HTMLElement>>(new Map());
   const [atBottom, setAtBottom] = React.useState(true);
+  const atBottomRef = React.useRef(true);
+  atBottomRef.current = atBottom;
+  const imeGlidingRef = React.useRef(false);
   const actions = useConversationActions();
 
   /**
@@ -274,7 +278,8 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
     const root = scrollRef.current;
     if (content === null || root === null || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => {
-      if (!atBottom || isPinnedToBottom()) return;
+      if (imeGlidingRef.current) return;
+      if (!atBottomRef.current || isPinnedToBottom()) return;
       scrollToBottom();
     });
     observer.observe(content);
@@ -285,7 +290,83 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
      */
     observer.observe(root);
     return () => observer.disconnect();
-  }, [atBottom, isPinnedToBottom, scrollToBottom]);
+  }, [isPinnedToBottom, scrollToBottom]);
+
+  // 移动端软键盘 GPU 滑行协同：高度一次性变化后用纯 transform 平滑补偿内容位移。
+  React.useEffect(() => {
+    if (!mobile) return undefined;
+    let prevScrollTop = 0;
+    let wasAtBottom = true;
+    let closingInitialized = false;
+    let scrollShift = 0;
+    let startOffset = 1;
+    let lastDirection: 'idle' | 'opening' | 'closing' = 'idle';
+
+    const offBefore = subscribeImeBeforeLayout(() => {
+      const root = scrollRef.current;
+      if (root === null) return;
+      prevScrollTop = root.scrollTop;
+      wasAtBottom = atBottomRef.current;
+      closingInitialized = false;
+    });
+
+    const offGlide = subscribeImeGlide((state) => {
+      const root = scrollRef.current;
+      const content = contentRef.current;
+      if (root === null || content === null) return;
+
+      if (!state.active) {
+        imeGlidingRef.current = false;
+        content.style.transform = '';
+        content.style.willChange = '';
+        if (lastDirection === 'opening' && wasAtBottom) {
+          root.scrollTop = root.scrollHeight;
+        }
+        closingInitialized = false;
+        scrollShift = 0;
+        lastDirection = 'idle';
+        return;
+      }
+
+      imeGlidingRef.current = true;
+      lastDirection = state.direction;
+
+      if (state.direction === 'closing') {
+        if (!closingInitialized) {
+          closingInitialized = true;
+          if (wasAtBottom) {
+            root.scrollTop = root.scrollHeight;
+          }
+          scrollShift = Math.max(0, prevScrollTop - root.scrollTop);
+          startOffset = Math.max(1, state.offsetPx);
+        }
+        const ratio = Math.max(0, Math.min(1, state.offsetPx / startOffset));
+        const shiftY = -(scrollShift * ratio);
+        content.style.willChange = 'transform';
+        content.style.transform = shiftY < -0.1 ? `translate3d(0, ${shiftY.toFixed(1)}px, 0)` : '';
+        return;
+      }
+
+      if (wasAtBottom && state.offsetPx > 0.1) {
+        content.style.willChange = 'transform';
+        content.style.transform = `translate3d(0, ${(-state.offsetPx).toFixed(1)}px, 0)`;
+      } else {
+        content.style.transform = '';
+        content.style.willChange = '';
+      }
+    });
+
+    return () => {
+      imeGlidingRef.current = false;
+      offBefore();
+      offGlide();
+      const content = contentRef.current;
+      if (content !== null) {
+        content.style.transform = '';
+        content.style.willChange = '';
+      }
+    };
+  }, [mobile]);
 
   // 发送消息时无条件回到最新：这是用户自己的动作，不该被「正在翻历史」挡住。
   React.useEffect(() => {
@@ -408,14 +489,14 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
       */}
       <div
         ref={scrollRef}
-        className={`absolute inset-0 overflow-y-auto overflow-x-hidden pb-3 select-text ${
+        className={`absolute inset-0 overflow-y-auto overflow-x-hidden bg-canvas pb-3 select-text ${
           mobile ? 'px-3.5 pt-3' : 'px-5 pt-4'
         }`}
         /*
-         * 原生滚动锚定：流式追加时由浏览器自己把视口钉住，
-         * 因此不需要任何滚动监听，也不会出现「内容长高、读的位置被顶走」。
+         * 原生滚动锚定：流式追加时由浏览器自己把视口钉住；
+         * 隔离布局/绘制/样式，避免容器高度变化时引起外部及历史轮次级联重排。
          */
-        style={{ overflowAnchor: 'auto' }}
+        style={{ overflowAnchor: 'auto', contain: 'layout paint style' }}
       >
         <div ref={contentRef} className="w-full max-w-chat mx-auto flex flex-col gap-2.5">
           {(hasOlder || hidden > 0) && (
@@ -459,7 +540,7 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
                 onOpenChange={openChange}
                 retryEnabled={turn.id === lastTurn?.id}
                 live={turn.id === lastTurn?.id}
-                memoized={windowPos < windowedTurns.length - MEMOIZED_TURNS}
+                memoized={!mobile && windowPos < windowedTurns.length - MEMOIZED_TURNS}
                 mobile={mobile}
               />
             </div>
@@ -502,9 +583,9 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
                 setAtBottom(true);
                 scrollToBottom();
               }}
-              className={`yino-touch-target popover-up-in pointer-events-auto inline-flex items-center gap-1 rounded-full hairline border-border-strong bg-island-surface backdrop-blur-xs shadow-lift text-meta font-medium text-text-secondary transition-transform duration-100 active:scale-95 hover:bg-surface hover:text-text-primary ${
-                mobile ? 'min-h-[44px] px-4' : 'h-7 px-3'
-              }`}
+              className={`yino-touch-target popover-up-in pointer-events-auto inline-flex items-center gap-1 rounded-full hairline border-border-strong ${
+                mobile ? 'bg-surface min-h-[44px] px-4' : 'bg-island-surface backdrop-blur-xs h-7 px-3'
+              } shadow-lift text-meta font-medium text-text-secondary transition-transform duration-100 active:scale-95 hover:bg-surface hover:text-text-primary`}
             >
               <ChevronDownIcon size={13} />
               回到最新

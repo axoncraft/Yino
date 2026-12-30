@@ -80,6 +80,34 @@ internal object YinoNativeSheet {
       }
       try {
         val dark = isDark(activity)
+        val layoutMode = spec.optClean("layout")
+        val badge = spec.optClean("badge")
+        val dialog = BottomSheetDialog(activity)
+        val maxSheetHeight = (activity.resources.displayMetrics.heightPixels * 0.78f).toInt()
+        if (layoutMode == "grid") {
+          val gridRoot = YinoNativeSheetGrid.buildGridRoot(
+            activity = activity,
+            dialog = dialog,
+            dark = dark,
+            title = title,
+            subtitle = subtitle,
+            badge = badge,
+            items = items,
+            onSelect = finish,
+          )
+          dialog.setContentView(gridRoot)
+          dialog.setOnShowListener {
+            dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+              ?.setBackgroundColor(Color.TRANSPARENT)
+          }
+          dialog.behavior.maxHeight = maxSheetHeight
+          dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+          dialog.behavior.skipCollapsed = true
+          dialog.setOnCancelListener { finish(null) }
+          dialog.setOnDismissListener { finish(null) }
+          dialog.show()
+          return@post
+        }
         val surfaceColor = if (dark) Color.rgb(30, 30, 27) else Color.WHITE
         val textPrimary = if (dark) Color.rgb(243, 241, 236) else Color.rgb(23, 22, 20)
         val textSecondary = if (dark) Color.rgb(176, 171, 161) else Color.rgb(82, 78, 73)
@@ -87,7 +115,6 @@ internal object YinoNativeSheet {
         val accentColor = if (dark) Color.rgb(228, 226, 220) else Color.rgb(28, 27, 24)
         val errorColor = if (dark) Color.rgb(248, 113, 113) else Color.rgb(180, 35, 24)
 
-        val dialog = BottomSheetDialog(activity)
         val topRadius = dp(activity, 20).toFloat()
         val root = LinearLayout(activity).apply {
           orientation = LinearLayout.VERTICAL
@@ -266,7 +293,6 @@ internal object YinoNativeSheet {
           listContainer.addView(row)
         }
 
-        val maxSheetHeight = (activity.resources.displayMetrics.heightPixels * 0.78f).toInt()
         val scroll = ScrollView(activity).apply {
           isVerticalScrollBarEnabled = false
           addView(listContainer)

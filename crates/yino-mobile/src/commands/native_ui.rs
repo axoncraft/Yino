@@ -28,6 +28,9 @@ pub struct NativeActionSheetItem {
     /// 是否禁用。
     #[serde(default)]
     pub disabled: bool,
+    /// 宫格布局下的图标语义键（如 `install` / `read` / `preview` / `open_external` / `share` / `download` / `refresh` / `trash`）。
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// 原生底部操作单配置。
@@ -42,6 +45,12 @@ pub struct NativeActionSheetSpec {
     /// 取消按钮文案。
     #[serde(default)]
     pub cancel_label: Option<String>,
+    /// 布局形态：`list`（默认列表）或 `grid`（4 列圆角卡片宫格）。
+    #[serde(default)]
+    pub layout: Option<String>,
+    /// 宫格头部左侧的短类型角标（如 `APK`、`PDF`）。
+    #[serde(default)]
+    pub badge: Option<String>,
     /// 操作条目。
     pub items: Vec<NativeActionSheetItem>,
 }

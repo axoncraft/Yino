@@ -31,6 +31,7 @@
 -keep class com.yino.mobile.YinoNativeUi { *; }
 -keep class com.yino.mobile.YinoNativePlatform { *; }
 -keep class com.yino.mobile.YinoNativeSheet { *; }
+-keep class com.yino.mobile.YinoNativeSheetGrid { *; }
 -keep class com.yino.mobile.YinoFileOpener { *; }
 -keep class com.yino.mobile.YinoMediaPicker { *; }
 -keep class com.yino.mobile.YinoImageViewerActivity { *; }

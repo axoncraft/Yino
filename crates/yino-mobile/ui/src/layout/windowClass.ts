@@ -159,12 +159,19 @@ function readViewportState(
 function syncDocumentDataset(state: ViewportState): void {
   if (typeof document === 'undefined') return;
   const dataset = document.documentElement.dataset;
-  dataset.layoutClass = state.windowClass;
-  dataset.ultraCompact = state.ultraCompact ? 'true' : 'false';
-  dataset.shortViewport = state.shortViewport ? 'true' : 'false';
-  dataset.orientation = state.orientation;
-  dataset.pointer = state.pointerModality;
-  dataset.physicalKeyboard = state.hasPhysicalKeyboard ? 'true' : 'false';
+  const next: Record<string, string> = {
+    layoutClass: state.windowClass,
+    ultraCompact: state.ultraCompact ? 'true' : 'false',
+    shortViewport: state.shortViewport ? 'true' : 'false',
+    orientation: state.orientation,
+    pointer: state.pointerModality,
+    physicalKeyboard: state.hasPhysicalKeyboard ? 'true' : 'false',
+  };
+  for (const [key, value] of Object.entries(next)) {
+    if (dataset[key] !== value) {
+      dataset[key] = value;
+    }
+  }
 }
 
 /** 实时跟踪五态视口特性与外设模态，并将结论同步到根属性。 */
@@ -191,7 +198,11 @@ export function useViewportState(): ViewportState {
     const onPointerChange = (): void => sync();
     mq?.addEventListener('change', onPointerChange);
     window.addEventListener('resize', sync);
-    const offInsets = registerNativeInsetsHandler(() => sync());
+    const offInsets = registerNativeInsetsHandler((payload) => {
+      // IME 逐帧动画不改变窗口分级与方向，跳过同步避免无谓样式重算。
+      if (payload.imeAnimating === true) return;
+      sync();
+    });
     const offCaps = registerDeviceCapabilitiesHandler((caps) => {
       nativeHardwareKeyboard = caps.hasHardwareKeyboard;
       sync();

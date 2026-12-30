@@ -243,6 +243,9 @@ export const MarkdownAttachment: React.FC<{
         if (outcome.message.length > 0 && outcome.action === 'missing') {
           void mobileShowToast(outcome.message);
         }
+      } else if (outcome.status === 'missing_file') {
+        markAttachmentDeleted(nativeAbsolutePath);
+        void mobileShowToast(outcome.message || '本地文件已失效，请重新下载');
       } else if (outcome.status === 'permission_required') {
         rememberPendingApkInstall(nativeAbsolutePath);
         void mobileShowToast(outcome.message);

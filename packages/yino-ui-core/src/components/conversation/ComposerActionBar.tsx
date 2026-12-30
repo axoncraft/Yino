@@ -126,18 +126,6 @@ export const ComposerActionBar: React.FC<ComposerActionBarProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {!showStop && working && !busy && (
-            <button
-              type="button"
-              aria-label="停止生成"
-              title="停止生成"
-              onClick={onInterrupt}
-              className="yino-touch-target w-9 h-9 rounded-full flex items-center justify-center bg-surface-sunken hairline border-border text-danger hover:bg-danger-soft transition-colors duration-100 active:scale-95"
-            >
-              <StopIcon size={14} />
-            </button>
-          )}
-
           {!showStop && !hasContent ? (
             <>
               <button
@@ -329,20 +317,6 @@ export const ComposerActionBar: React.FC<ComposerActionBarProps> = ({
             <MicrophoneIcon size={mobile ? 18 : 16} />
           </button>
         ))}
-
-      {mobile && !showStop && working && onInterrupt !== undefined && !busy && (
-        <button
-          type="button"
-          aria-label="停止生成"
-          title="停止生成（Esc）"
-          onClick={onInterrupt}
-          className={`yino-touch-target shrink-0 rounded-full flex items-center justify-center bg-surface-sunken hairline border-border text-danger hover:bg-danger-soft transition-colors duration-100 active:scale-95 ${
-            mobile ? 'w-9 h-9' : 'w-8 h-8'
-          }`}
-        >
-          <StopIcon size={14} />
-        </button>
-      )}
 
       <button
         type="button"

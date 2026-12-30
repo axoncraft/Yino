@@ -54,14 +54,18 @@ export function useMobileConversationMetrics({
   useEffect(() => {
     const node = stageHostRef.current;
     if (node === null || typeof ResizeObserver === 'undefined') return undefined;
-    const sync = (): void => {
-      const width = node.getBoundingClientRect().width;
-      // 隐藏态（display: none）测得宽度为 0，保持上次布局态避免平板检视栏闪退为底单。
-      if (width <= 0) return;
+    let lastWidth = -1;
+    const applyWidth = (width: number): void => {
+      // 隐藏态（display: none）测得宽度为 0，仅在宽度实际变化时更新避免高度变化触发多余布局。
+      if (width <= 0 || Math.abs(width - lastWidth) < 1) return;
+      lastWidth = width;
       setInspectorPlacement(resolveInspectorPlacement(width));
     };
-    sync();
-    const observer = new ResizeObserver(sync);
+    applyWidth(node.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      applyWidth(width);
+    });
     observer.observe(node);
     return () => observer.disconnect();
   }, []);

@@ -11,6 +11,18 @@
   overflow: clip;
 }
 
+/* 软键盘 GPU 滑行期间在输入坞下方垫实色画布围裙，防止异步合成帧露出底隙。 */
+.mobile-conversation-dock[data-ime-gliding='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 60vh;
+  background-color: var(--color-canvas);
+  pointer-events: none;
+}
+
 /* 移动端禁止 Web 浏览器常见默认行为（双击缩放、整页弹性溢出），保留可选正文的原生复制/全选菜单。 */
 html,
 body {

@@ -27,6 +27,7 @@ const deviceCapabilitiesListeners = new Set<(caps: MobileDeviceCapabilities) => 
 
 let latestNativeInsets: NativeInsetsPayload | null = null;
 let latestDeviceCapabilities: MobileDeviceCapabilities | null = null;
+let latestLiveInsetsSeq = 0;
 
 function insetsEqual(a: NativeInsetsPayload | null, b: NativeInsetsPayload | null): boolean {
   if (a === b) return true;
@@ -297,6 +298,18 @@ export function registerOpenUpdateHandler(handler: () => void): () => void {
 
 /** 派发原生安全区与输入法高度快照。 */
 export function dispatchNativeInsets(payload: NativeInsetsPayload): void {
+  if (typeof payload.seq === 'number') {
+    // 丢弃乱序或重复到达的旧原生快照，保证动画帧严格单调推进。
+    if (payload.seq <= latestLiveInsetsSeq) return;
+    latestLiveInsetsSeq = payload.seq;
+  }
+  if (
+    latestNativeInsets !== null &&
+    insetsEqual(payload, latestNativeInsets) &&
+    (payload.imeAnimating ?? false) === (latestNativeInsets.imeAnimating ?? false)
+  ) {
+    return;
+  }
   latestNativeInsets = payload;
   for (const listener of nativeInsetsListeners) {
     listener(payload);
@@ -322,7 +335,9 @@ export function registerNativeInsetsHandler(
 /** 派发原生硬件键盘与导航模式探测结果。 */
 export function dispatchDeviceCapabilities(caps: MobileDeviceCapabilities): void {
   latestDeviceCapabilities = caps;
-  if (caps.insets !== null && !insetsEqual(caps.insets, latestNativeInsets)) {
+  // caps.insets 可能来自 IPC 缓存的旧快照：只在尚未收到实时推送时兜底首屏，
+  // 避免异步拉取或旧缓存覆盖更新鲜的 onProgress / onEnd 状态。
+  if (caps.insets !== null && latestNativeInsets === null) {
     dispatchNativeInsets(caps.insets);
   }
   for (const listener of deviceCapabilitiesListeners) {

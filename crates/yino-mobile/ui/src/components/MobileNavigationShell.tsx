@@ -234,7 +234,7 @@ export const MobileDrawerOverlay: React.FC<MobileDrawerOverlayProps> = ({
       ref={containerRef}
       aria-hidden={!open}
       inert={!open}
-      style={{ height: 'var(--app-viewport-height, 100dvh)' }}
+      style={{ height: 'var(--app-viewport-height, 100dvh)', contain: 'layout paint style' }}
       className={`fixed inset-x-0 top-0 z-40 flex ${open ? '' : 'pointer-events-none'}`}
     >
       <div

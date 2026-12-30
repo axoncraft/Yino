@@ -188,9 +188,17 @@ export const MobileWorkspaceSectionHost: React.FC<MobileWorkspaceSectionHostProp
   useEffect(() => {
     const node = hostRef.current;
     if (node === null || typeof ResizeObserver === 'undefined') return undefined;
-    const sync = (): void => setHostWidth(node.getBoundingClientRect().width);
-    sync();
-    const observer = new ResizeObserver(sync);
+    let lastWidth = -1;
+    const applyWidth = (width: number): void => {
+      if (width <= 0 || Math.abs(width - lastWidth) < 1) return;
+      lastWidth = width;
+      setHostWidth(width);
+    };
+    applyWidth(node.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      applyWidth(width);
+    });
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
