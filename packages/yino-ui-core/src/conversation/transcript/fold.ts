@@ -352,7 +352,7 @@ export function shouldFold(
 ): boolean {
   if (position >= total - 1) return false;
   if (turn.folded || turn.keepExpanded) return false;
-  if (turn.status === 'pending') return false;
+  if (turn.status === 'pending' || turn.status === 'queued') return false;
   if (CONCLUSION_STATUSES.has(turn.status)) return false;
   if (!hasProcess(turn)) return false;
   if (inputAfterProcess(turn)) return false;

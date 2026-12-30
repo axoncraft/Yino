@@ -408,11 +408,14 @@ function nextSteerSequence(): number {
   return steerSequence;
 }
 
-/** 最后一条未收口轮次的位置；没有则取最后一条。 */
+/** 最后一条未收口轮次的位置；没有则回落到第一条排队待领轮次，否则取最后一条。 */
 function activePosition(state: ConversationState): number {
   for (let position = state.turns.length - 1; position >= 0; position -= 1) {
     const status = state.turns[position].status;
     if (status === 'pending' || status === 'streaming') return position;
+  }
+  for (let position = 0; position < state.turns.length; position += 1) {
+    if (state.turns[position].status === 'queued') return position;
   }
   return state.turns.length - 1;
 }

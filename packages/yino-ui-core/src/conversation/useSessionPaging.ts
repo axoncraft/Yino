@@ -70,7 +70,11 @@ export interface SessionPagingOptions {
   /** 主投影当前持有的轮次标识：增量接管据此只接还不认识的那几条。 */
   knownTurnIds: () => readonly string[];
   /** 仍有轮次在跑时，从 durable 尾订阅它的增量。 */
-  subscribeTail: (interactionId: string, cursor: string | null) => Promise<void>;
+  subscribeTail: (
+    interactionId: string,
+    cursor: string | null,
+    options?: { queued?: boolean },
+  ) => Promise<void>;
   /** 车道当前模型的权威事实（网关只读最新一轮记录）；读不到时给 null。 */
   onEffectiveModel?: (model: SessionEffectiveModel | null) => void;
   /** 首页带回来的最近一次记忆反思提示；没有记忆动作时回 null。 */
@@ -307,7 +311,9 @@ export function useSessionPaging(options: SessionPagingOptions): SessionPaging {
               });
             }
             if (!full.settled && workspaceId !== null) {
-              void subscribeTail(newest.interactionId, full.cursor);
+              void subscribeTail(newest.interactionId, full.cursor, {
+                queued: newest.status === 'received',
+              });
             }
           })
           .catch((error: unknown) => {
@@ -315,6 +321,17 @@ export function useSessionPaging(options: SessionPagingOptions): SessionPaging {
             if (!tailShown) settleUnread(newest);
             onError(error instanceof Error ? error.message : '读取最新一轮失败');
           });
+        if (workspaceId !== null) {
+          for (const entry of entries) {
+            if (
+              !isAuditTurn(entry) &&
+              entry.interactionId !== newest.interactionId &&
+              entry.status === 'received'
+            ) {
+              void subscribeTail(entry.interactionId, null, { queued: true });
+            }
+          }
+        }
       } catch (error: unknown) {
         /*
          * 打开失败必须把投影清空，否则上一条会话的正文会以新会话的身份继续渲染。两件事
@@ -471,7 +488,11 @@ export function useSessionPaging(options: SessionPagingOptions): SessionPaging {
           });
           // 只有最新一条走「整轮展开」，其余新轮拿到尾窗就够；但它们仍在跑时必须各订一条
           // 实时尾，否则会永久停在骨架的 streaming 态。
-          if (!expand && !tail.settled) void subscribeTail(entry.interactionId, tail.cursor);
+          if (!expand && !tail.settled) {
+            void subscribeTail(entry.interactionId, tail.cursor, {
+              queued: entry.status === 'received',
+            });
+          }
         }
         if (!expand) {
           // 尾窗读不到时骨架没有任何证据支持它仍在跑：收口成历史形态，别让转圈永远转下去。
@@ -496,7 +517,11 @@ export function useSessionPaging(options: SessionPagingOptions): SessionPaging {
                 questions: projected.questions,
               });
             }
-            if (!full.settled) void subscribeTail(entry.interactionId, full.cursor);
+            if (!full.settled) {
+              void subscribeTail(entry.interactionId, full.cursor, {
+                queued: entry.status === 'received',
+              });
+            }
           })
           .catch(() => {
             // 读不到帧就把骨架收口：骨架是按「还在跑」立起来的，此刻却没有任何证据支持
@@ -512,11 +537,12 @@ export function useSessionPaging(options: SessionPagingOptions): SessionPaging {
        */
       const running = fresh.filter((entry) => entry.status !== 'understood');
       const targets = running.includes(newest) ? running : [...running, newest];
+      const expandTarget = newestExpandable(fresh) ?? newest;
       // 一次最多三条并发：一页最多 20 条新轮，全部在跑时二十路 2000 帧的尾窗请求会同时
       // 压向网关，单页载荷可达数 MB。
       for (let index = 0; index < targets.length; index += TAKEOVER_CONCURRENCY) {
         const group = targets.slice(index, index + TAKEOVER_CONCURRENCY);
-        await Promise.all(group.map((entry) => takeOver(entry, entry === newest)));
+        await Promise.all(group.map((entry) => takeOver(entry, entry === expandTarget)));
       }
     } catch (error: unknown) {
       onError(error instanceof Error ? error.message : '读取新轮次失败');

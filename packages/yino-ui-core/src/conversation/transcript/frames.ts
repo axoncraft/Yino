@@ -85,6 +85,7 @@ import {
   findQuestionCell,
   findTurnIndexByInteraction,
   hasTurnSummary,
+  isOpenTurnStatus,
   openTurn,
   questionSettled,
   refreshLiveSummary,
@@ -336,19 +337,18 @@ function applyWireEvent(
     position = fallback;
   }
   const kind = envelope.kind;
-  state = withTurn(state, position, (turn) => ({
-    ...turn,
-    /*
-     * 起点以服务端记录的第一条事件为准。
-     *
-     * 进入一条车道时，回放会把「我开始看」的那一刻当成开轮时间；如果这条轮次其实
-     * 已经跑了二十分钟，工作状态行就会显示成刚起步。首条 durable 事件的记录时间
-     * 早于本地开轮时间时，后者只是观察时刻，必须让位。
-     */
-    startedAtMs: turnStartFromEvent(turn, envelope.recordedAtMs),
-    firstEventAtMs: turn.firstEventAtMs ?? envelope.recordedAtMs,
-    lastEventAtMs: envelope.recordedAtMs,
-  }));
+  state = withTurn(state, position, (turn) => {
+    const promoted = turn.status === 'queued';
+    return {
+      ...turn,
+      status: promoted ? 'streaming' : turn.status,
+      startedAtMs: promoted
+        ? envelope.recordedAtMs
+        : turnStartFromEvent(turn, envelope.recordedAtMs),
+      firstEventAtMs: turn.firstEventAtMs ?? envelope.recordedAtMs,
+      lastEventAtMs: envelope.recordedAtMs,
+    };
+  });
 
   const lifecycle = wirePayload<WireTurnLifecycle>(kind, 'turnLifecycle');
   if (lifecycle !== null) return applyLifecycle(state, position, lifecycle, nowMs, envelope);
@@ -539,7 +539,7 @@ function applyLifecycle(
   ) {
     return withTurn(state, position, (turn) => {
       // 已收口：一次 run 的终态可能重放（重连、回放与实时各一条），不得重写用时。
-      if (turn.status !== 'pending' && turn.status !== 'streaming') return turn;
+      if (!isOpenTurnStatus(turn.status)) return turn;
       const elapsed = turn.elapsedMs ?? durationFromEvents(turn, nowMs);
       const settled = settleTurn(
         turn,

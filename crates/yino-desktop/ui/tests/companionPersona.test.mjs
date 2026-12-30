@@ -8,6 +8,8 @@ import {
   parseWakeWordsText,
 } from '../../../../packages/yino-ui-core/src/speech/wakeWord.ts';
 import {
+  EMPTY_ISLAND_SYNC_STATE,
+  deriveAssistantBubble,
   derivePillStatusLine,
   formatIslandFileTooLarge,
   mergeStagedFiles,
@@ -542,7 +544,9 @@ test('deriveTurnProgress extracts active tool, reasoning, streaming reply, plan 
       ]),
     ],
   });
-  assert.equal(toolProgress.stage, '调用工具中');
+  assert.equal(toolProgress.stage, '正在执行工具');
+  assert.equal(toolProgress.stageKind, 'tool');
+  assert.equal(toolProgress.toolLabel, '检查当前仓库变更');
   assert.equal(toolProgress.detail, '检查当前仓库变更');
   assert.equal(toolProgress.canInterrupt, true);
 
@@ -553,7 +557,19 @@ test('deriveTurnProgress extracts active tool, reasoning, streaming reply, plan 
     canInterrupt: true,
     turns: [{ ...makeTurn([]), activityPhase: 'connecting' }],
   });
-  assert.equal(connectingProgress.stage, '连接模型中');
+  assert.equal(connectingProgress.stage, '正在连接');
+  assert.equal(connectingProgress.stageKind, 'connecting');
+
+  const cnRetryProgress = deriveTurnProgress({
+    sessionId: 's-1',
+    working: true,
+    loadingHistory: false,
+    canInterrupt: true,
+    turns: [{ ...makeTurn([]), activityPhase: '传输重试（第 2 次）' }],
+  });
+  assert.equal(cnRetryProgress.stage, '正在重试');
+  assert.equal(cnRetryProgress.stageKind, 'retrying');
+  assert.equal(cnRetryProgress.stageDetail, '第 2 次');
 
   const questionProgress = deriveTurnProgress({
     sessionId: 's-1',
@@ -619,4 +635,89 @@ test('deriveTurnProgress extracts active tool, reasoning, streaming reply, plan 
   });
   assert.equal(idleProgress.working, false);
   assert.equal(idleProgress.lastReplyPreview, '所有测试与门禁已全部通过。');
+});
+
+test('deriveTurnProgress ignores finished assistant cell while connecting and deriveAssistantBubble obeys priority', () => {
+  const connectingAfterReply = deriveTurnProgress({
+    sessionId: 's-1',
+    working: true,
+    loadingHistory: false,
+    canInterrupt: true,
+    turns: [
+      {
+        id: 't1',
+        interactionId: 't1',
+        status: 'streaming',
+        cells: [
+          { id: 'a-done', role: 'assistant', text: '上一阶段已完成', streaming: false, atMs: 10 },
+        ],
+        index: { 'a-done': 0 },
+        usage: { inputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, currentContextTokens: 0, systemPromptTokens: 0, toolDefinitionTokens: 0, conversationTokens: 0 },
+        usageFolded: { inputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, currentContextTokens: 0, systemPromptTokens: 0, toolDefinitionTokens: 0, conversationTokens: 0 },
+        usageStream: null,
+        startedAtMs: 1,
+        elapsedMs: 10,
+        firstTokenAvgMs: null,
+        generationTpsX10: null,
+        decodeMs: null,
+        generationOutputTokens: null,
+        generationReasoningTokens: null,
+        activity: null,
+        activityPhase: '正在连接',
+        providerRoute: null,
+        providerFrameAtMs: null,
+        firstEventAtMs: 1,
+        lastEventAtMs: 10,
+        settledAt: null,
+        changes: { files: [], totalAdded: 0, totalRemoved: 0 },
+        pendingAttachments: [],
+        pendingChannel: null,
+        folded: false,
+        summary: '',
+        keepExpanded: false,
+        expanded: false,
+      },
+    ],
+  });
+  assert.equal(connectingAfterReply.stageKind, 'connecting');
+  assert.equal(connectingAfterReply.stage, '正在连接');
+
+  const baseNotice = { seq: 1, kind: 'turn', tone: 'ok', title: '上一轮已完成', body: '', atMs: 1 };
+  assert.equal(deriveAssistantBubble('idle', EMPTY_ISLAND_SYNC_STATE, null), null);
+  assert.equal(deriveAssistantBubble('idle', EMPTY_ISLAND_SYNC_STATE, baseNotice)?.indicator, 'dot-ok');
+  assert.equal(
+    deriveAssistantBubble('idle', { ...EMPTY_ISLAND_SYNC_STATE, runningSessionCount: 2, workingBackgroundTitle: '日志排查' }, baseNotice)?.title,
+    '2 个会话运行中',
+  );
+  const workBubble = deriveAssistantBubble(
+    'idle',
+    {
+      ...EMPTY_ISLAND_SYNC_STATE,
+      working: true,
+      runningSessionCount: 3,
+      workingStageKind: 'tool',
+      workingText: '正在执行工具',
+      workingDetail: 'sls_execute_sql',
+    },
+    baseNotice,
+  );
+  assert.equal(workBubble?.title, '正在执行工具');
+  assert.equal(workBubble?.detail, 'sls_execute_sql');
+  assert.equal(workBubble?.badge, '+2');
+  assert.equal(workBubble?.live, true);
+  assert.equal(
+    deriveAssistantBubble('speaking', { ...EMPTY_ISLAND_SYNC_STATE, working: true, workingText: '正在执行工具' }, baseNotice)?.title,
+    '正在播报',
+  );
+  assert.equal(
+    deriveAssistantBubble(
+      'speaking',
+      {
+        ...EMPTY_ISLAND_SYNC_STATE,
+        pendingQuestion: { sessionId: 's1', callId: 'c1', questionId: 'q1', header: '确认部署', question: '继续？', options: [] },
+      },
+      baseNotice,
+    )?.title,
+    '等待你的确认',
+  );
 });

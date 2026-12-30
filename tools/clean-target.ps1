@@ -1,27 +1,33 @@
-# target 目录清理器：回收陈旧编译产物，默认只碰绝对安全的部分。
+# target 目录垃圾清理器：清掉 Cargo 永不回收的历史残留，只留最新几份热缓存。
 #
-# 为什么需要它：2026-12-07 实测本仓 target\debug\incremental 堆到 266.2 GB / 5781 个目录。
-# 每换一次编译参数（profile、feature、环境变量）cargo 就新建一个 incremental 目录且永不回收；
-# 单看一次构建每目录只占几十 MB，累积起来却让 cargo 每次启动都在海量目录上做 I/O。
+# 为什么需要它：每次换 feature、Rust 版本、环境变量或改包名，Cargo 都会生成新哈希
+# 的产物且旧文件永不删除。2026-12-30 实测本仓 target 堆到 305 GB，其中 280+ GB
+# 是改名前（axon_*）或已不在依赖图里的旧 crate、同 crate 多哈希旧版本、上千个
+# 过期 build 脚本目录和过期 incremental 会话。
 #
-# 分级策略（默认最安全，-Deep 才动产物）：
-#   1. incremental\        —— 无条件安全：cargo 不依赖它的正确性，删了会重建。
-#   2. deps 的调试卷宗     —— *.pdb / *.d 可由下一次编译重建，但删了会触发对应 crate 重编。
-#   3. deps 的元数据       —— *.rmeta，同上；只在 -Deep 时按天数清。
+# 清理规则（全部基于 cargo metadata 当前依赖图，不硬编码旧名字）：
+#   1. deps / profile 根目录：清掉已不在当前依赖图里的 crate 产物（改名、删依赖残留）。
+#   2. deps：同一 crate + 扩展名只保留最新 KeepVersions 个哈希版本（默认 2）。
+#   3. build：同一包只保留最新 KeepVersions 个 build/<pkg>-<hash> 目录。
+#   4. incremental：同一 crate 只保留最新 KeepVersions 个增量会话；超过
+#      IncrementalKeepDays 天没动的也清掉。
+#   5. .fingerprint：清掉已不在当前依赖图里的包目录。
 #
-# 安全前置：检测到 cargo / rustc / clippy-driver 正在运行就直接退出，避免删掉活跃构建正在写的文件。
+# 前置安全：检测到 cargo / rustc / clippy-driver 正在运行就直接退出，避免删掉
+# 活跃构建正在写的文件。被删内容 cargo 都会按需重建，只损失缓存命中速度。
+# 先跑 -ReportOnly 可只统计不删除。
 
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding()]
 param(
     # 仓库根目录；缺省取本脚本上一级目录。
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
-    # incremental 目录超过这个天数未修改就清理。
+    # 每个 crate / 包 / 扩展名保留最新几份哈希版本。
+    [ValidateRange(1, 100)]
+    [int]$KeepVersions = 2,
+    # incremental 会话超过这个天数未修改就清理。
+    [ValidateRange(1, 3650)]
     [int]$IncrementalKeepDays = 7,
-    # 产物文件（pdb / d / rmeta）超过这个天数未修改才清理，避免影响近期构建。
-    [int]$ArtifactKeepDays = 30,
-    # incremental 总体积超过这个 GB 时，无视天数直接按最旧优先清到阈值以下。
-    [int]$IncrementalMaxGB = 20,
-    # 深度清理：额外清 deps 里超过天数的 pdb / d / rmeta。
+    # 深度清理：每类只保留最新 1 份（等价于 -KeepVersions 1），回收最彻底。
     [switch]$Deep,
     # 只统计不删除。
     [switch]$ReportOnly
@@ -31,15 +37,44 @@ $ErrorActionPreference = 'Stop'
 $utf8 = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $utf8
 
-function Get-DirBytes([string]$Path) {
-    if (-not (Test-Path $Path)) { return 0 }
-    (Get-ChildItem $Path -Recurse -File -ErrorAction SilentlyContinue |
-            Measure-Object Length -Sum).Sum
-}
+if ($Deep) { $KeepVersions = 1 }
+$now = Get-Date
 
 function Format-GB([double]$Bytes) {
     if (-not $Bytes) { $Bytes = 0 }
     '{0:N2} GB' -f ($Bytes / 1GB)
+}
+
+function Get-TreeBytes([string]$Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return [int64]0 }
+    $total = [int64]0
+    try {
+        foreach ($file in [System.IO.Directory]::EnumerateFiles($Path, '*', [System.IO.SearchOption]::AllDirectories)) {
+            try { $total += [System.IO.FileInfo]::new($file).Length } catch {}
+        }
+    } catch {}
+    return $total
+}
+
+function Remove-FileFast([string]$Path) {
+    if ($ReportOnly) { return }
+    try {
+        [System.IO.File]::Delete($Path)
+    } catch {
+        try {
+            [System.IO.File]::SetAttributes($Path, [System.IO.FileAttributes]::Normal)
+            [System.IO.File]::Delete($Path)
+        } catch {}
+    }
+}
+
+function Remove-DirFast([string]$Path) {
+    if ($ReportOnly) { return }
+    try {
+        [System.IO.Directory]::Delete($Path, $true)
+    } catch {
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # 活跃构建检测：有编译进程在跑时，任何删除都可能破坏正在写入的中间产物。
@@ -51,80 +86,265 @@ if ($active) {
 }
 
 $targetRoot = Join-Path $RepoRoot 'target'
-if (-not (Test-Path $targetRoot)) {
+if (-not (Test-Path -LiteralPath $targetRoot)) {
     Write-Host "[clean-target] 没有 target 目录：$targetRoot"
     exit 0
 }
 
-$now = Get-Date
-$reclaimed = 0.0
-$skipped = 0
+# 读取当前依赖图：包名用于 build / .fingerprint，目标名用于 deps 产物。
+try {
+    $cargoCmd = Get-Command cargo -ErrorAction Stop
+    $manifestPath = Join-Path $RepoRoot 'Cargo.toml'
+    $rawMetadata = & $cargoCmd.Source metadata --format-version 1 --locked --offline --manifest-path $manifestPath 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "cargo metadata 退出码 $LASTEXITCODE" }
+    $metadata = ($rawMetadata -join "`n") | ConvertFrom-Json -AsHashtable
+} catch {
+    Write-Host ("[clean-target] 读取 cargo metadata 失败，停止清理（避免误删当前依赖产物）：{0}" -f $_.Exception.Message) -ForegroundColor Red
+    exit 3
+}
 
-# 1) incremental：按天数与总体积清理。整目录删除是安全的，cargo 会重建。
+$packageNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$targetNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($pkg in $metadata['packages']) {
+    $pkgName = $pkg['name']
+    foreach ($v in @($pkgName, ($pkgName -replace '-', '_'))) {
+        [void]$packageNames.Add($v)
+        [void]$targetNames.Add($v)
+    }
+    foreach ($t in $pkg['targets']) {
+        $targetName = $t['name']
+        foreach ($v in @($targetName, ($targetName -replace '-', '_'))) {
+            [void]$targetNames.Add($v)
+        }
+    }
+}
+
+$artifactExts = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($e in @('.exe', '.pdb', '.d', '.rlib', '.rmeta', '.dll', '.lib', '.exp', '.o', '.so', '.dylib', '.a')) {
+    [void]$artifactExts.Add($e)
+}
+
+$hashedPattern = [regex]'^(?<stem>.+?)-(?<hash>[0-9a-f]{16})(?<ext>\..+)$'
+$buildPattern = [regex]'^(?<pkg>.+)-[0-9a-f]{16}$'
+
+function Resolve-TargetStem([string]$Raw) {
+    if ([string]::IsNullOrEmpty($Raw)) { return $null }
+    if ($targetNames.Contains($Raw)) { return $Raw }
+    if ($Raw.StartsWith('lib', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $stripped = $Raw.Substring(3)
+        if ($targetNames.Contains($stripped)) { return $stripped }
+    }
+    return $null
+}
+
+function Resolve-PackageName([string]$Raw) {
+    if ([string]::IsNullOrEmpty($Raw)) { return $null }
+    if ($packageNames.Contains($Raw)) { return $Raw }
+    $alt = $Raw -replace '_', '-'
+    if ($packageNames.Contains($alt)) { return $alt }
+    $alt2 = $Raw -replace '-', '_'
+    if ($packageNames.Contains($alt2)) { return $alt2 }
+    return $null
+}
+
+$reclaimed = [double]0
+
 foreach ($profile in @('debug', 'release')) {
-    $inc = Join-Path $targetRoot "$profile\incremental"
-    if (-not (Test-Path $inc)) { continue }
-    $before = Get-DirBytes $inc
-    $dirs = Get-ChildItem $inc -Directory -ErrorAction SilentlyContinue |
-        Select-Object @{n = 'Dir'; e = { $_ } },
-        @{n = 'Bytes'; e = { (Get-ChildItem $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum } },
-        @{n = 'MTime'; e = { $_.LastWriteTime } }
-    if (-not $dirs) { continue }
+    $profileDir = Join-Path $targetRoot $profile
+    if (-not (Test-Path -LiteralPath $profileDir)) { continue }
 
-    $stale = @($dirs | Where-Object { ($now - $_.MTime).TotalDays -gt $IncrementalKeepDays })
-    # 体积超限时，把剩余的按最旧优先继续清，直到回到阈值以下。
-    $remain = ($dirs | Measure-Object Bytes -Sum).Sum - (($stale | Measure-Object Bytes -Sum).Sum)
-    if (($before / 1GB) -gt $IncrementalMaxGB) {
-        foreach ($d in ($dirs | Where-Object { $stale -notcontains $_ } | Sort-Object MTime)) {
-            if (($remain / 1GB) -le $IncrementalMaxGB) { break }
-            $stale += $d
-            $remain -= $d.Bytes
+    # 1) deps：废弃 crate 产物 + 多余哈希版本
+    $depsDir = Join-Path $profileDir 'deps'
+    if (Test-Path -LiteralPath $depsDir) {
+        $obsoleteFiles = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+        $groups = @{}
+        $keptCount = 0
+        $keptBytes = [int64]0
+        foreach ($file in (Get-ChildItem -LiteralPath $depsDir -File -ErrorAction SilentlyContinue)) {
+            $m = $hashedPattern.Match($file.Name)
+            if ($m.Success) {
+                $stem = Resolve-TargetStem $m.Groups['stem'].Value
+                if (-not $stem) {
+                    $obsoleteFiles.Add($file)
+                    continue
+                }
+                $ext = $m.Groups['ext'].Value.ToLowerInvariant()
+                if ($ext.EndsWith('.rcgu.o')) { $ext = '.rcgu.o' }
+                $key = "$stem|$ext"
+                if (-not $groups.ContainsKey($key)) {
+                    $groups[$key] = [System.Collections.Generic.List[object]]::new()
+                }
+                $groups[$key].Add([pscustomobject]@{
+                        File  = $file
+                        Hash  = $m.Groups['hash'].Value
+                        MTime = $file.LastWriteTimeUtc
+                    })
+            } else {
+                $base = $file.Name.Split('.')[0]
+                $stem = Resolve-TargetStem $base
+                if ($stem) {
+                    $keptCount++
+                    $keptBytes += $file.Length
+                } else {
+                    $ext = [System.IO.Path]::GetExtension($file.Name).ToLowerInvariant()
+                    if ($artifactExts.Contains($ext) -or $file.Name.EndsWith('.rcgu.o')) {
+                        $obsoleteFiles.Add($file)
+                    } else {
+                        $keptCount++
+                        $keptBytes += $file.Length
+                    }
+                }
+            }
         }
+
+        $obsoleteBytes = [int64]0
+        foreach ($f in $obsoleteFiles) { $obsoleteBytes += $f.Length }
+        foreach ($f in $obsoleteFiles) { Remove-FileFast $f.FullName }
+
+        $staleList = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+        foreach ($entry in $groups.GetEnumerator()) {
+            $items = @($entry.Value)
+            if ($entry.Key.EndsWith('|.rcgu.o')) {
+                $sorted = @($items | Sort-Object @{ Expression = { $_.MTime }; Descending = $true }, @{ Expression = { $_.File.Name }; Descending = $true })
+                $newestHash = $sorted[0].Hash
+                foreach ($it in $sorted) {
+                    if ($it.Hash -eq $newestHash) {
+                        $keptCount++
+                        $keptBytes += $it.File.Length
+                    } else {
+                        $staleList.Add($it.File)
+                    }
+                }
+            } else {
+                $sorted = @($items | Sort-Object @{ Expression = { $_.MTime }; Descending = $true }, @{ Expression = { $_.File.Name }; Descending = $true })
+                for ($i = 0; $i -lt $sorted.Count; $i++) {
+                    if ($i -lt $KeepVersions) {
+                        $keptCount++
+                        $keptBytes += $sorted[$i].File.Length
+                    } else {
+                        $staleList.Add($sorted[$i].File)
+                    }
+                }
+            }
+        }
+
+        $staleBytes = [int64]0
+        foreach ($f in $staleList) { $staleBytes += $f.Length }
+        foreach ($f in $staleList) { Remove-FileFast $f.FullName }
+
+        $reclaimed += ($obsoleteBytes + $staleBytes)
+        Write-Host ("[clean-target] {0}\deps：清废弃 crate {1} 个文件 / {2}，清多余哈希 {3} 个文件 / {4}，保留 {5} 个文件 / {6}" -f `
+                $profile, $obsoleteFiles.Count, (Format-GB $obsoleteBytes), $staleList.Count, (Format-GB $staleBytes), $keptCount, (Format-GB $keptBytes)) -ForegroundColor Cyan
     }
 
-    foreach ($d in $stale) {
-        $reclaimed += [double]$d.Bytes
-        if (-not $ReportOnly.IsPresent -and $PSCmdlet.ShouldProcess($d.Dir.FullName, 'delete incremental dir')) {
-            Remove-Item $d.Dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    # 2) profile 根目录：废弃名字的散落产物（如改名前旧 exe / pdb / rlib）
+    $rootObsolete = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+    foreach ($file in (Get-ChildItem -LiteralPath $profileDir -File -ErrorAction SilentlyContinue)) {
+        $base = $file.Name.Split('.')[0]
+        if (Resolve-TargetStem $base) { continue }
+        $ext = [System.IO.Path]::GetExtension($file.Name).ToLowerInvariant()
+        if ($artifactExts.Contains($ext) -or $file.Name.EndsWith('.rcgu.o')) {
+            $rootObsolete.Add($file)
         }
     }
-    $verb = if ($ReportOnly.IsPresent) { '预计清理' } else { '清理' }
-    $reclaimVerb = if ($ReportOnly.IsPresent) { '预计回收' } else { '回收' }
-    Write-Host ("[clean-target] {0}\incremental：{1} -> {2} {3} 个目录，{4} {5}" -f `
-            $profile, (Format-GB $before), $verb, $stale.Count, $reclaimVerb, (Format-GB (($stale | Measure-Object Bytes -Sum).Sum))) -ForegroundColor Cyan
-}
+    $rootObsoleteBytes = [int64]0
+    foreach ($f in $rootObsolete) {
+        $rootObsoleteBytes += $f.Length
+        Remove-FileFast $f.FullName
+    }
+    $reclaimed += $rootObsoleteBytes
+    if ($rootObsolete.Count -gt 0) {
+        Write-Host ("[clean-target] {0}\ 根目录：清废弃产物 {1} 个文件 / {2}" -f $profile, $rootObsolete.Count, (Format-GB $rootObsoleteBytes)) -ForegroundColor Cyan
+    }
 
-# 2) -Deep：清 deps 里的陈旧调试卷宗与元数据。会触发对应 crate 重编，因此默认不做。
-if ($Deep) {
-    $patterns = @('*.pdb', '*.d', '*.rmeta')
-    foreach ($profile in @('debug', 'release')) {
-        $deps = Join-Path $targetRoot "$profile\deps"
-        if (-not (Test-Path $deps)) { continue }
-        $files = @(Get-ChildItem (Join-Path $deps '*') -File -Include $patterns -ErrorAction SilentlyContinue |
-            Where-Object { ($now - $_.LastWriteTime).TotalDays -gt $ArtifactKeepDays })
-        $bytes = [double](($files | Measure-Object Length -Sum).Sum)
-        if ($files.Count -gt 0 -and -not $ReportOnly.IsPresent -and $PSCmdlet.ShouldProcess($deps, "delete $($files.Count) stale artifacts")) {
-            $files | Remove-Item -Force -ErrorAction SilentlyContinue
+    # 3) build：同一包只保留最新若干份 build/<pkg>-<hash>
+    $buildDir = Join-Path $profileDir 'build'
+    if (Test-Path -LiteralPath $buildDir) {
+        $obsoleteBuild = [System.Collections.Generic.List[System.IO.DirectoryInfo]]::new()
+        $byPkg = @{}
+        foreach ($dir in (Get-ChildItem -LiteralPath $buildDir -Directory -ErrorAction SilentlyContinue)) {
+            $m = $buildPattern.Match($dir.Name)
+            $pkgName = if ($m.Success) { $m.Groups['pkg'].Value } else { $dir.Name }
+            $pkg = Resolve-PackageName $pkgName
+            if (-not $pkg) {
+                $obsoleteBuild.Add($dir)
+            } else {
+                if (-not $byPkg.ContainsKey($pkg)) {
+                    $byPkg[$pkg] = [System.Collections.Generic.List[System.IO.DirectoryInfo]]::new()
+                }
+                $byPkg[$pkg].Add($dir)
+            }
         }
-        $reclaimed += $bytes
-        $verb = if ($ReportOnly.IsPresent) { '预计清理' } else { '清理' }
-        $reclaimVerb = if ($ReportOnly.IsPresent) { '预计回收' } else { '回收' }
-        Write-Host ("[clean-target] {0}\deps：{1} {2} 个超过 {3} 天的产物，{4} {5}" -f `
-                $profile, $verb, $files.Count, $ArtifactKeepDays, $reclaimVerb, (Format-GB $bytes)) -ForegroundColor Cyan
+        $staleBuild = [System.Collections.Generic.List[System.IO.DirectoryInfo]]::new()
+        foreach ($dirs in $byPkg.Values) {
+            $sorted = @($dirs | Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
+            for ($i = 0; $i -lt $sorted.Count; $i++) {
+                if ($i -ge $KeepVersions) { $staleBuild.Add($sorted[$i]) }
+            }
+        }
+        $obsoleteBuildBytes = [int64]0
+        foreach ($d in $obsoleteBuild) { $obsoleteBuildBytes += Get-TreeBytes $d.FullName }
+        foreach ($d in $obsoleteBuild) { Remove-DirFast $d.FullName }
+        $staleBuildBytes = [int64]0
+        foreach ($d in $staleBuild) { $staleBuildBytes += Get-TreeBytes $d.FullName }
+        foreach ($d in $staleBuild) { Remove-DirFast $d.FullName }
+        $reclaimed += ($obsoleteBuildBytes + $staleBuildBytes)
+        Write-Host ("[clean-target] {0}\build：清废弃包 {1} 个目录 / {2}，清过期版本 {3} 个目录 / {4}" -f `
+                $profile, $obsoleteBuild.Count, (Format-GB $obsoleteBuildBytes), $staleBuild.Count, (Format-GB $staleBuildBytes)) -ForegroundColor Cyan
+    }
+
+    # 4) incremental：按 crate 保留最新会话，同时清理超期会话
+    $incDir = Join-Path $profileDir 'incremental'
+    if (Test-Path -LiteralPath $incDir) {
+        $staleInc = [System.Collections.Generic.List[System.IO.DirectoryInfo]]::new()
+        $byStem = @{}
+        foreach ($dir in (Get-ChildItem -LiteralPath $incDir -Directory -ErrorAction SilentlyContinue)) {
+            $lastDash = $dir.Name.LastIndexOf('-')
+            $stem = if ($lastDash -gt 0) { $dir.Name.Substring(0, $lastDash) } else { $dir.Name }
+            $ageDays = ($now - $dir.LastWriteTime).TotalDays
+            if ($ageDays -gt $IncrementalKeepDays) {
+                $staleInc.Add($dir)
+            } else {
+                if (-not $byStem.ContainsKey($stem)) {
+                    $byStem[$stem] = [System.Collections.Generic.List[System.IO.DirectoryInfo]]::new()
+                }
+                $byStem[$stem].Add($dir)
+            }
+        }
+        foreach ($dirs in $byStem.Values) {
+            $sorted = @($dirs | Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
+            for ($i = 0; $i -lt $sorted.Count; $i++) {
+                if ($i -ge $KeepVersions) { $staleInc.Add($sorted[$i]) }
+            }
+        }
+        $staleIncBytes = [int64]0
+        foreach ($d in $staleInc) { $staleIncBytes += Get-TreeBytes $d.FullName }
+        foreach ($d in $staleInc) { Remove-DirFast $d.FullName }
+        $reclaimed += $staleIncBytes
+        Write-Host ("[clean-target] {0}\incremental：清过期会话 {1} 个目录 / {2}" -f $profile, $staleInc.Count, (Format-GB $staleIncBytes)) -ForegroundColor Cyan
+    }
+
+    # 5) .fingerprint：清掉旧包名（改名 / 删依赖遗留）的指纹目录
+    $fpDir = Join-Path $profileDir '.fingerprint'
+    if (Test-Path -LiteralPath $fpDir) {
+        $staleFp = [System.Collections.Generic.List[System.IO.DirectoryInfo]]::new()
+        foreach ($dir in (Get-ChildItem -LiteralPath $fpDir -Directory -ErrorAction SilentlyContinue)) {
+            $m = $buildPattern.Match($dir.Name)
+            if (-not $m.Success) { continue }
+            if (-not (Resolve-PackageName $m.Groups['pkg'].Value)) { $staleFp.Add($dir) }
+        }
+        foreach ($d in $staleFp) { Remove-DirFast $d.FullName }
+        if ($staleFp.Count -gt 0) {
+            Write-Host ("[clean-target] {0}\.fingerprint：清旧包指纹 {1} 个目录" -f $profile, $staleFp.Count) -ForegroundColor Cyan
+        }
     }
 }
-else {
-    $skipped++
-}
 
-$total = Get-DirBytes $targetRoot
+$total = Get-TreeBytes $targetRoot
 Write-Host ''
-$summaryVerb = if ($ReportOnly.IsPresent) { '预计可回收' } else { '已回收' }
+$summaryVerb = if ($ReportOnly) { '预计可回收' } else { '已回收' }
 Write-Host ("[clean-target] {0} {1}；target 当前 {2}" -f $summaryVerb, (Format-GB $reclaimed), (Format-GB $total)) -ForegroundColor Green
-if ($skipped -gt 0) {
-    Write-Host '[clean-target] 提示：deps 的陈旧产物未清理，加 -Deep 可一并处理（会让对应 crate 下次重编）。' -ForegroundColor DarkGray
-}
-if ($ReportOnly.IsPresent) {
+if ($ReportOnly) {
     Write-Host '[clean-target] -ReportOnly：本次只统计，没有删除任何文件。' -ForegroundColor Yellow
 }
 exit 0

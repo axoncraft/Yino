@@ -136,11 +136,23 @@ export function targetTurnIndex(
   return target.length === 0 ? activeTurnIndex(state) : findTurnIndexByInteraction(state, target);
 }
 
-/** 当前活跃轮次：最后一条尚未收口的轮次，缺省时用最后一条真实轮次。 */
+/** 正在执行或等待首个流式帧的活跃轮次（不含仍在服务端排队待领的 `queued` 轮次）。 */
+export function isActiveTurnStatus(status: TurnState['status']): boolean {
+  return status === 'pending' || status === 'streaming';
+}
+
+/** 尚未进入终态的开放轮次（含服务端排队待领的 `queued` 轮次）。 */
+export function isOpenTurnStatus(status: TurnState['status']): boolean {
+  return status === 'queued' || status === 'pending' || status === 'streaming';
+}
+
+/** 当前活跃轮次：优先最后一条运行中轮次，其次第一条排队待领轮次，缺省时用最后一条真实轮次。 */
 export function activeTurnIndex(state: ConversationState): number {
   for (let position = state.turns.length - 1; position >= 0; position -= 1) {
-    const status = state.turns[position].status;
-    if (status === 'pending' || status === 'streaming') return position;
+    if (isActiveTurnStatus(state.turns[position].status)) return position;
+  }
+  for (let position = 0; position < state.turns.length; position += 1) {
+    if (state.turns[position].status === 'queued') return position;
   }
   // 未送达的轮次从未到达后端，不会有属于它的帧：迟到帧要落到最后一条真实轮次上，
   // 否则一次发送失败会把随后的服务端结论写到一条后端根本不知道的消息上。
@@ -227,10 +239,7 @@ export function patchCell(
 export function refreshLiveElapsed(turn: TurnState, nowMs: number): TurnState {
   // `pending` 也要走字：提交之后、首个流式帧到达之前的等待同样属于「这次请求
   // 已经发出多久」，只认 `streaming` 会让工作状态行的耗时空着一段才出现。
-  if (
-    (turn.status !== 'pending' && turn.status !== 'streaming') ||
-    turn.startedAtMs === null
-  ) {
+  if (!isActiveTurnStatus(turn.status) || turn.startedAtMs === null) {
     return turn;
   }
   return { ...turn, elapsedMs: nowMs - turn.startedAtMs };
@@ -405,6 +414,7 @@ export function absorbClaimedUserCells(
   if (claimed.size === 0) return state;
   let changed = false;
   const turns = state.turns.map((turn) => {
+    if (turn.status === 'queued') return turn;
     const dropping = turn.cells
       .filter((cell) => cell.role === 'user' && isLocalPlaceholder(cell) && claimed.has(cell.text.trim()))
       .map((cell) => cell.id);
@@ -515,7 +525,7 @@ export function applyTurnSummary(turn: TurnState, facts: TurnSummaryFacts): Turn
  * 「一次都还没报」写成一份全零读数。
  */
 export function refreshLiveSummary(turn: TurnState, nowMs: number): TurnState {
-  if (turn.status !== 'pending' && turn.status !== 'streaming') return turn;
+  if (!isActiveTurnStatus(turn.status)) return turn;
   if (!hasWorkedCells(turn) || totalTokens(turn.usage) === 0) return turn;
   return applyTurnSummary(turn, {
     durationMs: turn.elapsedMs ?? durationFromEvents(turn, nowMs),

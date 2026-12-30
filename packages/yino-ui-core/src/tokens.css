@@ -1726,6 +1726,33 @@ html[data-surface='tray-menu'] body {
   animation: island-orb-emerge-left 210ms var(--ease-spring-smooth) both;
 }
 
+@keyframes island-bubble-copy-in {
+  from {
+    opacity: 0;
+    transform: translateY(2.5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.island-bubble-copy-in {
+  animation: island-bubble-copy-in 140ms var(--ease-standard) both;
+}
+
+/* 行内代码断行不丢边线，且禁用 CJK/ASCII 自动插距以保留参数与列对齐。 */
+.prose-inline-code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  text-autospace: no-autospace;
+}
+
+.prose-code-block {
+  text-autospace: no-autospace;
+}
+
 @keyframes island-fan-halo {
   0%,
   100% {
@@ -1760,6 +1787,7 @@ html[data-surface='tray-menu'] body {
   .island-notice-timer,
   .island-orb-emerge-right,
   .island-orb-emerge-left,
+  .island-bubble-copy-in,
   .island-fan-btn:hover .island-fan-halo,
   .island-fan-btn:focus-visible .island-fan-halo {
     animation: none;

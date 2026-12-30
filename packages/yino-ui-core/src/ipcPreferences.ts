@@ -1,4 +1,5 @@
 import { call, isDesktopHost } from './backend';
+import type { TurnStageKind } from './conversation/turnProgress';
 import type {
   DesktopPreferences,
   IslandNotificationPayload,
@@ -39,6 +40,10 @@ export interface IslandRuntimeSyncState {
   working: boolean;
   /** 当前跨工作区正在执行的会话总数。 */
   runningSessionCount?: number;
+  /** 离散运行阶段类别（供悬浮球状态气泡驱动语义指示器，零高频流式抖动）。 */
+  workingStageKind?: TurnStageKind | null;
+  /** 主会话空闲时，后台运行中会话的简短标题。 */
+  workingBackgroundTitle?: string | null;
   workingText: string | null;
   /** 正在执行的工具意图/命令或流式回复实时节选。 */
   workingDetail?: string | null;

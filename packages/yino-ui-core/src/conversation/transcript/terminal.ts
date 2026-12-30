@@ -28,6 +28,7 @@ import {
   detachCells,
   durationFromEvents,
   hasTurnSummary,
+  isOpenTurnStatus,
   settleTurn,
   targetTurnIndex,
   upsertCell,
@@ -37,7 +38,7 @@ import type { ConversationState, TurnState } from './state';
 
 /** 是否还有尚未收口的轮次。 */
 export function hasOpenTurn(state: ConversationState): boolean {
-  return state.turns.some((turn) => turn.status === 'pending' || turn.status === 'streaming');
+  return state.turns.some((turn) => isOpenTurnStatus(turn.status));
 }
 
 /**
@@ -46,7 +47,7 @@ export function hasOpenTurn(state: ConversationState): boolean {
  * 收口过的轮次已经写下终态与用时，任何后到的帧都只是重复事实，不得再改它。
  */
 function isOpenTurn(turn: TurnState | undefined): boolean {
-  return turn !== undefined && (turn.status === 'pending' || turn.status === 'streaming');
+  return turn !== undefined && isOpenTurnStatus(turn.status);
 }
 
 /** 失败帧：载荷可能带结构化失败回执，也可能只有一句错误正文。 */

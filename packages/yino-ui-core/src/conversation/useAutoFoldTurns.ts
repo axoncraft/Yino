@@ -18,9 +18,15 @@ export function useAutoFoldTurns(
   dispatch: (action: ConversationAction) => void,
 ): void {
   useEffect(() => {
+    // 尾部排队待领（queued）的唤醒轮尚未开跑，计算受保护的「最新一轮」时忽略它们，
+    // 避免把正在执行的活跃轮次提前折起。
+    let effectiveTotal = turns.length;
+    while (effectiveTotal > 0 && turns[effectiveTotal - 1].status === 'queued') {
+      effectiveTotal -= 1;
+    }
     for (let index = 0; index < turns.length; index += 1) {
       const turn = turns[index];
-      if (!shouldFold(turn, index, turns.length)) continue;
+      if (!shouldFold(turn, index, effectiveTotal)) continue;
       dispatch({ type: 'fold-turn', turnId: turn.id });
     }
   }, [dispatch, turns]);

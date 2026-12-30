@@ -10,8 +10,8 @@ const render = (text) => renderToStaticMarkup(React.createElement(NotesBody, { t
 test('便签正文按 Markdown 渲染，原始标记不外泄', () => {
     const html = render('# Goal Checkpoint\n\n- 一项进展\n- 二项进展');
 
-    // 渲染器把一级标题落成正文段落加标题档位类（不是原生 h1），这里锁的是档位类。
-    assert.match(html, /<p[^>]*text-heading-1[^>]*>Goal Checkpoint<\/p>/, '标题必须走标题档位：' + html);
+    // 一级标题已升级为语义 h1 并保持标题档位类。
+    assert.match(html, /<h1[^>]*text-heading-1[^>]*>Goal Checkpoint<\/h1>/, '标题必须走标题档位：' + html);
     assert.equal((html.match(/<li/g) ?? []).length, 2, '两条列表项：' + html);
     assert.ok(!html.includes('# Goal'), '井号标记必须被渲染掉：' + html);
 });

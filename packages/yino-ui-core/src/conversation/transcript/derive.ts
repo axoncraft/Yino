@@ -222,6 +222,7 @@ const TOOL_IN_FLIGHT: ReadonlySet<string> = new Set(['running', 'started', 'wait
 /** 本轮此刻的真实阶段；只有确实没有阶段事实时才退回中性句。 */
 function turnPhase(turn: TurnState | null, includeRoute = true): string {
   if (turn === null) return PREPARING_PHASE;
+  if (turn.status === 'queued') return '排队等待中…';
   /*
    * 一次遍历取全三份阶段事实：这一行在流式期间每帧都要重算，因此既不建中间数组，
    * 也不对同一批单元扫三遍。工具序号边扫边数，与时间线上那几行的先后一致。
@@ -425,17 +426,31 @@ export function requeueableSteers(turns: TurnState[]): CarriedPrompt[] {
 }
 
 /**
- * 最后一条仍在跑的轮次下标（从 0 起）；没有在跑的轮次时返回 -1。
+ * 最后一条仍在跑的轮次下标（从 0 起）；没有在跑的轮次时回落到第一条排队待领轮次，否则返回 -1。
  *
- * 不取「数组最后一条」：一条发送失败的本地轮次也会排在末尾。下标加一就是轮次序号，
- * 工作状态行的「第 N 轮」与时间线上的「第 N 轮改动」因此读同一条事实。
+ * 不取「数组最后一条」：发送失败的本地轮次与尚未被服务端领取的排队唤醒轮（如 cron）
+ * 都可能排在末尾。下标加一就是轮次序号，工作状态行与时间线改动读同一条事实。
  */
 export function lastRunningTurnIndex(turns: readonly TurnState[]): number {
   for (let index = turns.length - 1; index >= 0; index -= 1) {
     const status = turns[index].status;
     if (status === 'pending' || status === 'streaming') return index;
   }
+  for (let index = 0; index < turns.length; index += 1) {
+    if (turns[index].status === 'queued') return index;
+  }
   return -1;
+}
+
+/** 当前存在活跃轮次时，被延后到排队位的 `queued` 轮次数量。 */
+export function deferredQueuedTurnCount(turns: readonly TurnState[]): number {
+  const hasActive = turns.some((turn) => turn.status === 'pending' || turn.status === 'streaming');
+  if (!hasActive) return 0;
+  let count = 0;
+  for (const turn of turns) {
+    if (turn.status === 'queued') count += 1;
+  }
+  return count;
 }
 
 /**

@@ -26,6 +26,7 @@ import { useIslandDrawerActions } from './useIslandDrawerActions';
 import {
   DEFAULT_ISLAND_PREFS,
   EMPTY_ISLAND_SYNC_STATE,
+  deriveAssistantBubble,
   deriveIslandMood,
   derivePillStatusLine,
   pickWorkspaceSessionTarget,
@@ -140,8 +141,9 @@ export const CompanionIslandApp: React.FC = () => {
   useEffect(() => {
     const wasWorking = prevMainWorkingRef.current;
     prevMainWorkingRef.current = syncState.working;
-    if (!wasWorking && syncState.working && expanded && tab === 'chat' && sessionMode.kind === 'follow-main') {
-      setMicroChatRefreshTick((v) => v + 1);
+    if (!wasWorking && syncState.working) {
+      setRecentNotice(null);
+      if (expanded && tab === 'chat' && sessionMode.kind === 'follow-main') setMicroChatRefreshTick((v) => v + 1);
     }
   }, [expanded, sessionMode.kind, syncState.working, tab]);
 
@@ -672,7 +674,7 @@ export const CompanionIslandApp: React.FC = () => {
           wakeListening={wakeStatus.state === 'listening'}
           quickShortcutLabel={quickShortcutLabel}
           draggable={prefs.draggable}
-          bubbleText={syncState.pendingQuestion ? '等待你的确认' : recentNotice?.title ?? null}
+          bubble={deriveAssistantBubble(voice.phase, syncState, recentNotice, drawerWorking)}
           hovered={hovered}
           tucked={tucked}
           tuckingOut={tuckingOut}

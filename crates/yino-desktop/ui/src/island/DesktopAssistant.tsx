@@ -9,6 +9,8 @@ import {
 } from '@yino/ui-core/platformShortcuts';
 import type { TuckSide } from './assistantTuckModel';
 import type { AssistantStage } from './assistantStageModel';
+import type { AssistantBubbleState } from './islandModel';
+import { AssistantStatusBubble } from './AssistantStatusBubble';
 
 /*
  * 品牌悬浮球（唯一保留的浮窗形态，效率优先）：
@@ -46,7 +48,7 @@ export interface DesktopAssistantProps {
   wakeListening?: boolean;
   quickShortcutLabel?: string | null;
   draggable: boolean;
-  bubbleText?: string | null;
+  bubble?: AssistantBubbleState | null;
   hovered: boolean;
   tucked: boolean;
   tuckingOut?: boolean;
@@ -65,7 +67,7 @@ export interface DesktopAssistantProps {
   onOpenNativeMenu: () => void;
 }
 
-export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
+export const DesktopAssistant: React.FC<DesktopAssistantProps> = React.memo(({
   name,
   mood,
   statusLine,
@@ -74,7 +76,7 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
   wakeListening = false,
   quickShortcutLabel = null,
   draggable,
-  bubbleText = null,
+  bubble = null,
   hovered,
   tucked,
   tuckingOut = false,
@@ -155,7 +157,7 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
     }
   };
 
-  const activeBubble = !tucked && !tuckingOut ? bubbleText : null;
+  const activeBubble = !tucked && !tuckingOut ? bubble : null;
   const fanOpen = hovered && !tuckingOut && !tucked;
   const dirSign = fanSide === 'left' ? 1 : -1;
 
@@ -299,45 +301,17 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
           );
         })}
 
-        {/* 头顶提醒轻气泡：展开扇形能力球时淡出隐藏，避免遮挡按钮或贴边裁切 */}
+        {/* 头顶状态轻气泡：跟随实时状态机，展开扇形能力球时淡出并暂停动效 */}
         {activeBubble !== null && (
-          <div
-            ref={bubbleRef}
-            aria-hidden={fanOpen}
-            className={`absolute bottom-[calc(100%+10px)] ${
-              fanSide === 'left' ? 'right-0 items-end' : 'left-0 items-start'
-            } z-20 flex w-max flex-col transition-[opacity,transform] duration-150 ease-[var(--ease-spring-smooth)] ${
-              fanOpen
-                ? 'opacity-0 scale-95 translate-y-1 pointer-events-none'
-                : 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
-            }`}
-          >
-            <div
-              role="button"
-              tabIndex={fanOpen ? -1 : 0}
-              onClick={handleActivate}
-              onKeyDown={handleKeyDown}
-              className={`island-panel-in w-max max-w-[192px] rounded-[12px] bg-island-panel hairline border-island-border shadow-island px-2.5 py-1.5 cursor-pointer ${FOCUS_RING}`}
-            >
-              <div className="flex items-start gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className={`mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full ${
-                    mood === 'attention' ? 'bg-gold' : 'bg-text-link'
-                  }`}
-                />
-                <span className="line-clamp-2 break-words [overflow-wrap:anywhere] text-meta font-medium text-text-primary leading-[16px]">
-                  {activeBubble}
-                </span>
-              </div>
-            </div>
-            <span
-              aria-hidden="true"
-              className={`w-2 h-2 -mt-[4.5px] ${
-                fanSide === 'left' ? 'mr-[20px]' : 'ml-[20px]'
-              } rotate-45 bg-island-panel border-r border-b border-island-border`}
-            />
-          </div>
+          <AssistantStatusBubble
+            bubble={activeBubble}
+            fanSide={fanSide}
+            fanOpen={fanOpen}
+            active={active}
+            bubbleRef={bubbleRef}
+            onActivate={handleActivate}
+            onKeyDown={handleKeyDown}
+          />
         )}
 
         {/* 48px 主悬浮球 */}
@@ -363,4 +337,5 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = ({
       </div>
     </div>
   );
-};
+});
+DesktopAssistant.displayName = 'DesktopAssistant';

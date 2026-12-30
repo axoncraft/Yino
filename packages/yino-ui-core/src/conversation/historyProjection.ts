@@ -77,6 +77,19 @@ export interface FrameProjectionOptions {
   truncated?: boolean;
   /** 这一轮在服务端是否已经收口；缺省为真（调用点确认过是历史）。 */
   settled?: boolean;
+  /** 这一轮在服务端索引里仍为 `received`（排队待领，尚未进入执行）。 */
+  queued?: boolean;
+}
+
+/** 回放帧里是否已经出现真实执行证据（非纯用户开场帧）。 */
+function hasRealExecutionFrames(
+  frames: readonly ConversationStreamEvent[],
+  turn: TurnState,
+): boolean {
+  if (turn.status !== 'streaming' && turn.status !== 'pending') return true;
+  if (turn.activityPhase !== null && turn.activityPhase.length > 0) return true;
+  if (turn.cells.some((cell) => cell.role !== 'user')) return true;
+  return frames.some((frame) => frame.kind === 'frame' && frame.cursor !== null);
 }
 
 /**
@@ -104,7 +117,7 @@ export function projectFrames(
   fallbackElapsedMs: number | null,
   options: FrameProjectionOptions = {},
 ): { turn: TurnState; jobs: JobRow[]; questions: PendingQuestion[] } {
-  const { truncated = false, settled = true } = options;
+  const { truncated = false, settled = true, queued = false } = options;
   const nowMs = Date.now();
   /*
    * 起点先在本地兜一档：帧自带记录时刻时，归约器会用首条 durable 事件把它盖掉
@@ -131,9 +144,17 @@ export function projectFrames(
     return { turn: state.turns[0], jobs: state.jobs, questions: Object.values(state.pendingQuestions) };
   }
   const observed = truncated ? upsertCell(turn, truncationCell(interactionId)) : turn;
+  const stayQueued = queued && !settled && !hasRealExecutionFrames(frames, observed);
   const open = observed.status === 'streaming' || observed.status === 'pending';
-  const closed =
-    open && settled
+  const closed = stayQueued
+    ? {
+        ...observed,
+        status: 'queued' as const,
+        elapsedMs: null,
+        firstEventAtMs: null,
+        lastEventAtMs: null,
+      }
+    : open && settled
       ? settleTurn(observed, 'completed', observed.elapsedMs ?? fallbackElapsedMs)
       : observed;
   const seeded = seedTurnReadings(closed, readingFactsOf(reading));

@@ -52,6 +52,8 @@ export interface MarkdownArt {
   hoverThumbnail?: boolean;
   /** 打开正文链接；可选传入可读链接文本供确认弹窗展示；缺省时退回原生 <a> 跳转。 */
   openLink?: (url: string, label?: string) => void;
+  /** 是否处于表格单元格内：短无空格行内代码启用不折行保护。 */
+  inTable?: boolean;
 }
 
 /** 只有绝对 HTTP(S) 地址才交给外部加载；其余协议一律按本地路径处理。 */
@@ -340,13 +342,16 @@ export function renderInline(
       nodes.push(renderMediaItem({ destination: image.destination, alt: image.alt }, key, art));
     } else if (token.kind === 'code') {
       /*
-       * 行内代码：12px 等宽、无框柔和胶囊底配深钢蓝墨色（--color-code-ink），
-       * 消除密集描边造成的碎框眩光感，温润嵌入长文行间。
+       * 行内代码：12px 等宽、柔和胶囊底配发丝描边（--color-code-ink），
+       * 表格内短无空格参数（如 -XX:HeapDumpPath=/tmp/oss）禁止在连字符处错误折行。
        */
+      const keepTogether = art.inTable === true && token.inner.length <= 32 && !/\s/.test(token.inner);
       nodes.push(
         <code
           key={key}
-          className="mx-0.5 rounded-[5px] bg-code-inline px-1.5 py-0.5 align-baseline font-mono text-code text-code-ink"
+          className={`prose-inline-code mx-0.5 rounded-[5px] bg-code-inline hairline border-border-hairline px-1.5 py-[1px] align-baseline font-mono text-code text-code-ink ${
+            keepTogether ? 'whitespace-nowrap' : 'break-words [overflow-wrap:anywhere]'
+          }`}
         >
           {renderPlain(token.inner, key, art)}
         </code>,
@@ -374,7 +379,7 @@ export function renderInline(
             type="button"
             title={needsExternalAppConfirm(href) ? undefined : href}
             onClick={() => art.openLink?.(href, link.label)}
-            className="mx-0.5 cursor-pointer text-text-link font-medium underline underline-offset-2"
+            className="mx-0.5 cursor-pointer text-text-link font-medium underline decoration-border-strong underline-offset-[3px] hover:decoration-text-link transition-colors duration-100"
           >
             {link.label}
           </button>,
@@ -386,7 +391,7 @@ export function renderInline(
             href={href}
             target="_blank"
             rel="noreferrer"
-            className="text-text-link font-medium underline underline-offset-2"
+            className="text-text-link font-medium underline decoration-border-strong underline-offset-[3px] hover:decoration-text-link transition-colors duration-100"
           >
             {link.label}
           </a>,

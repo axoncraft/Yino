@@ -67,6 +67,31 @@ const LANGUAGE_LABELS: Record<string, string> = {
   html: 'HTML',
   css: 'CSS',
   sql: 'SQL',
+  go: 'Go',
+  java: 'Java',
+  kotlin: 'Kotlin',
+  kt: 'Kotlin',
+  swift: 'Swift',
+  c: 'C',
+  cpp: 'C++',
+  cxx: 'C++',
+  csharp: 'C#',
+  cs: 'C#',
+  toml: 'TOML',
+  xml: 'XML',
+  dockerfile: 'Dockerfile',
+  docker: 'Dockerfile',
+  diff: 'Diff',
+  powershell: 'PowerShell',
+  ps1: 'PowerShell',
+  pwsh: 'PowerShell',
+  ini: 'INI',
+  properties: 'Properties',
+  graphql: 'GraphQL',
+  lua: 'Lua',
+  ruby: 'Ruby',
+  rb: 'Ruby',
+  php: 'PHP',
 };
 
 /** 语言徽标：判不出语言时给「代码」，而不是留一条空条。 */
@@ -76,7 +101,7 @@ function languageLabel(language: string | null | undefined): string {
   return LANGUAGE_LABELS[label.toLowerCase()] ?? label;
 }
 
-export const CodeBlock: React.FC<CodeBlockProps> = ({
+export const CodeBlock: React.FC<CodeBlockProps> = React.memo(({
   code,
   language,
   compact = false,
@@ -177,10 +202,10 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
         className={`${
           compact
             ? 'px-3 py-2.5 max-h-80 overflow-auto scroll-visible whitespace-pre-wrap break-words leading-[19px]'
-            : 'px-4 py-3 overflow-x-auto'
+            : 'px-4 py-3 overflow-x-auto scroll-visible'
         } font-mono text-code text-text-prose`}
       >
-        <code>
+        <code className="block min-w-max prose-code-block">
           {lines === null
             ? code
             : lines.map((tokens, lineIndex) => (
@@ -197,4 +222,5 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
       </pre>
     </div>
   );
-};
+});
+CodeBlock.displayName = 'CodeBlock';

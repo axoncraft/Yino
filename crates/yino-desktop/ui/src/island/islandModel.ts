@@ -37,6 +37,8 @@ export const EMPTY_ISLAND_SYNC_STATE: IslandRuntimeSyncState = {
   destination: null,
   working: false,
   runningSessionCount: 0,
+  workingStageKind: null,
+  workingBackgroundTitle: null,
   workingText: null,
   workingDetail: null,
   workingStartedAtMs: null,
@@ -194,6 +196,150 @@ export function derivePillStatusLine(
     return `${prefix} · ${recentNotice.title}`;
   }
   return '随时待命';
+}
+
+export type AssistantBubbleTone =
+  | 'working'
+  | 'replying'
+  | 'attention'
+  | 'voice'
+  | 'notice-ok'
+  | 'notice-err'
+  | 'offline';
+
+export type AssistantBubbleIndicator =
+  | 'spinner'
+  | 'wave'
+  | 'dot-ok'
+  | 'dot-attention'
+  | 'dot-link'
+  | 'dot-danger'
+  | 'dot-offline';
+
+export interface AssistantBubbleState {
+  /** 仅在语义内容变化时改变，驱动气泡内文轻量切换动画；外框保持常驻不重挂载。 */
+  key: string;
+  title: string;
+  detail: string | null;
+  badge: string | null;
+  tone: AssistantBubbleTone;
+  indicator: AssistantBubbleIndicator;
+  /** 是否启用底边柔光微扫（仅运行中实时态，静态回执禁用）。 */
+  live: boolean;
+}
+
+/**
+ * 按严格优先级推导悬浮球头顶状态气泡（纯函数）：
+ * 待确认 > 语音实时相位 > 当前会话实时阶段 > 后台运行中会话 > 近期回执通知 > 空（隐藏）。
+ */
+export function deriveAssistantBubble(
+  voicePhase: VoicePhase,
+  syncState: Pick<
+    IslandRuntimeSyncState,
+    | 'pendingQuestion'
+    | 'working'
+    | 'runningSessionCount'
+    | 'workingStageKind'
+    | 'workingText'
+    | 'workingDetail'
+    | 'workingBackgroundTitle'
+  >,
+  recentNotice: IslandRecentNotice | null,
+  drawerWorking = false,
+): AssistantBubbleState | null {
+  if (syncState.pendingQuestion !== null) {
+    const header = syncState.pendingQuestion.header.trim();
+    return {
+      key: `attention:${syncState.pendingQuestion.callId}:${header}`,
+      title: '等待你的确认',
+      detail: header.length > 0 ? header : null,
+      badge: null,
+      tone: 'attention',
+      indicator: 'dot-attention',
+      live: false,
+    };
+  }
+  if (voicePhase === 'arming') {
+    return { key: 'voice:arming', title: '正在接通通话', detail: null, badge: null, tone: 'voice', indicator: 'spinner', live: true };
+  }
+  if (voicePhase === 'listening') {
+    return { key: 'voice:listening', title: '正在聆听', detail: null, badge: null, tone: 'voice', indicator: 'wave', live: true };
+  }
+  if (voicePhase === 'thinking') {
+    return { key: 'voice:thinking', title: '语音思考中', detail: null, badge: null, tone: 'voice', indicator: 'spinner', live: true };
+  }
+  if (voicePhase === 'speaking') {
+    return { key: 'voice:speaking', title: '正在播报', detail: null, badge: null, tone: 'voice', indicator: 'wave', live: true };
+  }
+  if (voicePhase === 'interrupted') {
+    return { key: 'voice:interrupted', title: '已打断，请继续', detail: null, badge: null, tone: 'attention', indicator: 'dot-attention', live: false };
+  }
+  if (syncState.working || drawerWorking) {
+    const kind = syncState.workingStageKind ?? null;
+    const title = syncState.workingText?.trim() || '正在处理';
+    const detail = syncState.workingDetail?.trim() || null;
+    const extraSessions = Math.max(0, (syncState.runningSessionCount ?? 0) - 1);
+    const badge = extraSessions > 0 ? `+${extraSessions}` : null;
+    if (kind === 'attention') {
+      return { key: `work:${kind}:${title}:${detail ?? ''}:${badge ?? ''}`, title, detail, badge, tone: 'attention', indicator: 'dot-attention', live: false };
+    }
+    if (kind === 'retrying' || kind === 'failover') {
+      return { key: `work:${kind}:${title}:${detail ?? ''}:${badge ?? ''}`, title, detail, badge, tone: 'attention', indicator: 'spinner', live: true };
+    }
+    if (kind === 'replying') {
+      return { key: `work:${kind}:${title}:${badge ?? ''}`, title, detail: null, badge, tone: 'replying', indicator: 'wave', live: true };
+    }
+    if (kind === 'queued') {
+      return { key: `work:${kind}:${title}:${badge ?? ''}`, title, detail: null, badge, tone: 'working', indicator: 'dot-link', live: false };
+    }
+    return {
+      key: `work:${kind ?? 'default'}:${title}:${detail ?? ''}:${badge ?? ''}`,
+      title,
+      detail,
+      badge,
+      tone: 'working',
+      indicator: 'spinner',
+      live: true,
+    };
+  }
+  const bgCount = syncState.runningSessionCount ?? 0;
+  if (bgCount > 0) {
+    const title = bgCount > 1 ? `${bgCount} 个会话运行中` : '后台运行中';
+    const detail = syncState.workingBackgroundTitle?.trim() || null;
+    return {
+      key: `bg:${bgCount}:${detail ?? ''}`,
+      title,
+      detail,
+      badge: null,
+      tone: 'working',
+      indicator: 'spinner',
+      live: true,
+    };
+  }
+  if (recentNotice !== null) {
+    const tone: AssistantBubbleTone =
+      recentNotice.status === 'failed'
+        ? 'notice-err'
+        : recentNotice.status === 'interrupted'
+          ? 'attention'
+          : 'notice-ok';
+    const indicator: AssistantBubbleIndicator =
+      recentNotice.status === 'failed'
+        ? 'dot-danger'
+        : recentNotice.status === 'interrupted'
+          ? 'dot-attention'
+          : 'dot-ok';
+    return {
+      key: `notice:${recentNotice.status}:${recentNotice.title}`,
+      title: recentNotice.title,
+      detail: null,
+      badge: null,
+      tone,
+      indicator,
+      live: false,
+    };
+  }
+  return null;
 }
 
 export { resolveTuckSide, shouldTuckAssistant } from './assistantTuckModel';

@@ -51,6 +51,12 @@ export function isAuditTurn(entry: AuditShape): boolean {
  * 发生」，顶部的上下文与首字读数也跟着整组消失。
  */
 export function newestExpandable<T extends AuditShape>(entries: readonly T[]): T | null {
+  // 优先展开正在执行中的 `processing` 轮次，避免尾部排队待领的 `received` 唤醒轮抢占主视图焦点。
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry === undefined || isAuditTurn(entry)) continue;
+    if (entry.status === 'processing') return entry;
+  }
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
     if (entry === undefined || isAuditTurn(entry)) continue;

@@ -122,7 +122,7 @@ export function useTurnProjection({ dispatch, facts, readings }: TurnProjectionD
           facts.current.get(entry.interactionId),
           readings.current.get(entry.interactionId),
           entry.elapsedMs ?? null,
-          { truncated, settled },
+          { truncated, settled, queued: entry.status === 'received' },
         );
       }
       let state = conversationReducer(INITIAL_CONVERSATION, {
@@ -144,8 +144,10 @@ export function useTurnProjection({ dispatch, facts, readings }: TurnProjectionD
       if (turn === undefined) {
         return { turn: state.turns[0], jobs: state.jobs, questions: [] };
       }
-      const closed =
-        settled && (turn.status === 'streaming' || turn.status === 'pending')
+      const isQueuedEntry = !settled && entry.status === 'received';
+      const closed = isQueuedEntry
+        ? { ...turn, status: 'queued' as const, elapsedMs: null, firstEventAtMs: null, lastEventAtMs: null }
+        : settled && (turn.status === 'streaming' || turn.status === 'pending')
           ? settleTurn(turn, 'completed', entry.elapsedMs ?? null)
           : turn;
       /*
@@ -169,9 +171,10 @@ export function useTurnProjection({ dispatch, facts, readings }: TurnProjectionD
        */
       const reading = readings.current.get(entry.interactionId);
       const hasProcess =
-        (entry.toolNames?.length ?? 0) > 0 ||
-        (reading?.toolCalls ?? 0) > 0 ||
-        (reading?.reasoningTokens ?? 0) > 0;
+        !isQueuedEntry &&
+        ((entry.toolNames?.length ?? 0) > 0 ||
+          (reading?.toolCalls ?? 0) > 0 ||
+          (reading?.reasoningTokens ?? 0) > 0);
       const withControl = hasProcess
         ? insertControlAfterInput(
             seeded,

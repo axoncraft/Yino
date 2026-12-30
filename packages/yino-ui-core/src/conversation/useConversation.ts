@@ -195,12 +195,12 @@ export function useConversation(
   const knownTurnIds = useCallback(() => turnsRef.current.map((turn) => turn.id), []);
   /** 仍有轮次在跑时接上它的实时尾：历史帧只到取帧那一刻，之后是增量。 */
   const subscribeTail = useCallback(
-    async (interactionId: string, cursor: string | null) => {
+    async (interactionId: string, cursor: string | null, options?: { queued?: boolean }) => {
       const workspace = targetRef.current?.workspaceId ?? null;
       if (workspace === null) return;
       const subscribeId = `interaction:${interactionId}`;
       rememberSubscribed(subscribeId);
-      watchedRef.current = interactionId;
+      if (!options?.queued || watchedRef.current === null) watchedRef.current = interactionId;
       // 同一订阅标识可能刚被退订：先等它落地，迟到的退订会把这次订阅删掉。
       await awaitPendingRelease(subscribeId);
       await ipc.conversationWatch(workspace, interactionId, cursor);
@@ -418,13 +418,13 @@ export function useConversation(
     reloadNonce,
   ]);
 
-  /** 运行中按节拍刷新耗时：没有轮次在跑时不起表。 */
-  const ticking = state.turns.some(
-    (turn) => turn.status === 'pending' || turn.status === 'streaming',
-  );
+  /** 运行中按节拍刷新耗时：没有活跃轮次时不起表（纯 queued 不走秒）。 */
+  const ticking = state.turns.some((turn) => turn.status === 'pending' || turn.status === 'streaming');
   useElapsedTick(dispatch, ticking);
-  /** 是否有轮次在跑：与节拍同源，避免同一判断写两遍。 */
-  const working = ticking;
+  /** 是否有未收口轮次（含 queued）：避免工作区提前回落空闲。 */
+  const working = state.turns.some(
+    (turn) => turn.status === 'queued' || turn.status === 'pending' || turn.status === 'streaming',
+  );
 
   // 外部发起的新一轮（后台作业唤醒轮、定时投递、目标推进）靠会话轮数变化补齐接管。
   useSessionSync({
@@ -629,7 +629,11 @@ export function useConversation(
   });
 
   const jobs = useMemo(() => deriveJobs(state), [state]);
-  const queued = useMemo(() => pendingSteerCount(state.turns), [state.turns]);
+  const queued = useMemo(() => {
+    const active = state.turns.some((turn) => turn.status === 'pending' || turn.status === 'streaming');
+    const deferred = active ? state.turns.filter((turn) => turn.status === 'queued').length : 0;
+    return pendingSteerCount(state.turns) + deferred;
+  }, [state.turns]);
 
   /** 对外的投影：换会话期间保持上一屏，新一页落地时与重置同批替换，避免先空屏再长出。 */
   const projection = state;

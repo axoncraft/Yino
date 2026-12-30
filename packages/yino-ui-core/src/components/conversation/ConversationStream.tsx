@@ -5,7 +5,7 @@ import { Text } from '../ui/surfaces';
 import { MessageRail } from './MessageRail';
 import { TurnBlock } from './TranscriptTurn';
 import { DividerMetaRow } from './DividerMetaRow';
-import { turnWindow } from './turnWindow';
+import { turnWindow, visibleStreamTurns } from './turnWindow';
 import { useConversationActions } from './actions';
 import { failureBanner } from '../../conversation/failureBanner';
 
@@ -202,14 +202,15 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
       ? windowExpansion
       : { key: sessionKey, extraTurns: 0, extraCells: 0 };
 
+  const streamTurns = React.useMemo(() => visibleStreamTurns(turns), [turns]);
   const { turns: windowedTurns, hiddenCells } = React.useMemo(
     () =>
       turnWindow(
-        turns,
+        streamTurns,
         RENDER_WINDOW + activeExtra.extraCells,
         INITIAL_TURN_LIMIT + activeExtra.extraTurns,
       ),
-    [activeExtra.extraCells, activeExtra.extraTurns, turns],
+    [activeExtra.extraCells, activeExtra.extraTurns, streamTurns],
   );
   const railTurns = React.useMemo(
     () => windowedTurns.map((entry) => entry.turn),
@@ -228,9 +229,9 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
   const { hidden, lastTurn } = React.useMemo(() => {
     return {
       hidden: hiddenCells,
-      lastTurn: turns.length > 0 ? turns[turns.length - 1] : null,
+      lastTurn: streamTurns.length > 0 ? streamTurns[streamTurns.length - 1] : null,
     };
-  }, [hiddenCells, turns]);
+  }, [hiddenCells, streamTurns]);
 
   /*
    * 一轮只留一条结论：中断与失败的结论已经在正文里（「本轮已由用户中断。」「轮次失败 · …」），
@@ -265,7 +266,7 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
   React.useLayoutEffect(() => {
     if (!atBottom || isPinnedToBottom()) return;
     scrollToBottom();
-  }, [atBottom, isPinnedToBottom, scrollToBottom, turns, windowedTurns.length, lastTurn?.cells.length, contentRevision]);
+  }, [atBottom, isPinnedToBottom, scrollToBottom, streamTurns, windowedTurns.length, lastTurn?.cells.length, contentRevision]);
 
   // 展开/收起会改变 DOM 高度但不会改变投影数组；监听内容尺寸保证仍在底部时继续跟随。
   React.useEffect(() => {
@@ -377,7 +378,7 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
   const windowMetricsRef = React.useRef({ hidden: 0, hiddenTurns: 0 });
   windowMetricsRef.current = {
     hidden,
-    hiddenTurns: windowedTurns.length > 0 ? windowedTurns[0].index : turns.length,
+    hiddenTurns: windowedTurns.length > 0 ? windowedTurns[0].index : streamTurns.length,
   };
   const compensateKey = `${prependToken}:${localExpandToken}`;
   React.useLayoutEffect(() => {

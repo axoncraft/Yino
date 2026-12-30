@@ -341,14 +341,15 @@
 
 **垂直律动**：
 
-- 段落之间：下间距 16px。
-- 标题：一级与二级上 24px 下 12px；三级与四级上 16px 下 8px。
-- 列表：整体上下间隙 12px；单项之间 8px；左缩进 24px。
-- 引用块：左边框 3px 实线 `--color-primary`；内衬 8px 与 16px；背景用 `--color-surface-sunken`。
+- 段落之间：下间距 12px，首段顶部与末段底部归零。
+- 标题：语义化 `h1` 至 `h6`，遵循 `ui-constraints.md` §3.2 字重阶梯（`h1`/`h2`/`h3` 700，`h4`/`h5`/`h6` 600）；一级与二级上 24px 下 12px，三级上 16px 下 8px，首元素顶部归零。
+- 列表：整体上下间隙 14px；单项之间 6px；左缩进 24px，有序编号取 `tabular-nums`；任务列表支持全未勾选（`- [ ]`）场景并正确呈现空复选框。
+- 引用块与提示块：左边框 3px 实线（普通引用取 `--color-border-selected`），内衬 `10px 14px 10px 16px`，背景用 `--color-surface-sunken` 柔和底并右侧倒角；支持 GitHub 风格提示块（`[!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]`），仅复用既有语义令牌区分边框与标题色。
+- 行内代码与链接：行内代码使用柔和底与发丝描边，开启 `box-decoration-break: clone` 与 `text-autospace: no-autospace`；表格内短无空格参数/标识（`<= 32` 字符）启用 `whitespace-nowrap` 防止在连字符处错误折行。链接使用柔和下划线（`underline-offset: 3px`），悬停加深。
 
-**代码块**：顶栏高 36px，左侧显示语言名，右侧一键复制；容器圆角 12px，内边距 16px；超长行横向平滑滚动。
+**代码块**：顶栏高 36px，左侧显示语言名，右侧一键复制；容器圆角 12px，内边距 16px；非紧凑态启用 `scroll-visible` 横向平滑滚动，`<code>` 启用 `block min-w-max` 与 `text-autospace: no-autospace` 保持列对齐。
 
-**表格**：默认铺满内容列宽；单元格左右 12px、上下 10px；表头加粗，底部分割线 1px 实线 `--color-border`；窄窗时容器内横向滑动。
+**表格**：外层包裹独立卡片容器（`rounded-md hairline border-border bg-surface shadow-card overflow-hidden`），内部启用 `overflow-x-auto scroll-visible` 横向滑动。表头铺下沉底色（`bg-surface-sunken/80`）、`text-meta font-semibold whitespace-nowrap` 与底部分割线；表体行支持柔和隔行底色、悬浮高亮（`hover:bg-row-hover`）并消除末行双底线。解析期根据列展示宽度自动区分紧凑列（`compact`，`whitespace-nowrap` 防单字竖排挤压）、标签列（`label`，`min-w-[96px] font-medium text-text-primary`）与叙述列（`prose`，`min-w-[200px] break-words`），同时完整支持左/中/右对齐（右对齐带 `tabular-nums`）以及转义竖线与行内代码内竖线。
 
 ---
 
@@ -1717,7 +1718,7 @@
 ### 17.4 独立系统级悬浮球 (`companion-island`)
 
 - **窗口形态**：第二枚 Tauri 透明无边框置顶窗口（`skipTaskbar: true`），主窗口隐藏到托盘后依然常驻；跟随 `yino://theme-changed` 与系统主题瞬切。采用单一悬浮球形态（`Collapsed` / `Tucked` / `Alert` / `Expanded` 四态）：
-  - **收起态 (`Collapsed`)**：`48px` 圆形纯矢量 Cradled Y 品牌球（`BrandOrb` + 语义状态点，无底板无方框，随语音与任务相位切换状态）。头顶按需浮出圆角洁净卡片加底部居中尖角的轻气泡（仅承载待确认与消息提醒，无闲置问候），下方悬停浮出 3 键条（`对话 / 通话 / 截屏`）；单击悬浮球或气泡直接展开快问抽屉。
+  - **收起态 (`Collapsed`)**：`48px` 圆形纯矢量 Cradled Y 品牌球（`BrandOrb` + 语义状态点，无底板无方框，随语音与任务相位切换状态）。头顶按需浮出圆角洁净卡片加底部居中尖角的状态轻气泡，按优先级跟随实时状态机（`待确认 > 语音实时相位 > 当前会话实时阶段 > 后台运行中会话 > 近期回执通知`，静息态隐藏无闲置问候）：采用常驻外框加内文 key 驱动的 `.island-bubble-copy-in` 轻量淡入切换（仅 `transform` 与 `opacity`，`prefers-reduced-motion` 下静默禁用），运行态配 `.state-spinner` 或 `WorkingMeter` 与底边微扫光，工具/待确认/后台态展示最多双行摘要（`max-w-[192px]`、总高 `<= 46px`），多会话并行时附 `+N` 计数微标；跨窗同步仅传离散状态机字段，绝不同步高频流式正文节选。下方悬停浮出 3 键条（`对话 / 通话 / 截屏`）；单击悬浮球或气泡直接展开快问抽屉。
     - **窗口外框贴合可见内容**：`Collapsed` 外框窗口只包裹当前可见内容（静息无气泡为 `92x92` 外框；轻气泡按实测宽高外扩；扇形展开包裹三键与光环，浮动标签仅在悬停/聚焦某枚能力球显示时纳入外扩）。球心屏幕坐标跨子态恒定，非悬停外框逐边包含于悬停外框，透明区域不拦截底层点击且窗口收放不触发悬停抖动；`fanSide` 为右侧展开时轨道弧线与扇形按钮同在右侧。
   - **状态联动**：悬浮球的状态点与光环由 Agent 运行、语音相位与待确认提问统一派生（待命、聆听、思考、播报、待确认、离线）；`prefers-reduced-motion` 下静默降级。
   - **边缘探头态 (`Tucked`)**：尺寸 `28 x 56`（零阴影外边距），进入主窗口时自动贴近最近左/右屏边收拢，露出半侧品牌球与语义状态小圆点；鼠标移入边缘立即原位滑出（与探头热区重叠，零悬停抖动）。主窗口全屏时默认自动隐藏；开启 `贴边自动隐藏` 后桌面静息待机同样自动贴边探头隐藏。

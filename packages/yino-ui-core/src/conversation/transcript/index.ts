@@ -68,6 +68,7 @@ export {
 export {
   attachmentsFromPaths,
   compactDuration,
+  deferredQueuedTurnCount,
   deriveJobs,
   jobElapsedMs,
   lastRunningTurnIndex,
@@ -80,5 +81,7 @@ export {
   workingLineOf,
   type CarriedPrompt,
 } from './derive';
+
+export { isActiveTurnStatus, isOpenTurnStatus } from './turns';
 
 export { PLAN_LABEL, planHeading, planProjectionOf } from './cells';

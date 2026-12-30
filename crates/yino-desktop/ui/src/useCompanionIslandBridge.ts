@@ -111,6 +111,54 @@ export interface HeroPendingQuestionTarget {
   open: () => void;
 }
 
+function samePendingQuestion(
+  a: IslandRuntimeSyncState['pendingQuestion'],
+  b: IslandRuntimeSyncState['pendingQuestion'],
+): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return (
+    a.sessionId === b.sessionId &&
+    a.callId === b.callId &&
+    a.questionId === b.questionId &&
+    a.header === b.header &&
+    a.question === b.question &&
+    a.status === b.status &&
+    a.deadlineAtMs === b.deadlineAtMs &&
+    a.options.length === b.options.length
+  );
+}
+
+/** 逐字段原始比较（替代 JSON.stringify，零字符串分配）。 */
+function sameIslandSyncState(
+  a: IslandRuntimeSyncState | null,
+  b: IslandRuntimeSyncState,
+): boolean {
+  if (a === null) return false;
+  return (
+    a.workspaceId === b.workspaceId &&
+    a.workspaceName === b.workspaceName &&
+    a.sessionId === b.sessionId &&
+    a.sessionTitle === b.sessionTitle &&
+    a.destination === b.destination &&
+    a.working === b.working &&
+    (a.runningSessionCount ?? 0) === (b.runningSessionCount ?? 0) &&
+    (a.workingStageKind ?? null) === (b.workingStageKind ?? null) &&
+    (a.workingBackgroundTitle ?? null) === (b.workingBackgroundTitle ?? null) &&
+    a.workingText === b.workingText &&
+    (a.workingDetail ?? null) === (b.workingDetail ?? null) &&
+    (a.workingPrimary ?? null) === (b.workingPrimary ?? null) &&
+    (a.workingStartedAtMs ?? null) === (b.workingStartedAtMs ?? null) &&
+    (a.canInterrupt ?? false) === (b.canInterrupt ?? false) &&
+    (a.lastReplyPreview ?? null) === (b.lastReplyPreview ?? null) &&
+    (a.activeModel ?? null) === (b.activeModel ?? null) &&
+    (a.activeReasoningEffort ?? null) === (b.activeReasoningEffort ?? null) &&
+    (a.mainFocused ?? false) === (b.mainFocused ?? false) &&
+    a.gatewayAvailable === b.gatewayAvailable &&
+    samePendingQuestion(a.pendingQuestion, b.pendingQuestion)
+  );
+}
+
 /** 首屏发起语音对话：尊重用户灵动岛开关，关闭或不支持时回落主窗输入坞声学舞台。 */
 export function startHeroVoiceCall(): void {
   void ipc
@@ -147,7 +195,7 @@ export function useCompanionIslandBridge({
   const mainFocusedRef = useRef(mainFocused);
   mainFocusedRef.current = mainFocused;
   const [sessionSyncTick, setSessionSyncTick] = useState(0);
-  const lastPushedSignatureRef = useRef('');
+  const lastPushedSnapshotRef = useRef<IslandRuntimeSyncState | null>(null);
   const latestBaseSnapshotRef = useRef<IslandRuntimeSyncState | null>(null);
   const turnProgressRef = useRef<TurnProgressSnapshot>(currentTurnProgress());
   const progressTimerRef = useRef<number | null>(null);
@@ -185,7 +233,7 @@ export function useCompanionIslandBridge({
       .listenIslandPreferencesChanged((next) => {
         if (!cancelled) {
           setIslandActive(next.enabled);
-          if (next.enabled) lastPushedSignatureRef.current = '';
+          if (next.enabled) lastPushedSnapshotRef.current = null;
         }
       })
       .then((dispose) => {
@@ -351,6 +399,8 @@ export function useCompanionIslandBridge({
           null,
         working: effectiveWorking,
         runningSessionCount: totalRunningCount,
+        workingStageKind: null,
+        workingBackgroundTitle: !selectedWorking && bgRun !== null ? bgRun.title : null,
         workingText: effectiveWorkingText,
         workingDetail: null,
         workingPrimary: null,
@@ -369,9 +419,11 @@ export function useCompanionIslandBridge({
       const snapshot: IslandRuntimeSyncState = matchedLive
         ? {
             ...baseSnapshot,
+            workingStageKind: live.working ? (live.stageKind ?? 'preparing') : null,
             workingText: live.working && live.stage ? live.stage : baseSnapshot.workingText,
-            workingDetail: live.working ? live.detail : null,
-            workingPrimary: live.working ? (live.workingPrimary ?? live.stage ?? baseSnapshot.workingText) : null,
+            // 仅同步低频静态细节（工具名/意图或重试次数），绝不同步高频流式正文节选。
+            workingDetail: live.working ? (live.toolLabel ?? live.stageDetail ?? null) : null,
+            workingPrimary: live.working ? (live.stage ?? baseSnapshot.workingText) : null,
             workingStartedAtMs: live.working ? live.startedAtMs : null,
             canInterrupt: live.working ? live.canInterrupt : false,
             lastReplyPreview: !baseSnapshot.working ? live.lastReplyPreview : null,
@@ -379,9 +431,8 @@ export function useCompanionIslandBridge({
             activeReasoningEffort: live.reasoningEffort ?? null,
           }
         : baseSnapshot;
-      const signature = JSON.stringify(snapshot);
-      if (signature === lastPushedSignatureRef.current) return;
-      lastPushedSignatureRef.current = signature;
+      if (sameIslandSyncState(lastPushedSnapshotRef.current, snapshot)) return;
+      lastPushedSnapshotRef.current = snapshot;
       await ipc.islandSyncState(snapshot).catch(() => undefined);
     };
 
@@ -413,10 +464,12 @@ export function useCompanionIslandBridge({
     sessionTitle,
   ]);
 
-  /* 订阅会话实时进度轻总线：阶段变化立即同步，流式正文节选 280ms 尾节流，零 App 重渲染。 */
+  /* 订阅会话实时进度轻总线：仅在离散状态机迁移时同步，120ms 尾合批防工具突发抖动，零流式正文 IPC。 */
   useEffect(() => {
     if (!islandActive) return;
     let lastStageKey = '';
+    let lastWorking = false;
+    let lastFlushAt = 0;
     const flush = (): void => {
       if (progressTimerRef.current !== null) {
         window.clearTimeout(progressTimerRef.current);
@@ -432,9 +485,10 @@ export function useCompanionIslandBridge({
             runningSessionCount: live.working
               ? Math.max(base.runningSessionCount ?? 0, 1)
               : base.runningSessionCount,
+            workingStageKind: live.working ? (live.stageKind ?? 'preparing') : null,
             workingText: live.working && live.stage ? live.stage : base.workingText,
-            workingDetail: live.working ? live.detail : null,
-            workingPrimary: live.working ? (live.workingPrimary ?? live.stage ?? base.workingText) : null,
+            workingDetail: live.working ? (live.toolLabel ?? live.stageDetail ?? null) : null,
+            workingPrimary: live.working ? (live.stage ?? base.workingText) : null,
             workingStartedAtMs: live.working ? live.startedAtMs : null,
             canInterrupt: live.working ? live.canInterrupt : false,
             lastReplyPreview: !base.working ? live.lastReplyPreview : null,
@@ -442,23 +496,25 @@ export function useCompanionIslandBridge({
             activeReasoningEffort: live.reasoningEffort ?? null,
           }
         : base;
-      const signature = JSON.stringify(merged);
-      if (signature === lastPushedSignatureRef.current) return;
-      lastPushedSignatureRef.current = signature;
+      lastFlushAt = Date.now();
+      if (sameIslandSyncState(lastPushedSnapshotRef.current, merged)) return;
+      lastPushedSnapshotRef.current = merged;
       void ipc.islandSyncState(merged).catch(() => undefined);
     };
 
     const unsubscribe = subscribeTurnProgress((next) => {
       turnProgressRef.current = next;
-      const stageKey = `${next.sessionId ?? ''}:${next.working ? 1 : 0}:${next.stage ?? ''}:${next.workingPrimary ?? ''}:${next.canInterrupt ? 1 : 0}:${next.model ?? ''}:${next.reasoningEffort ?? ''}`;
-      if (stageKey !== lastStageKey) {
-        lastStageKey = stageKey;
+      const staticDetail = next.working ? (next.toolLabel ?? next.stageDetail ?? '') : '';
+      const preview = next.working ? '' : (next.lastReplyPreview ?? '');
+      const stageKey = `${next.sessionId ?? ''}:${next.working ? 1 : 0}:${next.stageKind ?? ''}:${next.stage ?? ''}:${staticDetail}:${next.canInterrupt ? 1 : 0}:${next.model ?? ''}:${next.reasoningEffort ?? ''}:${preview}`;
+      if (stageKey === lastStageKey) return;
+      const workingFlipped = lastWorking !== next.working;
+      lastStageKey = stageKey;
+      lastWorking = next.working;
+      if (workingFlipped || Date.now() - lastFlushAt >= 120) {
         flush();
-        return;
-      }
-      if (mainFocusedRef.current) return;
-      if (progressTimerRef.current === null) {
-        progressTimerRef.current = window.setTimeout(flush, 500);
+      } else if (progressTimerRef.current === null) {
+        progressTimerRef.current = window.setTimeout(flush, 120);
       }
     });
 
@@ -520,7 +576,7 @@ export function useCompanionIslandBridge({
     register(
       ipc.listenIslandSessionChanged((payload) => {
         if (cancelled) return;
-        lastPushedSignatureRef.current = '';
+        lastPushedSnapshotRef.current = null;
         questionCacheRef.current = null;
         setSessionSyncTick((value) => value + 1);
         void onRefreshWorkspacesRef.current?.().catch(() => undefined);

@@ -14,7 +14,7 @@ import { liveEvidence, useSessionLive } from './useSessionLive';
 import { useSilentTurnSettle } from './useSilentTurnSettle';
 import type { ContextSnapshotReading } from './contextSnapshot';
 import type { LiveEvidence } from './liveEvidence';
-import type { TurnState } from './transcript';
+import { lastRunningTurnIndex, type TurnState } from './transcript';
 
 /** 视图层需要的两组会话级读数。 */
 export interface ConversationObservations {
@@ -46,15 +46,10 @@ export function useConversationObservations(
   const contextSnapshot = useContextSnapshot(sessionId, revision, configuredWindow, ready);
   const liveReading = useSessionLive(sessionId, working);
   const evidence = liveEvidence(working, liveReading, Date.now());
-  /** 仍在跑的那一轮：证据过期时按它的 Interaction 标识请服务端收口。 */
-  let openTurn: TurnState | undefined;
-  for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const turn = turns[index];
-    if (turn.status === 'pending' || turn.status === 'streaming') {
-      openTurn = turn;
-      break;
-    }
-  }
+  /** 仍在跑的那一轮：证据过期时按它的 Interaction 标识请服务端收口（纯 queued 跳过）。 */
+  const openIndex = lastRunningTurnIndex(turns);
+  const candidate = openIndex >= 0 ? turns[openIndex] : undefined;
+  const openTurn = candidate !== undefined && candidate.status !== 'queued' ? candidate : undefined;
   const resolved = useSilentTurnSettle({
     sessionId,
     evidence,

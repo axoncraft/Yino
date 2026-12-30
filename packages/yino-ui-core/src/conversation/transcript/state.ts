@@ -323,7 +323,7 @@ export interface TurnState {
   cells: TranscriptCell[];
   /** part_id 到单元下标的索引，增量归并只查这里。 */
   index: Record<string, number>;
-  status: 'pending' | 'streaming' | 'completed' | 'failed' | 'rejected' | 'interrupted' | 'undelivered';
+  status: 'queued' | 'pending' | 'streaming' | 'completed' | 'failed' | 'rejected' | 'interrupted' | 'undelivered';
   /**
    * 本轮用量读数：已收口流的累计加上在跑流的快照，供界面直接读。
    *

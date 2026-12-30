@@ -113,6 +113,22 @@ export interface TurnWindow {
 }
 
 /**
+ * 可见对话流轮次：存在活跃运行中轮次时，将尚未开跑的 `queued` 轮次（如运行期间插入的
+ * cron 唤醒轮）暂缓渲染，避免它霸占尾部并打断当前轮次的实时状态与滚动跟随；一旦活跃轮次
+ * 收口或该轮收到首条真实执行帧，立刻按原时序自然显现。
+ */
+export function visibleStreamTurns(turns: readonly TurnState[]): TurnState[] {
+  let hasActive = false;
+  let hasQueued = false;
+  for (const turn of turns) {
+    if (turn.status === 'pending' || turn.status === 'streaming') hasActive = true;
+    else if (turn.status === 'queued') hasQueued = true;
+  }
+  if (!hasActive || !hasQueued) return turns as TurnState[];
+  return turns.filter((turn) => turn.status !== 'queued');
+}
+
+/**
  * 按单元预算从最新一轮往前切窗口。
  *
  * 预算只数单元，不数轮次：一轮可能有一格，也可能有上百格，按轮数限制挡不住大轮次。
