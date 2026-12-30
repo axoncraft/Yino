@@ -231,9 +231,27 @@ pub fn mobile_open_video_player(
                 .map(|entry| entry.local_path)
         })
         .unwrap_or_default();
+    let resolved_url = if local_path.is_empty() {
+        remote_path
+            .as_deref()
+            .and_then(|remote| {
+                let (root, name) = yino_client_core::workspace_media::media_target(remote).ok()?;
+                let port = crate::media_proxy::port()?;
+                let token = crate::media_proxy::token()?;
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("root", &root)
+                    .append_pair("path", &name)
+                    .append_pair("token", token)
+                    .finish();
+                Some(format!("http://127.0.0.1:{port}/media?{query}"))
+            })
+            .unwrap_or(url)
+    } else {
+        url
+    };
     let start_ms = start_position_ms.unwrap_or(0).min(i32::MAX as u32) as i32;
     call_native_open_video_player(
-        &url,
+        &resolved_url,
         title.as_deref().unwrap_or("视频播放"),
         &local_path,
         start_ms,

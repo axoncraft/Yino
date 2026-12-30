@@ -1,11 +1,12 @@
 import React from 'react';
 import {
+  BellIcon,
   ChecklistIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
-  CodeIcon,
+  FileIcon,
   MoreIcon,
 } from '../../icons';
 import type { NotificationCell, PlanProjection } from '../../conversation/transcript';
@@ -18,7 +19,6 @@ import { registerUiBackHandler } from '../ui/backRegistry';
 import { StateDot } from '../ui/surfaces';
 import { ChangedFilesCard, ChangedFilesList } from './ChangedFilesCard';
 import { NotificationDock, NotificationRowsList } from './NotificationDock';
-import { NOTIFICATION_STATUS_META, notificationIcon } from './notificationVisual';
 import { PlanStepsList } from './PlanCard';
 import { PlanDock } from './PlanDock';
 
@@ -31,13 +31,10 @@ export interface ConversationDockTrayProps {
   variant?: 'desktop' | 'mobile';
 }
 
-function entryIcon(key: DockCellKey, notifications: readonly NotificationCell[]): React.ReactNode {
+function entryIcon(key: DockCellKey): React.ReactNode {
   if (key === 'plan') return <ChecklistIcon size={14} className="shrink-0" />;
-  if (key === 'diff') return <CodeIcon size={14} className="shrink-0" />;
-  const latest = notifications[notifications.length - 1];
-  if (latest === undefined) return <MoreIcon size={14} className="shrink-0" />;
-  const meta = NOTIFICATION_STATUS_META[latest.status] ?? NOTIFICATION_STATUS_META.info;
-  return notificationIcon(latest.icon, meta.icon);
+  if (key === 'diff') return <FileIcon size={14} className="shrink-0" />;
+  return <BellIcon size={14} className="shrink-0" />;
 }
 
 /**
@@ -218,7 +215,7 @@ export const ConversationDockTray: React.FC<ConversationDockTrayProps> = React.m
                       }`}
                     >
                       <span className="shrink-0 text-text-secondary">
-                        {entryIcon(entry.key, notifications)}
+                        {entryIcon(entry.key)}
                       </span>
                       <span className="shrink-0 font-medium">{entry.label}</span>
                       <span className="min-w-0 flex-1 truncate text-right text-meta tabular-nums text-text-tertiary">
@@ -243,7 +240,7 @@ export const ConversationDockTray: React.FC<ConversationDockTrayProps> = React.m
                     </button>
                     <span className="min-w-0 flex-1 flex items-center gap-1.5 px-1 text-row font-medium text-text-primary">
                       <span className="shrink-0 text-text-secondary">
-                        {entryIcon(activeView, notifications)}
+                        {entryIcon(activeView)}
                       </span>
                       <span className="truncate">{activeSummary?.label ?? ''}</span>
                       {activeSummary !== null && (

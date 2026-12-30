@@ -8,7 +8,8 @@ use std::io::{BufRead, BufReader, Read as _, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::OnceLock;
 
-use yino_client_core::conversation::attachment::{MediaChunkError, read_media_chunk};
+use yino_client_core::conversation::attachment::{RangeSpec, parse_range};
+use yino_client_core::workspace_media::fetch_media_chunk;
 
 /// 已启动的代理端口；未启动时返回 `None`。
 static PORT: OnceLock<u16> = OnceLock::new();
@@ -54,8 +55,8 @@ pub fn ensure_started() {
 
 /// 请求头读取超时。
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-/// 响应体写入超时；穿透链路分块转发可能跨越数秒，5 秒会把起播直接打断。
-const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// 响应体写入超时；穿透链路持续流式播放大视频时给足余量，客户端主动断开会立即结束。
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 /// 请求行与单个请求头的长度上限。
 const MAX_LINE_BYTES: usize = 8 * 1024;
 /// 请求头总长度上限。
@@ -200,76 +201,152 @@ fn handle_connection(mut stream: TcpStream) {
         serve_attachment_download(&mut stream, &root, &name, is_head);
         return;
     }
-    let path = std::path::Path::new(&root).join(&name);
-    let Some(path) = path.to_str() else {
-        write_error(&mut stream, 400, "invalid_path", "媒体路径不是合法 UTF-8");
-        return;
-    };
-    let chunk = match read_media_chunk(path, range_header.as_deref()) {
-        Ok(chunk) => chunk,
-        Err(MediaChunkError::NotSatisfiable { total }) => {
-            write_range_error(&mut stream, total);
-            return;
-        }
-        Err(error) => {
-            write_error(&mut stream, 502, "media_read_failed", &error.to_string());
-            return;
-        }
-    };
+    serve_media_stream(&mut stream, &root, &name, range_header.as_deref(), is_head);
+}
+
+const STREAM_CHUNK_LIMIT: usize = 512 * 1024;
+const DOWNLOAD_CHUNK_LIMIT: usize = 512 * 1024;
+
+fn parse_range_start_hint(raw: &str) -> Option<u64> {
+    let spec = raw.trim().strip_prefix("bytes=")?.trim();
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_raw, _) = spec.split_once('-')?;
+    let start_raw = start_raw.trim();
+    if start_raw.is_empty() {
+        return None;
+    }
+    start_raw.parse::<u64>().ok()
+}
+
+/// 连续流式返回媒体字节：不对 Range 响应做 512 KiB/4 MiB 提前截断，
+/// 避免 Android `VideoView`/`MediaPlayer` 在开放式 `Range: bytes=N-` 下收到提前 EOF。
+fn serve_media_stream(
+    stream: &mut TcpStream,
+    root: &str,
+    name: &str,
+    range_header: Option<&str>,
+    is_head: bool,
+) {
     if is_head {
+        let first = match fetch_media_chunk(root, name, 0, 1) {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                write_error(stream, 502, "media_read_failed", &error);
+                return;
+            }
+        };
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
             Accept-Ranges: bytes\r\nCache-Control: private, max-age=3600\r\n\
             Connection: close\r\n\r\n",
-            chunk.mime, chunk.total,
+            first.mime, first.total_bytes,
         );
         let _ = stream.write_all(head.as_bytes());
         let _ = stream.flush();
         return;
     }
-    if chunk.bytes.is_empty() {
-        write_error(
-            &mut stream,
-            416,
-            "range_not_satisfiable",
-            "请求的区间没有数据",
-        );
+
+    let (first_chunk, start, end, is_partial) = match range_header {
+        None => {
+            let first = match fetch_media_chunk(root, name, 0, STREAM_CHUNK_LIMIT) {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    write_error(stream, 502, "media_read_failed", &error);
+                    return;
+                }
+            };
+            let end = first.total_bytes.saturating_sub(1);
+            (first, 0, end, false)
+        }
+        Some(raw) => {
+            let hint = parse_range_start_hint(raw);
+            let probe = if let Some(hint_start) = hint {
+                match fetch_media_chunk(root, name, hint_start, STREAM_CHUNK_LIMIT) {
+                    Ok(chunk) if hint_start < chunk.total_bytes => Ok(chunk),
+                    _ => fetch_media_chunk(root, name, 0, 1),
+                }
+            } else {
+                fetch_media_chunk(root, name, 0, 1)
+            };
+            let first = match probe {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    write_error(stream, 502, "media_read_failed", &error);
+                    return;
+                }
+            };
+            match parse_range(raw, first.total_bytes) {
+                RangeSpec::Rejected => {
+                    write_range_error(stream, first.total_bytes);
+                    return;
+                }
+                RangeSpec::Ignore => {
+                    let end = first.total_bytes.saturating_sub(1);
+                    (first, 0, end, false)
+                }
+                RangeSpec::Satisfiable(start, end) => (first, start, end, true),
+            }
+        }
+    };
+
+    let total = first_chunk.total_bytes;
+    if total == 0 || end < start {
+        write_range_error(stream, total);
         return;
     }
-    let end = chunk.start + chunk.bytes.len() as u64 - 1;
-    let is_full_body = should_return_full_ok(
-        range_header.is_some(),
-        chunk.start,
-        chunk.bytes.len() as u64,
-        chunk.total,
-    );
-    let head = if is_full_body {
+    let content_length = end.saturating_sub(start).saturating_add(1);
+    let head = if is_partial {
         format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-            Accept-Ranges: bytes\r\nCache-Control: private, max-age=3600\r\n\
-            Connection: close\r\n\r\n",
-            chunk.mime, chunk.total,
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nContent-Length: {content_length}\r\n\
+            Content-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\n\
+            Cache-Control: private, max-age=3600\r\nConnection: close\r\n\r\n",
+            first_chunk.mime,
         )
     } else {
         format!(
-            "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-            Content-Range: bytes {}-{end}/{}\r\nAccept-Ranges: bytes\r\n\
-            Cache-Control: private, max-age=3600\r\nConnection: close\r\n\r\n",
-            chunk.mime,
-            chunk.bytes.len(),
-            chunk.start,
-            chunk.total,
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {total}\r\n\
+            Accept-Ranges: bytes\r\nCache-Control: private, max-age=3600\r\n\
+            Connection: close\r\n\r\n",
+            first_chunk.mime,
         )
     };
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(&chunk.bytes);
+    if stream.write_all(head.as_bytes()).is_err() {
+        return;
+    }
+
+    let mut offset = start;
+    if first_chunk.offset == start && !first_chunk.data.is_empty() {
+        let take_len = usize::try_from(content_length.min(first_chunk.data.len() as u64))
+            .unwrap_or(first_chunk.data.len());
+        if stream.write_all(&first_chunk.data[..take_len]).is_err() {
+            return;
+        }
+        offset = offset.saturating_add(take_len as u64);
+    }
+
+    while offset <= end {
+        let remaining = end.saturating_sub(offset).saturating_add(1);
+        let limit =
+            usize::try_from(remaining.min(STREAM_CHUNK_LIMIT as u64)).unwrap_or(STREAM_CHUNK_LIMIT);
+        let Ok(chunk) = fetch_media_chunk(root, name, offset, limit) else {
+            return;
+        };
+        if chunk.offset != offset || chunk.data.is_empty() {
+            return;
+        }
+        let take_len =
+            usize::try_from(remaining.min(chunk.data.len() as u64)).unwrap_or(chunk.data.len());
+        if stream.write_all(&chunk.data[..take_len]).is_err() {
+            return;
+        }
+        offset = offset.saturating_add(take_len as u64);
+        if chunk.eof && offset <= end {
+            break;
+        }
+    }
     let _ = stream.flush();
-}
-
-const DOWNLOAD_CHUNK_LIMIT: usize = 512 * 1024;
-
-fn should_return_full_ok(has_range_header: bool, start: u64, len: u64, total: u64) -> bool {
-    !has_range_header && start == 0 && len == total
 }
 
 fn is_truthy_flag(raw: &str) -> bool {
@@ -438,10 +515,11 @@ mod tests {
     }
 
     #[test]
-    fn full_unranged_response_uses_200_ok() {
-        assert!(super::should_return_full_ok(false, 0, 1024, 1024));
-        assert!(!super::should_return_full_ok(true, 0, 1024, 1024));
-        assert!(!super::should_return_full_ok(false, 0, 512, 1024));
-        assert!(!super::should_return_full_ok(false, 10, 512, 1024));
+    fn parses_range_start_hint_for_streaming() {
+        assert_eq!(super::parse_range_start_hint("bytes=0-"), Some(0));
+        assert_eq!(super::parse_range_start_hint("bytes=1024-2048"), Some(1024));
+        assert_eq!(super::parse_range_start_hint("bytes=-512"), None);
+        assert_eq!(super::parse_range_start_hint("bytes=0-1, 2-3"), None);
+        assert_eq!(super::parse_range_start_hint("items=0-10"), None);
     }
 }

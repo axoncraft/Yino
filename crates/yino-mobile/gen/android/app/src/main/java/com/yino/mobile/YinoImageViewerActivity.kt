@@ -310,34 +310,42 @@ class YinoImageViewerActivity : AppCompatActivity() {
       } finally {
         qrBitmap?.recycle()
       }
+      val file = File(item.localPath)
+      val badge = file.extension.uppercase().ifEmpty { "图片" }
+      val subtitle = if (file.length() > 0L) "$badge · ${formatFileSize(file.length())}" else badge
       val arr = JSONArray().apply {
         if (!qr.isNullOrBlank()) {
           put(
             org.json.JSONObject()
               .put("id", "qr")
-              .put("label", "识别图中二维码")
-              .put("subtitle", qr.take(64)),
+              .put("label", "识别二维码")
+              .put("icon", "qr"),
           )
         }
         put(
           org.json.JSONObject()
             .put("id", "open_external")
-            .put("label", "其他应用中打开")
-            .put("chevron", true),
+            .put("label", "其他应用")
+            .put("icon", "open_external"),
         )
         put(
           org.json.JSONObject()
             .put("id", "share")
-            .put("label", "分享图片"),
+            .put("label", "分享图片")
+            .put("icon", "share"),
         )
         put(
           org.json.JSONObject()
             .put("id", "save")
-            .put("label", "保存到系统相册"),
+            .put("label", "保存相册")
+            .put("icon", "download"),
         )
       }
       val spec = org.json.JSONObject()
+        .put("layout", "grid")
+        .put("badge", badge)
         .put("title", item.title)
+        .put("subtitle", subtitle)
         .put("items", arr)
         .toString()
       when (YinoNativeSheet.showActionSheet(this, spec)) {
@@ -386,6 +394,12 @@ class YinoImageViewerActivity : AppCompatActivity() {
     currentBitmap?.recycle()
     currentBitmap = null
     super.onDestroy()
+  }
+
+  private fun formatFileSize(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format("%.1f KB", bytes / 1024.0)
+    else -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
   }
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

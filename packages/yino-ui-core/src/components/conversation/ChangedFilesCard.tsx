@@ -1,8 +1,7 @@
 import React from 'react';
-import { ChevronRightIcon, CodeIcon } from '../../icons';
+import { ChevronRightIcon, FileIcon } from '../../icons';
 import { changeTotals, type ChangedFile } from '../../conversation/transcript';
 import { DiffStat, DisclosureBody, DisclosureRow } from './DisclosureRow';
-import { FileTypeIcon } from './fileIcons';
 
 /*
  * 本轮改动卡片：一轮结束时集中展示这一轮改了哪些文件。
@@ -73,9 +72,7 @@ export const ChangedFilesCard: React.FC<ChangedFilesCardProps> = ({ files, onOpe
       <DisclosureRow
         open={open}
         onToggle={() => setOpen((value) => !value)}
-        icon={
-          single === null ? <CodeIcon size={14} /> : <FileTypeIcon path={single.path} size={14} />
-        }
+        icon={<FileIcon size={14} />}
         label="改动"
         title={title}
         titleText={single === null ? undefined : single.path}

@@ -77,6 +77,6 @@
 3. **原生媒体、扫码与系统集成**：
    - 拍照、选相册与选文件走官方 `ActivityResultContracts`（`TakePicture` / `PickMultipleVisualMedia` / `OpenMultipleDocuments`）；
    - 二维码扫码走 `YinoQrScannerActivity`（Camera2 + ZXing 离线解码 + 手电筒 + Photo Picker）；
-   - 看图、全屏视频与 PDF 分别走 `YinoImageViewerActivity`、`YinoVideoPlayerActivity`（支持从内嵌播放器传递毫秒位置无缝续播）、`YinoPdfViewerActivity`；会话正文、横向媒体货架与文件预览面板中的音视频支持符合双主题令牌的内嵌播放（合成层 `scaleX` 进度拖动、静音、播放/缓冲态切换，并按整秒节流时间文字更新）。
+   - 看图、全屏视频与 PDF 分别走 `YinoImageViewerActivity`（更多与聊天长按操作单统一复用 4 列宫格 `YinoNativeSheetGrid`）、`YinoVideoPlayerActivity`（优先经本地回环代理连续流式播放并支持从内嵌播放器传递毫秒位置无缝续播）、`YinoPdfViewerActivity`；会话正文、横向媒体货架与文件预览面板中的音视频支持符合双主题令牌的内嵌播放（合成层 `scaleX` 进度拖动、静音、播放/缓冲态切换，并按整秒节流时间文字更新）。
    - HTTP(S) 网页走 Chrome Custom Tabs（随深浅主题切换）；屏幕常亮走 `FLAG_KEEP_SCREEN_ON`。
    - `packages/yino-ui-core` 通过 `isMobileNativeHost()` 与桌面端严格隔离，并通过 `backRegistry` 将系统返回手势桥接至共享兜底浮层。

@@ -298,6 +298,7 @@ internal object YinoNativeSheetGrid {
     "download" -> R.drawable.ic_sheet_download
     "refresh" -> R.drawable.ic_sheet_refresh
     "trash" -> R.drawable.ic_sheet_trash
+    "qr" -> R.drawable.ic_sheet_qr
     else -> R.drawable.ic_sheet_file
   }
 

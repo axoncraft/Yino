@@ -1,5 +1,6 @@
 import React from 'react';
 import type { NotificationCell } from '../../conversation/transcript';
+import { BellIcon } from '../../icons';
 import { formatDurationPadded } from '../../conversation/format';
 import { NOTIFICATION_STATUS_META, notificationIcon } from './notificationVisual';
 import { DisclosureBody, DisclosureRow } from './DisclosureRow';
@@ -155,7 +156,7 @@ export const NotificationDock: React.FC<{
         <DisclosureRow
           open={open}
           onToggle={() => setOpen((value) => !value)}
-          icon={notificationIcon(latest.icon, meta.icon)}
+          icon={<BellIcon size={14} />}
           label={`通知 ${notifications.length}`}
           title={headline}
           titleText={`${latest.title} ${latest.summary}`.trim()}

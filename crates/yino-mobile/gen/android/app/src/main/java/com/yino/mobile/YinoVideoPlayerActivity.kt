@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.util.TypedValue
@@ -68,6 +70,7 @@ class YinoVideoPlayerActivity : AppCompatActivity() {
   private var localPath: String? = null
   private var videoTitle = "视频播放"
   private var barsVisible = true
+  private var appliedInitialSeek = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -175,12 +178,32 @@ class YinoVideoPlayerActivity : AppCompatActivity() {
 
     vv.setOnPreparedListener { mp ->
       sp.visibility = View.GONE
-      if (startMs > 0) {
-        mp.seekTo(startMs)
+      mp.setOnInfoListener { _, what, _ ->
+        when (what) {
+          MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+            sp.visibility = View.VISIBLE
+            true
+          }
+          MediaPlayer.MEDIA_INFO_BUFFERING_END,
+          MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+            sp.visibility = View.GONE
+            true
+          }
+          else -> false
+        }
+      }
+      if (!appliedInitialSeek && startMs > 0) {
+        appliedInitialSeek = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          mp.seekTo(startMs.toLong(), MediaPlayer.SEEK_CLOSEST_SYNC)
+        } else {
+          mp.seekTo(startMs)
+        }
       }
       mp.start()
     }
-    vv.setOnErrorListener { _, _, _ ->
+    vv.setOnErrorListener { _, what, extra ->
+      Log.e(TAG, "video playback error what=$what extra=$extra uri=$uri")
       sp.visibility = View.GONE
       YinoNativeUi.showToast(this, "无法播放此视频，可尝试用其他应用打开")
       true

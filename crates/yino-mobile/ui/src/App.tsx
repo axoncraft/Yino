@@ -176,9 +176,8 @@ export const App: React.FC = () => {
                   ? [
                       {
                         id: 'qr',
-                        label: '识别图中二维码',
-                        subtitle: qrView.summary,
-                        chevron: true,
+                        label: '识别二维码',
+                        icon: 'qr',
                       },
                     ]
                   : []),
@@ -186,8 +185,8 @@ export const App: React.FC = () => {
                   ? [
                       {
                         id: 'qr_copy',
-                        label: '复制图中二维码文本',
-                        subtitle: qrView.summary,
+                        label: '复制二维码',
+                        icon: 'qr',
                       },
                     ]
                   : []),
@@ -196,17 +195,18 @@ export const App: React.FC = () => {
                       {
                         id: 'qr_blocked',
                         label: qrView.title,
-                        subtitle: qrView.summary,
+                        icon: 'qr',
                         disabled: true,
                       },
                     ]
                   : []),
-                { id: 'save', label: '保存到相册', subtitle: '保存图片到系统相册' },
-                { id: 'share', label: '分享图片', subtitle: '发送到其他应用' },
+                { id: 'save', label: '保存相册', icon: 'download' },
+                { id: 'share', label: '分享图片', icon: 'share' },
               ];
               return mobileShowActionSheet({
+                layout: 'grid',
+                badge: '图片',
                 title: '图片操作',
-                cancelLabel: '取消',
                 items,
               }).then((choice) => {
                 if (choice === 'qr' && decodedQr !== null) {

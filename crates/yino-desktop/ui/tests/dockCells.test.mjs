@@ -100,6 +100,26 @@ test('ConversationDockTray：单类直出原卡片，多类收敛为单行入口
   );
   assert.match(singleHtml, /data-testid="plan-dock"/);
 
+  const singleDiffHtml = renderToStaticMarkup(
+    React.createElement(ConversationDockTray, {
+      sessionKey: 's1',
+      plan: null,
+      diff: DIFF_SOURCE,
+      notifications: [],
+    }),
+  );
+  assert.match(singleDiffHtml, /data-testid="diff-dock"/);
+
+  const singleNotifyHtml = renderToStaticMarkup(
+    React.createElement(ConversationDockTray, {
+      sessionKey: 's1',
+      plan: null,
+      diff: null,
+      notifications: NOTIFICATIONS,
+    }),
+  );
+  assert.match(singleNotifyHtml, /data-testid="notification-dock"/);
+
   const groupedHtml = renderToStaticMarkup(
     React.createElement(ConversationDockTray, {
       sessionKey: 's1',
