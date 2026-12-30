@@ -162,12 +162,16 @@ function cleanSnippet(raw: string, maxChars: number, fromTail = false): string |
   return `${chars.slice(0, maxChars).join('').trimEnd()}…`;
 }
 
+function hasNonWhitespace(text: string): boolean {
+  return /\S/.test(text);
+}
+
 function extractLastReplyPreview(turns: readonly TurnState[]): string | null {
   for (let t = turns.length - 1; t >= 0; t -= 1) {
     const cells = turns[t].cells;
     for (let c = cells.length - 1; c >= 0; c -= 1) {
       const cell = cells[c];
-      if (cell.role === 'assistant' && cell.text.trim().length > 0) {
+      if (cell.role === 'assistant' && hasNonWhitespace(cell.text)) {
         return cleanSnippet(cell.text, 84, false);
       }
     }
@@ -249,7 +253,7 @@ export function deriveTurnProgress(params: {
         activeTool = cell;
       } else if (cell.role === 'reasoning' && !cell.done) {
         activeReasoning = cell;
-      } else if (cell.role === 'assistant' && cell.streaming && cell.text.trim().length > 0) {
+      } else if (cell.role === 'assistant' && cell.streaming && hasNonWhitespace(cell.text)) {
         streamingAssistant = cell;
       }
     }

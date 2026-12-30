@@ -1,4 +1,5 @@
 import React from 'react';
+import { renderInline, type MarkdownArt } from './MarkdownInline';
 import type { TableAlign, TableColumnKind } from './markdownBlocks';
 
 export interface MarkdownTableProps {
@@ -6,7 +7,7 @@ export interface MarkdownTableProps {
   rows: readonly (readonly string[])[];
   alignments?: readonly TableAlign[];
   columnKinds?: readonly TableColumnKind[];
-  renderCell: (text: string, key: string) => React.ReactNode;
+  art: MarkdownArt;
   enterClass?: string;
 }
 
@@ -22,14 +23,47 @@ function columnClassOf(kind: TableColumnKind | undefined): string {
   return 'min-w-[200px] break-words';
 }
 
+interface MarkdownTableRowProps {
+  rowKey: string;
+  row: readonly string[];
+  alignments?: readonly TableAlign[];
+  columnKinds?: readonly TableColumnKind[];
+  art: MarkdownArt;
+}
+
+const MarkdownTableRow = React.memo<MarkdownTableRowProps>(
+  ({ rowKey, row, alignments, columnKinds, art }) => (
+    <tr className="even:bg-surface-sunken/35 hover:bg-row-hover transition-colors duration-100 last:[&>td]:border-b-0">
+      {row.map((cell, cellIndex) => (
+        <td
+          key={`${rowKey}:${cellIndex}`}
+          className={`px-3.5 py-2.5 align-top leading-[1.6] text-text-prose hairline-b border-border-hairline ${alignClassOf(
+            alignments?.[cellIndex],
+          )} ${columnClassOf(columnKinds?.[cellIndex])}`}
+        >
+          {renderInline(cell, `${rowKey}:${cellIndex}`, art)}
+        </td>
+      ))}
+    </tr>
+  ),
+  (prev, next) =>
+    prev.rowKey === next.rowKey &&
+    prev.art === next.art &&
+    prev.row.length === next.row.length &&
+    prev.row.every((cell, index) => cell === next.row[index]) &&
+    prev.columnKinds === next.columnKinds &&
+    prev.alignments === next.alignments,
+);
+MarkdownTableRow.displayName = 'MarkdownTableRow';
+
 /**
  * 正文 Markdown 表格：
  * - 外层卡片容器 + 下沉表头 + 柔和隔行底色与行悬浮高亮 + 末行去双底线；
  * - 依据解析期 `columnKinds` 自动防挤压（紧凑列不折行、标签列保底宽、叙述列舒展换行）；
- * - 横向溢出启用 `scroll-visible`，滚动条清晰可发现。
+ * - 按行 memo 跳过流式表格中已完成行的重渲染，横向溢出启用 `scroll-visible`。
  */
 export const MarkdownTable: React.FC<MarkdownTableProps> = React.memo(
-  ({ blockKey, rows, alignments, columnKinds, renderCell, enterClass = '' }) => {
+  ({ blockKey, rows, alignments, columnKinds, art, enterClass = '' }) => {
     const [header, ...body] = rows;
     return (
       <div
@@ -46,28 +80,21 @@ export const MarkdownTable: React.FC<MarkdownTableProps> = React.memo(
                       alignments?.[cellIndex],
                     )}`}
                   >
-                    {renderCell(cell, `${blockKey}:h:${cellIndex}`)}
+                    {renderInline(cell, `${blockKey}:h:${cellIndex}`, art)}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {body.map((row, rowIndex) => (
-                <tr
+                <MarkdownTableRow
                   key={`${blockKey}:r:${rowIndex}`}
-                  className="even:bg-surface-sunken/35 hover:bg-row-hover transition-colors duration-100 last:[&>td]:border-b-0"
-                >
-                  {row.map((cell, cellIndex) => (
-                    <td
-                      key={`${blockKey}:r:${rowIndex}:${cellIndex}`}
-                      className={`px-3.5 py-2.5 align-top leading-[1.6] text-text-prose hairline-b border-border-hairline ${alignClassOf(
-                        alignments?.[cellIndex],
-                      )} ${columnClassOf(columnKinds?.[cellIndex])}`}
-                    >
-                      {renderCell(cell, `${blockKey}:r:${rowIndex}:${cellIndex}`)}
-                    </td>
-                  ))}
-                </tr>
+                  rowKey={`${blockKey}:r:${rowIndex}`}
+                  row={row}
+                  alignments={alignments}
+                  columnKinds={columnKinds}
+                  art={art}
+                />
               ))}
             </tbody>
           </table>

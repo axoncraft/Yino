@@ -56,7 +56,7 @@ export function useCompanionSurfaceLayout(params: {
   lastReportedSurfaceRef: React.MutableRefObject<string>;
   syncState: IslandRuntimeSyncState;
   xPermille?: number;
-  bubbleText: string | null;
+  hasBubble: boolean;
 }): {
   tucked: boolean;
   tuckingOut: boolean;
@@ -96,7 +96,7 @@ export function useCompanionSurfaceLayout(params: {
     lastReportedSurfaceRef,
     syncState,
     xPermille,
-    bubbleText,
+    hasBubble,
   } = params;
   const expandedAtRef = useRef(0);
   const [tucked, setTucked] = useState(false);
@@ -144,7 +144,7 @@ export function useCompanionSurfaceLayout(params: {
     voiceActive: voicePhase !== 'idle',
     mainFocused,
     autoSleep,
-    working: syncState.working,
+    working: syncState.working || (syncState.runningSessionCount ?? 0) > 0 || working,
     hasPendingQuestion: syncState.pendingQuestion !== null,
   });
 
@@ -281,8 +281,8 @@ export function useCompanionSurfaceLayout(params: {
   const isTuckingOutSurface = isCollapsedSurface && tuckingOut;
   const fanOpen = isCollapsedSurface && hovered && !isTuckingOutSurface && !isTuckedSurface;
   const effectiveFanLabel = fanOpen && fanLabelOpen;
-  const effectiveBubbleText =
-    isCollapsedSurface && !isTuckedSurface && !isTuckingOutSurface ? bubbleText : null;
+  const effectiveHasBubble =
+    isCollapsedSurface && !isTuckedSurface && !isTuckingOutSurface && hasBubble;
 
   useEffect(() => {
     if (!fanOpen) setFanLabelOpen(false);
@@ -290,7 +290,7 @@ export function useCompanionSurfaceLayout(params: {
 
   useLayoutEffect(() => {
     const el = bubbleRef.current;
-    if (effectiveBubbleText === null || el === null) {
+    if (!effectiveHasBubble || el === null) {
       setBubbleSize((prev) => (prev === null ? prev : null));
       return undefined;
     }
@@ -306,7 +306,7 @@ export function useCompanionSurfaceLayout(params: {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [effectiveBubbleText]);
+  }, [effectiveHasBubble]);
 
   const stage = computeAssistantStage({
     fanOpen,

@@ -205,7 +205,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = React.memo(({
             : 'px-4 py-3 overflow-x-auto scroll-visible'
         } font-mono text-code text-text-prose`}
       >
-        <code className="block min-w-max prose-code-block">
+        <code className={compact ? 'prose-code-block' : 'block min-w-max prose-code-block'}>
           {lines === null
             ? code
             : lines.map((tokens, lineIndex) => (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isDesktopHost } from '@yino/ui-core/backend';
 import * as ipc from '@yino/ui-core/ipc';
 import type { IslandRuntimeSyncState, IslandWakeCallPayload } from '@yino/ui-core/ipcPreferences';
@@ -478,6 +478,10 @@ export const CompanionIslandApp: React.FC = () => {
   const { resizing, onBeginResize: handleBeginResize, onEndResize: handleEndResize, onMouseEnter, onMouseLeave } =
     useIslandResize(expanded, activeAlert !== null, setHovered);
 
+  const assistantBubble = useMemo(
+    () => deriveAssistantBubble(voice.phase, syncState, recentNotice, drawerWorking),
+    [drawerWorking, recentNotice, syncState, voice.phase],
+  );
   const { tucked, tuckingOut, emergingFromEdge, stage, bubbleRef, onFanLabelVisibleChange } = useCompanionSurfaceLayout({
     drawerPinned: prefs.drawerPinned,
     autoSleep: prefs.autoSleep === true,
@@ -508,7 +512,7 @@ export const CompanionIslandApp: React.FC = () => {
     lastReportedSurfaceRef,
     syncState,
     xPermille: prefs.assistantPosition?.xPermille,
-    bubbleText: syncState.pendingQuestion ? '等待你的确认' : recentNotice?.title ?? null,
+    hasBubble: assistantBubble !== null,
   });
 
   const handleOpenNativeMenu = useCallback(() => {
@@ -586,15 +590,9 @@ export const CompanionIslandApp: React.FC = () => {
           composerDraft={composerDraft}
           onComposerDraftChange={setComposerDraft}
           selectedModel={selectedModel}
-          onSelectedModelChange={(value) => {
-            setSelectedModel(value);
-            if (value !== null) setPersistedModel(value);
-          }}
+          onSelectedModelChange={(v) => { setSelectedModel(v); if (v !== null) setPersistedModel(v); }}
           selectedEffort={selectedEffort}
-          onSelectedEffortChange={(value) => {
-            setSelectedEffort(value);
-            if (value !== null) setPersistedEffort(value);
-          }}
+          onSelectedEffortChange={(v) => { setSelectedEffort(v); if (v !== null) setPersistedEffort(v); }}
           persistedModel={persistedModel}
           persistedEffort={persistedEffort}
           onDraftPresenceChange={setHasDraft}
@@ -674,7 +672,7 @@ export const CompanionIslandApp: React.FC = () => {
           wakeListening={wakeStatus.state === 'listening'}
           quickShortcutLabel={quickShortcutLabel}
           draggable={prefs.draggable}
-          bubble={deriveAssistantBubble(voice.phase, syncState, recentNotice, drawerWorking)}
+          bubble={assistantBubble}
           hovered={hovered}
           tucked={tucked}
           tuckingOut={tuckingOut}

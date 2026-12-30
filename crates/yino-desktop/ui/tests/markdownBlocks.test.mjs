@@ -7,8 +7,16 @@ import {
   splitTableRow,
 } from '../../../../packages/yino-ui-core/src/components/conversation/markdownBlocks.ts';
 
-test('splitTableRow handles escaped pipes and pipes inside inline code', () => {
+test('splitTableRow handles escaped pipes, single and double backtick pipes', () => {
   assert.deepEqual(splitTableRow('| a \\| b | `x | y` | z |'), ['a | b', '`x | y`', 'z']);
+  assert.deepEqual(splitTableRow('| ``a | b`` | ok |'), ['``a | b``', 'ok']);
+});
+
+test('setext divider without pipe is not misparsed as table and header-only table avoids compact jump', () => {
+  const nonTable = parseMarkdownBlocks('选型 A | 选型 B\n---');
+  assert.equal(nonTable[0].kind, 'paragraph');
+  assert.equal(nonTable[1].kind, 'divider');
+  assert.deepEqual(classifyTableColumns([['参数', '说明']]), ['label', 'label']);
 });
 
 test('parseTableAlignments extracts left, center, and right alignment', () => {

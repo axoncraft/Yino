@@ -57,7 +57,7 @@ function whitelistedStandaloneLinks(text: string): StandaloneLink[] | null {
 interface MarkdownBlockItemProps {
   block: Block;
   blockKey: string;
-  streaming: boolean;
+  streamingCode: boolean;
   enterClass: string;
   art: MarkdownArt;
   tableArt: MarkdownArt;
@@ -65,9 +65,8 @@ interface MarkdownBlockItemProps {
 }
 
 const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
-  ({ block, blockKey, streaming, enterClass, art, tableArt, openLink }) => {
+  ({ block, blockKey, streamingCode, enterClass, art, tableArt, openLink }) => {
     const render = (text: string, key: string) => renderInline(text, key, art);
-    const renderTableCell = (text: string, key: string) => renderInline(text, key, tableArt);
 
     if (block.kind === 'code') {
       return (
@@ -75,7 +74,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
           <CodeBlock
             code={block.text}
             language={block.language ?? null}
-            streaming={streaming && block.closed === false}
+            streaming={streamingCode}
           />
         </div>
       );
@@ -202,7 +201,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
           rows={block.rows ?? []}
           alignments={block.alignments}
           columnKinds={block.columnKinds}
-          renderCell={renderTableCell}
+          art={tableArt}
           enterClass={enterClass}
         />
       );
@@ -243,7 +242,7 @@ const MarkdownBlockItem = React.memo<MarkdownBlockItemProps>(
     prev.block.raw === next.block.raw &&
     prev.block.kind === next.block.kind &&
     prev.block.closed === next.block.closed &&
-    prev.streaming === next.streaming &&
+    prev.streamingCode === next.streamingCode &&
     prev.enterClass === next.enterClass &&
     prev.art === next.art &&
     prev.tableArt === next.tableArt,
@@ -287,7 +286,7 @@ export const Markdown: React.FC<{ source: string; streaming?: boolean }> = React
               key={blockKey}
               block={block}
               blockKey={blockKey}
-              streaming={streaming}
+              streamingCode={streaming && block.kind === 'code' && block.closed === false}
               enterClass={enterClass}
               art={art}
               tableArt={tableArt}

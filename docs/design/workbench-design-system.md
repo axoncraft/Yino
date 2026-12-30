@@ -345,7 +345,7 @@
 - 标题：语义化 `h1` 至 `h6`，遵循 `ui-constraints.md` §3.2 字重阶梯（`h1`/`h2`/`h3` 700，`h4`/`h5`/`h6` 600）；一级与二级上 24px 下 12px，三级上 16px 下 8px，首元素顶部归零。
 - 列表：整体上下间隙 14px；单项之间 6px；左缩进 24px，有序编号取 `tabular-nums`；任务列表支持全未勾选（`- [ ]`）场景并正确呈现空复选框。
 - 引用块与提示块：左边框 3px 实线（普通引用取 `--color-border-selected`），内衬 `10px 14px 10px 16px`，背景用 `--color-surface-sunken` 柔和底并右侧倒角；支持 GitHub 风格提示块（`[!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]`），仅复用既有语义令牌区分边框与标题色。
-- 行内代码与链接：行内代码使用柔和底与发丝描边，开启 `box-decoration-break: clone` 与 `text-autospace: no-autospace`；表格内短无空格参数/标识（`<= 32` 字符）启用 `whitespace-nowrap` 防止在连字符处错误折行。链接使用柔和下划线（`underline-offset: 3px`），悬停加深。
+- 行内代码与链接：行内代码保持无框柔底胶囊，表格内追加柔和发丝描边以区分隔行底色；统一开启 `box-decoration-break: clone` 与 `text-autospace: no-autospace`，表格内短无空格参数/标识（`<= 32` 字符）启用 `whitespace-nowrap` 防止在连字符处错误折行。链接使用柔和下划线（`underline-offset: 3px`），悬停加深。
 
 **代码块**：顶栏高 36px，左侧显示语言名，右侧一键复制；容器圆角 12px，内边距 16px；非紧凑态启用 `scroll-visible` 横向平滑滚动，`<code>` 启用 `block min-w-max` 与 `text-autospace: no-autospace` 保持列对齐。
 

@@ -345,11 +345,14 @@ export function renderInline(
        * 行内代码：12px 等宽、柔和胶囊底配发丝描边（--color-code-ink），
        * 表格内短无空格参数（如 -XX:HeapDumpPath=/tmp/oss）禁止在连字符处错误折行。
        */
-      const keepTogether = art.inTable === true && token.inner.length <= 32 && !/\s/.test(token.inner);
+      const inTable = art.inTable === true;
+      const keepTogether = inTable && token.inner.length <= 32 && !/\s/.test(token.inner);
       nodes.push(
         <code
           key={key}
-          className={`prose-inline-code mx-0.5 rounded-[5px] bg-code-inline hairline border-border-hairline px-1.5 py-[1px] align-baseline font-mono text-code text-code-ink ${
+          className={`prose-inline-code mx-0.5 rounded-[5px] bg-code-inline ${
+            inTable ? 'hairline border-border-hairline ' : ''
+          }px-1.5 py-[1px] align-baseline font-mono text-code text-code-ink ${
             keepTogether ? 'whitespace-nowrap' : 'break-words [overflow-wrap:anywhere]'
           }`}
         >

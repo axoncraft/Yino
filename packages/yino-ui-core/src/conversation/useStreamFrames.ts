@@ -153,6 +153,22 @@ export function useStreamFrames(options: StreamFrameOptions): StreamFrames {
             .conversationUnsubscribe(`${INTERACTION_PREFIX}${interactionId}`)
             .catch(() => undefined);
         }
+        // 前一轮收口清空 `watchedRef` 后，若同批帧里已有排队唤醒轮开始推送真实 wire_event，顺势接管。
+        if (watchedRef.current === null) {
+          for (const frame of batch) {
+            if (
+              frame.kind === 'frame' &&
+              frame.eventType === 'wire_event' &&
+              frame.subscribeId.startsWith(INTERACTION_PREFIX)
+            ) {
+              const id = frame.subscribeId.slice(INTERACTION_PREFIX.length);
+              if (id.length > 0 && !terminalIds.has(id)) {
+                watchedRef.current = id;
+                break;
+              }
+            }
+          }
+        }
       }, FRAME_FLUSH_MS);
     },
     [

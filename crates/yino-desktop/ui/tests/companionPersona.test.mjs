@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AssistantStatusBubble } from '../src/island/AssistantStatusBubble.tsx';
 import { resolveTuckSide, shouldTuckAssistant } from '../src/island/assistantTuckModel.ts';
 import {
   computeAdaptiveVadThresholds,
@@ -720,4 +723,30 @@ test('deriveTurnProgress ignores finished assistant cell while connecting and de
     )?.title,
     '等待你的确认',
   );
+
+  const spinnerHtml = renderToStaticMarkup(
+    React.createElement(AssistantStatusBubble, {
+      bubble: workBubble,
+      fanSide: 'left',
+      fanOpen: false,
+      active: true,
+      onActivate: () => {},
+      onKeyDown: () => {},
+    }),
+  );
+  assert.match(spinnerHtml, /<svg[^>]*state-spinner/);
+  assert.match(spinnerHtml, /pl-\[18px\]/);
+
+  const waveHtml = renderToStaticMarkup(
+    React.createElement(AssistantStatusBubble, {
+      bubble: { ...workBubble, key: 'w', tone: 'replying', indicator: 'wave', detail: null },
+      fanSide: 'left',
+      fanOpen: false,
+      active: true,
+      onActivate: () => {},
+      onKeyDown: () => {},
+    }),
+  );
+  assert.match(waveHtml, /working-meter/);
+  assert.match(waveHtml, /text-ok-ink/);
 });

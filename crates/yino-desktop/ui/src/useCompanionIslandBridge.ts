@@ -320,16 +320,19 @@ export function useCompanionIslandBridge({
 
   const selectedSessionId = selection?.draft === true ? null : (selection?.sessionId ?? null);
   const bgRun = selectedSessionId === null ? workspaceSignals.runningSession : null;
+  const backgroundSession = !selectedWorking ? workspaceSignals.runningSession : null;
   const effectiveWorking = selectedWorking || bgRun !== null;
   const totalRunningCount = Math.max(workspaceSignals.runningSessionCount, selectedWorking ? 1 : 0);
   const effectiveWorkingText = selectedWorking
     ? rtTurnRunning
-      ? '准备中'
+      ? '正在准备'
       : rtActiveSubagents > 0
         ? `子代理执行中（${rtActiveSubagents}）`
         : `后台作业执行中（${rtActiveJobs}）`
     : bgRun !== null
-      ? `正在处理：${bgRun.title || '后台会话'}`
+      ? totalRunningCount > 1
+        ? `${totalRunningCount} 个会话运行中`
+        : '后台运行中'
       : null;
 
   // 当前会话优先对账待答提问；当前会话无提问或主窗在首屏时，自动兜底到跨会话首个待确认提问。
@@ -399,10 +402,10 @@ export function useCompanionIslandBridge({
           null,
         working: effectiveWorking,
         runningSessionCount: totalRunningCount,
-        workingStageKind: null,
-        workingBackgroundTitle: !selectedWorking && bgRun !== null ? bgRun.title : null,
+        workingStageKind: !selectedWorking && bgRun !== null ? 'preparing' : null,
+        workingBackgroundTitle: backgroundSession?.title ?? null,
         workingText: effectiveWorkingText,
-        workingDetail: null,
+        workingDetail: !selectedWorking && bgRun !== null ? (bgRun.title || null) : null,
         workingPrimary: null,
         workingStartedAtMs: null,
         canInterrupt: false,
@@ -448,6 +451,7 @@ export function useCompanionIslandBridge({
     bgRun?.title,
     bgRun?.workspaceId,
     bgRun?.workspaceName,
+    backgroundSession?.title,
     effectiveWorking,
     effectiveWorkingText,
     totalRunningCount,

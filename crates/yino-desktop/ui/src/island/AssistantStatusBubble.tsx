@@ -1,4 +1,5 @@
 import React from 'react';
+import { SpinnerIcon } from '@yino/ui-core/icons';
 import { WorkingMeter } from '@yino/ui-core/components/ui/WorkingMeter';
 import type { AssistantBubbleState } from './islandModel';
 
@@ -41,14 +42,19 @@ export const AssistantStatusBubble: React.FC<AssistantStatusBubbleProps> = React
     const renderIndicator = (): React.ReactNode => {
       if (bubble.indicator === 'spinner') {
         return animateLive ? (
-          <span aria-hidden="true" className="state-spinner shrink-0" />
+          <SpinnerIcon
+            size={12}
+            className={`state-spinner shrink-0 ${
+              bubble.tone === 'attention' ? 'text-gold-ink' : 'text-text-link'
+            }`}
+          />
         ) : (
           <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-link" />
         );
       }
       if (bubble.indicator === 'wave') {
         return animateLive ? (
-          <WorkingMeter />
+          <WorkingMeter className={bubble.tone === 'replying' ? 'text-ok-ink' : 'text-text-link'} />
         ) : (
           <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok" />
         );
@@ -104,7 +110,7 @@ export const AssistantStatusBubble: React.FC<AssistantStatusBubbleProps> = React
               )}
             </div>
             {bubble.detail !== null && (
-              <span className="truncate pl-[16px] text-micro text-text-secondary leading-[14px]">
+              <span className="truncate pl-[18px] text-micro text-text-secondary leading-[14px]">
                 {bubble.detail}
               </span>
             )}

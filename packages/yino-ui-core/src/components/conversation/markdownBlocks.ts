@@ -89,7 +89,9 @@ export function classifyTableColumns(rows: readonly (readonly string[])[]): Tabl
       }
     }
     const avgBodyWidth = nonEmpty > 0 ? totalBodyWidth / nonEmpty : 0;
-    if (headerWidth <= 8 && maxBodyWidth <= 12 && maxTokenLen <= 14) {
+    if (bodyRows.length === 0) {
+      kinds.push(headerWidth <= 8 ? 'label' : 'prose');
+    } else if (headerWidth <= 8 && maxBodyWidth <= 12 && maxTokenLen <= 14) {
       kinds.push('compact');
     } else if (headerWidth <= 16 && maxBodyWidth <= 24 && avgBodyWidth <= 20) {
       kinds.push('label');
@@ -113,14 +115,14 @@ export function parseTableAlignments(dividerLine: string): TableAlign[] {
   });
 }
 
-/** 拆分一行表格：识别转义 `\|` 与行内反引号 `` `a | b` `` 中的竖线。 */
+/** 拆分一行表格：识别转义 `\|` 与行内等长反引号（含 `` ``a | b`` ``）中的竖线。 */
 export function splitTableRow(line: string): string[] {
   let content = line.trim();
   if (content.startsWith('|')) content = content.slice(1);
   if (content.endsWith('|') && !content.endsWith('\\|')) content = content.slice(0, -1);
   const cells: string[] = [];
   let current = '';
-  let inCode = false;
+  let codeFenceLen = 0;
   for (let i = 0; i < content.length; i += 1) {
     const ch = content[i];
     if (ch === '\\' && content[i + 1] === '|') {
@@ -129,11 +131,15 @@ export function splitTableRow(line: string): string[] {
       continue;
     }
     if (ch === '`') {
-      inCode = !inCode;
-      current += ch;
+      let run = 1;
+      while (content[i + run] === '`') run += 1;
+      if (codeFenceLen === 0) codeFenceLen = run;
+      else if (run === codeFenceLen) codeFenceLen = 0;
+      current += content.slice(i, i + run);
+      i += run - 1;
       continue;
     }
-    if (ch === '|' && !inCode) {
+    if (ch === '|' && codeFenceLen === 0) {
       cells.push(current.trim());
       current = '';
       continue;
@@ -290,6 +296,7 @@ export function parseMarkdownBlocks(source: string): Block[] {
     if (
       line.includes('|') &&
       index + 1 < lines.length &&
+      lines[index + 1].includes('|') &&
       TABLE_DIVIDER.test(lines[index + 1])
     ) {
       flushParagraph();
