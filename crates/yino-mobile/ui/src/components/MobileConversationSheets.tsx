@@ -1,0 +1,171 @@
+import React from 'react';
+import { goalSessionSelection } from '@yino/ui-core/sessionOpening';
+import type { SessionSelection } from '@yino/ui-core/conversation/useConversation';
+import type { JobRow, SubagentRow, TurnState } from '@yino/ui-core/conversation/transcript';
+import type { SubagentRosterReloadOptions } from '@yino/ui-core/components/conversation/useSubagentRoster';
+import type { GoalCardView } from '@yino/ui-core/goalTypes';
+import type { SessionSubagentSummary } from '@yino/ui-core/subagentTypes';
+import type { WorkspaceItem } from '@yino/ui-core/types';
+import type { InspectorPlacement } from '../layout/inspectorPlacement';
+import { MobileAttachSheet } from './MobileAttachSheet';
+import { MobileFilePreviewSheet } from './MobileFilePreviewSheet';
+import { MobileGoalsSheet } from './MobileGoalsSheet';
+import { MobileJobsSheet } from './MobileJobsSheet';
+import { MobileSubagentsSheet } from './MobileSubagentsSheet';
+
+export interface MobileConversationSheetsProps {
+  cameraInputRef: React.RefObject<HTMLInputElement | null>;
+  fileInputRef: React.RefObject<HTMLInputElement | null>;
+  docInputRef: React.RefObject<HTMLInputElement | null>;
+  onFilesSelected: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  attachSheetOpen: boolean;
+  onCloseAttachSheet: () => void;
+  onStartVoice: () => void;
+  onClipboardText?: (text: string) => void;
+  previewAddress: string | null;
+  onSelectPreviewAddress: (nextAddress: string) => void;
+  onClosePreview: () => void;
+  workspace: WorkspaceItem | null;
+  selection: SessionSelection | null;
+  turns: readonly TurnState[];
+  goalsOpen: boolean;
+  sessionGoals: GoalCardView[];
+  onCloseGoals: () => void;
+  subagentsOpen: boolean;
+  subagents: SubagentRow[];
+  subagentStatusOf: (row: SubagentRow) => SubagentRow['status'];
+  subagentRoster: SessionSubagentSummary[] | null;
+  working: boolean;
+  onReloadSubagents: (options?: SubagentRosterReloadOptions) => Promise<void>;
+  onCloseSubagents: () => void;
+  onOpenSubagentSession: (item: SubagentRow) => void;
+  jobsOpen: boolean;
+  jobs: JobRow[];
+  onCloseJobs: () => void;
+  onSelectSession: (selection: SessionSelection) => void;
+  placement?: InspectorPlacement;
+}
+
+/** 集中挂载会话视图的文件选择器和底部弹出表单（附件、预览、目标、子代理、后台任务）。 */
+export const MobileConversationSheets: React.FC<MobileConversationSheetsProps> = ({
+  cameraInputRef,
+  fileInputRef,
+  docInputRef,
+  onFilesSelected,
+  attachSheetOpen,
+  onCloseAttachSheet,
+  onStartVoice,
+  onClipboardText,
+  previewAddress,
+  onSelectPreviewAddress,
+  onClosePreview,
+  workspace,
+  selection,
+  turns,
+  goalsOpen,
+  sessionGoals,
+  onCloseGoals,
+  subagentsOpen,
+  subagents,
+  subagentStatusOf,
+  subagentRoster,
+  working,
+  onReloadSubagents,
+  onCloseSubagents,
+  onOpenSubagentSession,
+  jobsOpen,
+  jobs,
+  onCloseJobs,
+  onSelectSession,
+  placement = 'sheet',
+}) => {
+  const workspaceRoot = selection?.workspacePath ?? workspace?.path ?? null;
+
+  return (
+    <>
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={onFilesSelected}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={onFilesSelected}
+      />
+      <input ref={docInputRef} type="file" className="hidden" onChange={onFilesSelected} />
+
+      <MobileAttachSheet
+        open={attachSheetOpen}
+        onClose={onCloseAttachSheet}
+        onCamera={() => cameraInputRef.current?.click()}
+        onAlbum={() => fileInputRef.current?.click()}
+        onFile={() => docInputRef.current?.click()}
+        onStartVoice={onStartVoice}
+        onClipboardText={onClipboardText}
+      />
+
+      <MobileFilePreviewSheet
+        address={previewAddress}
+        placement={placement}
+        workspaceRoot={workspaceRoot}
+        turns={turns}
+        onSelectAddress={onSelectPreviewAddress}
+        onClose={onClosePreview}
+      />
+
+      <MobileGoalsSheet
+        open={goalsOpen}
+        placement={placement}
+        goals={sessionGoals}
+        onClose={onCloseGoals}
+        onOpenGoal={(goal) => {
+          onCloseGoals();
+          const goalSessionId = goal.latestExecution?.sessionId ?? null;
+          if (goalSessionId === null || goalSessionId.length === 0) return;
+          onSelectSession(
+            goalSessionSelection(
+              {
+                workspaceId: goal.workspaceId ?? selection?.workspaceId ?? workspace?.id ?? '',
+                workspacePath: goal.workspacePath ?? selection?.workspacePath ?? workspace?.path ?? '',
+                sessionId: goalSessionId,
+                title: goal.title,
+              },
+              selection,
+            ),
+          );
+        }}
+      />
+
+      <MobileSubagentsSheet
+        open={subagentsOpen}
+        placement={placement}
+        sessionId={selection?.sessionId ?? null}
+        subagents={subagents}
+        statusOf={subagentStatusOf}
+        roster={subagentRoster}
+        working={working}
+        onReload={onReloadSubagents}
+        onClose={onCloseSubagents}
+        onOpenSubagent={(row) => {
+          onCloseSubagents();
+          onOpenSubagentSession(row);
+        }}
+      />
+
+      <MobileJobsSheet
+        open={jobsOpen}
+        placement={placement}
+        jobs={jobs}
+        sessionId={selection?.sessionId ?? null}
+        onClose={onCloseJobs}
+      />
+    </>
+  );
+};

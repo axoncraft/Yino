@@ -1,0 +1,52 @@
+//! Memory 相关对外导出。
+
+pub use crate::memory_autonomy::{
+    MEMORY_AUTONOMY_REASON_AUTONOMOUS_FORGET, MEMORY_AUTONOMY_REASON_FAILED_REPLAY,
+    MEMORY_AUTONOMY_REASON_SCOPE_MISMATCH, MEMORY_AUTONOMY_REASON_STALE_COMMAND,
+    MemoryAutonomyCorrectionEvent, MemoryAutonomyFeedbackInput, MemoryAutonomyFeedbackOutput,
+    MemoryAutonomyFeedbackReport, MemoryAutonomyFeedbackRuntime,
+};
+pub use crate::memory_code_symbol::MemoryCodeSymbolRuntime;
+pub use crate::memory_code_symbol_types::{
+    MEMORY_CODE_SYMBOL_HASH_MAX_CHARS, MEMORY_CODE_SYMBOL_INDEXER_MAX_SOURCE_BYTES,
+    MemoryCodeSymbolHit, MemoryCodeSymbolIncrementalIndexInput,
+    MemoryCodeSymbolIncrementalIndexReport, MemoryCodeSymbolInvalidationInput,
+    MemoryCodeSymbolInvalidationPlan, MemoryCodeSymbolKind, MemoryCodeSymbolQuery,
+    MemoryCodeSymbolRecallReport, MemoryCodeSymbolRecord,
+};
+pub use crate::memory_consolidation::{
+    MEMORY_CONSOLIDATION_DEFAULT_INTERVAL_MS, MEMORY_CONSOLIDATION_REASON_CONFLICT_ARCHIVED,
+    MemoryConsolidationExplanation, MemoryConsolidationInput, MemoryConsolidationReport,
+    MemoryConsolidationRuntime,
+};
+pub use crate::memory_quality::{
+    MEMORY_QUALITY_GOLDEN_REASON_FAILED, MEMORY_QUALITY_GOLDEN_REASON_PASSED,
+    MEMORY_QUALITY_MAX_DUPLICATE_ACTIVE_RESIDUAL_BASIS_POINTS,
+    MEMORY_QUALITY_MAX_FALSE_RECALL_BASIS_POINTS, MEMORY_QUALITY_MAX_POLLUTION_BASIS_POINTS,
+    MEMORY_QUALITY_MAX_STALE_FACT_BASIS_POINTS, MEMORY_QUALITY_MIN_GOLDEN_PASS_BASIS_POINTS,
+    MEMORY_QUALITY_REASON_FAILED, MEMORY_QUALITY_REASON_PASSED, MemoryGoldenCase,
+    MemoryGoldenCaseHits, MemoryGoldenCaseResult, MemoryGoldenHit, MemoryGoldenSetEvaluationInput,
+    MemoryGoldenSetEvaluationReport, MemoryGoldenTaskAssertions, MemoryGoldenTaskObservation,
+    MemoryGoldenTaskVerdict, MemoryQualityEvaluationInput, MemoryQualityEvaluationReport,
+    MemoryQualityEvaluationRuntime, search_golden_hits,
+};
+pub use crate::memory_tool_dispatcher::{
+    CanonicalMemorySearchInput, CanonicalMemoryWriteExtras, CanonicalMemoryWriteInput,
+    CanonicalMemoryWriteReport, MemoryToolDispatcher, MemoryToolScope,
+};
+pub use crate::memory_tool_write::{CanonicalWriteExtras, CanonicalWriteReport};
+pub use yino_memory::{
+    MEMORY_CONFIG_DEFAULT_EMBEDDING_DIMENSION, MEMORY_EMBEDDING_ARK_MULTIMODAL_PATH,
+    MEMORY_EMBEDDING_DASHSCOPE_PATH, MEMORY_EMBEDDING_OPENAI_PATH,
+    MEMORY_EMBEDDING_PROVIDER_DASHSCOPE, MEMORY_EMBEDDING_PROVIDER_OPENAI,
+    MEMORY_EMBEDDING_PROVIDER_OPENAI_CHAT, MEMORY_EMBEDDING_PROVIDER_VOLCENGINE_ARK_MULTIMODAL,
+    MEMORY_EMBEDDING_REASON_RAW_RESPONSE_CLOSED, MEMORY_EMBEDDING_REASON_REMOTE_BODY_CLOSED,
+    MEMORY_EMBEDDING_REASON_REQUEST_PLANNED, MEMORY_HYBRID_CANDIDATE_MULTIPLIER,
+    MEMORY_HYBRID_GOVERNANCE_WEIGHT_BASIS_POINTS, MEMORY_HYBRID_TEXT_WEIGHT_BASIS_POINTS,
+    MEMORY_HYBRID_VECTOR_WEIGHT_BASIS_POINTS, MemoryArchiveStatus, MemoryCardRecord,
+    MemoryEmbeddingMultimodalContent, MemoryEmbeddingMultimodalRequestInput,
+    MemoryEmbeddingProviderRuntime, MemoryEmbeddingRequestInput, MemoryEmbeddingRequestPlan,
+    MemoryHub, MemoryHybridHit, MemoryHybridQuery, MemoryRetrievalMode, MemoryTimelineCursor,
+    MemoryVisibility, MemoryWriteScope, memory_scope_refs, memory_scope_refs_with_namespace,
+    personal_memory_scope,
+};

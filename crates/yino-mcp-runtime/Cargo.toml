@@ -1,0 +1,27 @@
+[package]
+name = "yino-mcp-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-agent-runtime = { path = "../yino-agent-runtime" }
+yino-config = { path = "../yino-config" }
+yino-crypto = { path = "../yino-crypto" }
+yino-domain = { path = "../yino-domain" }
+yino-logger = { path = "../yino-logger" }
+yino-time = { path = "../yino-time" }
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }

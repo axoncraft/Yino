@@ -1,0 +1,49 @@
+[package]
+name = "yino-tui-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-agent-runtime = { path = "../yino-agent-runtime" }
+yino-config = { path = "../yino-config" }
+yino-display = { path = "../yino-display" }
+yino-domain = { path = "../yino-domain" }
+yino-fs-walk = { path = "../yino-fs-walk" }
+yino-jsonl = { path = "../yino-jsonl" }
+yino-logger = { path = "../yino-logger" }
+yino-process = { path = "../yino-process" }
+yino-protocol = { path = "../yino-protocol" }
+yino-session-runtime = { path = "../yino-session-runtime" }
+yino-time = { path = "../yino-time" }
+crossterm.workspace = true
+arboard = "3"
+diffy = "0.5"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+pulldown-cmark = "0.13.4"
+ratatui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
+two-face = { version = "0.5.2", default-features = false, features = ["syntect-default-fancy"] }
+toml.workspace = true
+unicode-width.workspace = true
+unicode-segmentation.workspace = true
+textwrap = "0.16"
+tempfile.workspace = true
+url.workspace = true
+shlex = "2.0.1"
+winsplit = "0.1.0"
+which = "8.0.6"
+
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }
+serde_json.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+# 设计规范
+
+本目录存放 Yino 的系统设计与开发契约（界面设计规范与记忆系统设计），面向维护者和贡献者，不属于产品说明。产品可见行为见 [桌面工作台](../desktop.md) 与 [记忆管理系统](../memory-management.md)。
+
+<p align="center">
+  <img src="../images/yino-brand-hero.jpg" alt="Yino 双材质品牌主视觉（素宣 Paper 与曜石 Obsidian）" width="840">
+  <br>
+  <sub>Yino 双材质品牌主视觉：素宣 Paper 与曜石 Obsidian 视觉语言（Cradled Y 标志）。</sub>
+</p>
+
+| 文档 | 内容 |
+| --- | --- |
+| [UI 约束规范](./ui-constraints.md) | UI 任务的开工前置契约：令牌、颜色、排版、几何、组件复用、验收门禁与设计终检清单。任何界面改动动工前必读。 |
+| [工作台设计系统](./workbench-design-system.md) | 视觉与交互的事实源：调色板、字号、圆角、组件形态、动效曲线与状态呈现。 |
+| [客户端核心拆包与跨端架构](./mobile-client-architecture.md) | 桌面端与移动端共享底座（`yino-client-core` 与 `@yino/ui-core`）的分层边界与端口契约。 |
+| [通知机制接口契约](./notification-contract.md) | 通知的领域分型、wire 载荷、HTTP 与 CLI 入口、状态映射与端侧渲染契约；三端并行开发的唯一对齐依据。 |
+| [记忆系统设计](./memory-system-design.md) | 记忆系统（v2）的架构契约：Markdown 卡片作为唯一权威数据、mmap 侧车索引布局、七步检索流水线、并发与自愈边界、旧库退场。 |
+
+文档关系：设计系统定义「取值是什么」，UI 约束提炼「不可协商的部分」并规定开工与收口流程，跨端架构定义共享底座的分层边界。新增颜色、字号、圆角、状态或组件形态时，先改设计系统，再改 UI 约束，最后改实现。通知契约独立描述跨端通知的数据与入口，不改动上面三份文档的视觉与分层口径；记忆系统设计独立描述长期记忆的存储、索引与检索架构，不约束界面取值。
+
+相关入口：[贡献指南](../../CONTRIBUTING.md)、[产品文档索引](../README.md)。

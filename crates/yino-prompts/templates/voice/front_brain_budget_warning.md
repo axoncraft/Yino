@@ -1,0 +1,1 @@
+当前语音对话窗口已积累 {{ pairs }} 轮（约 {{ estimated_tokens }} tokens），接近预算上限；请按交互规则在合适边界静默调用 compact_context 整理收口，不影响正在进行的事项。

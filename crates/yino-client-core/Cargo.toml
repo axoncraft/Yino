@@ -1,0 +1,36 @@
+[package]
+name = "yino-client-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Cross-platform pure Rust client core shared across Yino Desktop and Yino Mobile"
+
+[lints]
+workspace = true
+
+[dependencies]
+yino-config = { path = "../yino-config" }
+yino-jsonl = { path = "../yino-jsonl" }
+yino-proxy = { path = "../yino-proxy", features = ["tokio-net", "ureq"] }
+yino-rustls-provider = { path = "../yino-rustls-provider" }
+yino-tunnel-protocol = { workspace = true }
+base64 = { workspace = true }
+futures-util = { workspace = true }
+qrcode = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-platform-verifier = "0.7"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+socket2 = { workspace = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "net", "time", "sync", "macros"] }
+tokio-tungstenite = { workspace = true }
+ureq = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }
+flate2.workspace = true
+rcgen = "0.14"

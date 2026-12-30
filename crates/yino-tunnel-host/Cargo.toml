@@ -1,0 +1,41 @@
+[package]
+name = "yino-tunnel-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+yino-daemon = { path = "../yino-daemon" }
+yino-logger = { path = "../yino-logger" }
+yino-proxy = { path = "../yino-proxy", features = ["tokio-net"] }
+yino-rustls-provider = { path = "../yino-rustls-provider" }
+yino-tunnel-protocol.workspace = true
+base64.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-platform-verifier = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync", "time", "io-util", "macros"] }
+tokio-tungstenite.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+yino-client-core = { path = "../yino-client-core" }
+yino-domain = { path = "../yino-domain" }
+yino-protocol = { path = "../yino-protocol" }
+yino-relay = { path = "../yino-relay" }
+yino-session = { path = "../yino-session" }
+yino-test-support = { path = "../yino-test-support" }
+axum.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true

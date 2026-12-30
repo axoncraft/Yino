@@ -1,0 +1,28 @@
+services:
+  yino-push-relay:
+    build:
+      context: ../..
+      dockerfile: deploy/yino-push-relay/Dockerfile
+    container_name: yino-push-relay
+    restart: unless-stopped
+    ports:
+      - "8444:8444"
+    environment:
+      YINO_PUSH_RELAY_TOKEN: "${YINO_PUSH_RELAY_TOKEN:?YINO_PUSH_RELAY_TOKEN must be set}"
+      YINO_PUSH_APNS_TOKEN: "${YINO_PUSH_APNS_TOKEN:-}"
+      YINO_PUSH_FCM_TOKEN: "${YINO_PUSH_FCM_TOKEN:-}"
+    command:
+      - "--bind"
+      - "0.0.0.0:8444"
+      - "--auth-token-env"
+      - "YINO_PUSH_RELAY_TOKEN"
+      - "--apns-topic"
+      - "${YINO_PUSH_APNS_TOPIC:-com.yino.mobile}"
+      - "--apns-token-env"
+      - "YINO_PUSH_APNS_TOKEN"
+      - "--fcm-project-id"
+      - "${YINO_PUSH_FCM_PROJECT_ID:-}"
+      - "--fcm-token-env"
+      - "YINO_PUSH_FCM_TOKEN"
+      - "--max-requests-per-minute"
+      - "120"

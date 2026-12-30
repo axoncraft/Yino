@@ -1,0 +1,32 @@
+[package]
+name = "yino-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-eventlog = { path = "../yino-eventlog" }
+yino-crypto = { workspace = true }
+yino-domain = { path = "../yino-domain" }
+yino-jsonl = { path = "../yino-jsonl" }
+yino-logger = { path = "../yino-logger" }
+yino-process = { path = "../yino-process" }
+yino-time = { path = "../yino-time" }
+fs4.workspace = true
+rusqlite = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }
+tempfile.workspace = true
+
+[lints]
+workspace = true

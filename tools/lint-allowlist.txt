@@ -1,0 +1,8 @@
+# 编译期 lint 豁免白名单。
+#
+# 格式：仓库相对路径|lint 名称|登记理由（三段缺一不可）
+# 路径统一使用 / 分隔；lint 名称与源码中 #![allow(...)] / #[allow(...)] 的写法一致。
+# 新增条目必须写明无法在本轮消除的原因，脚本会拒绝没有理由的登记。
+#
+# 校验：python tools/check-lint-allows.py
+crates/yino-geolocation/src/native/mod.rs|unsafe_code|macOS CoreLocation objc2-core-location FFI 绑定接口要求 unsafe，已收敛至单独 macos 模块，其余平台与逆地理模块均保持 unsafe_code = deny

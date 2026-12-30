@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_chat_short"
+        android:shortcutLongLabel="@string/shortcut_new_chat_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="yino://action/new-chat"
+            android:targetPackage="com.yino.mobile"
+            android:targetClass="com.yino.mobile.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="voice_call"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_voice_call_short"
+        android:shortcutLongLabel="@string/shortcut_voice_call_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="yino://action/voice-call"
+            android:targetPackage="com.yino.mobile"
+            android:targetClass="com.yino.mobile.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="goals"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_goals_short"
+        android:shortcutLongLabel="@string/shortcut_goals_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="yino://action/goals"
+            android:targetPackage="com.yino.mobile"
+            android:targetClass="com.yino.mobile.MainActivity" />
+    </shortcut>
+</shortcuts>

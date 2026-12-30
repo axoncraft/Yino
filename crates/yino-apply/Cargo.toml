@@ -1,0 +1,18 @@
+[package]
+name = "yino-apply"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-patch-model = { path = "../yino-patch-model" }
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }

@@ -1,0 +1,97 @@
+//! Provider streaming 瞬时重试与错误投影。
+
+use super::{
+    PROVIDER_STREAMING_REASON_PROVIDER_ERROR, PROVIDER_STREAMING_REASON_TRANSIENT_RETRY_PLANNED,
+    ProviderFailureCode, ProviderStreamingAttemptPlan, ProviderStreamingRunnerContext,
+    ProviderStreamingRunnerDecision, ProviderStreamingTransportError,
+    provider_streaming_retry_policy,
+};
+
+/// 流内终态失败在同渠道允许消耗的重试次数。
+///
+/// Provider 已经用 `response.failed` / `response.incomplete` 宣告结论，说明流建立后上游链路已断：
+/// 继续在同渠道重试通常只是重复等待，把重试预算留给外层换渠道才是正确动作。
+const STREAM_TERMINAL_IN_CHANNEL_RETRIES: u32 = 1;
+
+pub(super) fn handle_transport_error(
+    _context: &ProviderStreamingRunnerContext,
+    plan: ProviderStreamingAttemptPlan,
+    error: ProviderStreamingTransportError,
+) -> ProviderStreamingRunnerDecision {
+    // 上下文窗口溢出只认稳定错误码：本次批次保持「不重试、直接失败」，
+    // 反应式压缩恢复由后续批次接手。
+    if error.failure.code == ProviderFailureCode::ContextWindowExceeded {
+        return failed_with_reason(error);
+    }
+    // 上游明确要求等待超过同渠道上限（配额窗口、长 Retry-After）时不原地空等：
+    // 直接失败交给外层渠道故障转移，避免整轮挂死到用户取消。
+    let policy = provider_streaming_retry_policy();
+    if error.failure.code == ProviderFailureCode::RateLimited
+        && error
+            .retry_after_ms
+            .is_some_and(|retry_after_ms| retry_after_ms > policy.max_in_channel_retry_after_ms)
+    {
+        return failed_with_reason(ProviderStreamingTransportError {
+            message: format!(
+                "{}；retry_after_ms={} 超过同渠道等待上限 {}ms，交由外层渠道故障转移",
+                error.message,
+                error.retry_after_ms.unwrap_or_default(),
+                policy.max_in_channel_retry_after_ms
+            ),
+            ..error
+        });
+    }
+    if error.failure.is_retryable() {
+        if stream_terminal_retry_budget_exhausted(&plan, &error) {
+            return failed_with_reason(error);
+        }
+        retry_transient_error(plan, error)
+    } else {
+        failed_with_reason(error)
+    }
+}
+
+/// 流内终态失败是否已在同渠道用完允许的重试次数。
+fn stream_terminal_retry_budget_exhausted(
+    plan: &ProviderStreamingAttemptPlan,
+    error: &ProviderStreamingTransportError,
+) -> bool {
+    if error.provider_event_type.is_none() {
+        return false;
+    }
+    let policy = provider_streaming_retry_policy();
+    let used = policy
+        .stream_max_retries
+        .saturating_sub(plan.transient_retry_budget_remaining);
+    used >= STREAM_TERMINAL_IN_CHANNEL_RETRIES
+}
+
+fn retry_transient_error(
+    mut plan: ProviderStreamingAttemptPlan,
+    error: ProviderStreamingTransportError,
+) -> ProviderStreamingRunnerDecision {
+    if plan.transient_retry_budget_remaining == 0 {
+        return failed_with_reason(ProviderStreamingTransportError {
+            message: format!(
+                "provider transient retry budget exhausted；last_error={}",
+                error.message
+            ),
+            ..error
+        });
+    }
+    plan.reasons
+        .push(PROVIDER_STREAMING_REASON_TRANSIENT_RETRY_PLANNED.to_owned());
+    plan.transient_retry_budget_remaining = plan.transient_retry_budget_remaining.saturating_sub(1);
+    ProviderStreamingRunnerDecision::Retry(Box::new(plan))
+}
+
+fn failed_with_reason(error: ProviderStreamingTransportError) -> ProviderStreamingRunnerDecision {
+    ProviderStreamingRunnerDecision::Failed(ProviderStreamingTransportError {
+        message: format!(
+            "{}；reason={PROVIDER_STREAMING_REASON_PROVIDER_ERROR}；code={}",
+            error.message,
+            error.failure.code_label()
+        ),
+        ..error
+    })
+}

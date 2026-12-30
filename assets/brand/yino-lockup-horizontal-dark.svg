@@ -1,0 +1,21 @@
+<svg viewBox="0 0 820 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <title>Yino Horizontal Lockup Dark (Obsidian #F3F1EC)</title>
+  <g id="symbol" transform="translate(24 24) scale(0.8125)">
+    <path d="M 54 52 L 106 104 C 121 119 128 134 128 154 L 128 204"
+          stroke="#F3F1EC" stroke-width="38.5" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="196" cy="60" r="23" fill="#F3F1EC" />
+  </g>
+  <g id="wordmark" stroke="#F3F1EC" stroke-width="25" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Y -->
+    <path d="M 278 72 L 326 136 L 326 196" />
+    <path d="M 374 72 L 326 136" />
+    <!-- i -->
+    <path d="M 432 114 L 432 196" />
+    <circle cx="432" cy="70" r="13.5" fill="#F3F1EC" stroke="none" />
+    <!-- n -->
+    <path d="M 492 196 L 492 114" />
+    <path d="M 492 142 C 492 106 566 106 566 142 L 566 196" />
+    <!-- o -->
+    <circle cx="672" cy="154" r="42" />
+  </g>
+</svg>

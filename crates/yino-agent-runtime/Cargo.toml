@@ -1,0 +1,128 @@
+[package]
+name = "yino-agent-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-client-identity = { path = "../yino-client-identity" }
+yino-config = { path = "../yino-config" }
+yino-context-fragments = { path = "../yino-context-fragments" }
+yino-crypto = { path = "../yino-crypto" }
+yino-display = { path = "../yino-display" }
+yino-domain = { path = "../yino-domain" }
+yino-fs-walk = { path = "../yino-fs-walk" }
+yino-jsonl = { path = "../yino-jsonl" }
+yino-prompts = { path = "../yino-prompts" }
+yino-memory = { path = "../yino-memory" }
+yino-patch-model = { path = "../yino-patch-model" }
+yino-protocol = { path = "../yino-protocol" }
+yino-output-filter = { path = "../yino-output-filter" }
+yino-process = { path = "../yino-process" }
+yino-proxy = { path = "../yino-proxy" }
+yino-rustls-provider = { path = "../yino-rustls-provider" }
+yino-time = { path = "../yino-time" }
+ed25519-dalek.workspace = true
+encoding_rs.workspace = true
+futures-util.workspace = true
+globset = "0.4"
+grep-matcher.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+ignore.workspace = true
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+portable-pty.workspace = true
+regex.workspace = true
+flate2.workspace = true
+fs4.workspace = true
+rusqlite.workspace = true
+pdf-extract.workspace = true
+quick-xml.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
+async-trait = "0.1"
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+yaml-rust.workspace = true
+jsonschema.workspace = true
+tiktoken-rs = "0.12.0"
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "sync", "time"] }
+url = "2"
+chrono.workspace = true
+httpdate.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+reqwest = { workspace = true, features = ["blocking", "form", "rustls"] }
+urlencoding = "2"
+zip.workspace = true
+tree-sitter.workspace = true
+tree-sitter-astro.workspace = true
+tree-sitter-bash.workspace = true
+tree-sitter-c.workspace = true
+tree-sitter-c-sharp.workspace = true
+tree-sitter-clojure.workspace = true
+tree-sitter-cmake.workspace = true
+tree-sitter-cpp.workspace = true
+tree-sitter-css.workspace = true
+tree-sitter-dart.workspace = true
+tree-sitter-diff.workspace = true
+tree-sitter-dockerfile.workspace = true
+tree-sitter-elixir.workspace = true
+tree-sitter-elisp.workspace = true
+tree-sitter-erlang.workspace = true
+tree-sitter-fortran.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-graphql.workspace = true
+tree-sitter-haskell.workspace = true
+tree-sitter-hcl.workspace = true
+tree-sitter-html.workspace = true
+tree-sitter-ini.workspace = true
+tree-sitter-java.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-julia.workspace = true
+tree-sitter-just.workspace = true
+tree-sitter-kotlin.workspace = true
+tree-sitter-lua.workspace = true
+tree-sitter-make.workspace = true
+tree-sitter-md.workspace = true
+tree-sitter-nix.workspace = true
+tree-sitter-objc.workspace = true
+tree-sitter-ocaml.workspace = true
+tree-sitter-odin.workspace = true
+tree-sitter-php.workspace = true
+tree-sitter-powershell.workspace = true
+tree-sitter-proto.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-r.workspace = true
+tree-sitter-regex.workspace = true
+tree-sitter-ruby.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-scala.workspace = true
+tree-sitter-solidity.workspace = true
+tree-sitter-sql.workspace = true
+tree-sitter-starlark.workspace = true
+tree-sitter-svelte.workspace = true
+tree-sitter-swift.workspace = true
+tree-sitter-tlaplus.workspace = true
+tree-sitter-toml-ng.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-verilog.workspace = true
+tree-sitter-vue.workspace = true
+tree-sitter-xml.workspace = true
+tree-sitter-yaml.workspace = true
+tree-sitter-zig.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }

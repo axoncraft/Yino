@@ -1,0 +1,413 @@
+@import "tailwindcss";
+@source "../../../../packages/yino-ui-core/src";
+@import "../../../../packages/yino-ui-core/src/tokens.css";
+
+:root {
+  --keyboard-inset: 0px;
+}
+
+#root.mobile-shell {
+  height: var(--app-viewport-height, 100dvh);
+  overflow: clip;
+}
+
+/* 移动端禁止 Web 浏览器常见默认行为（双击缩放、整页弹性溢出），保留可选正文的原生复制/全选菜单。 */
+html,
+body {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+
+/* 仅交互控件与图片屏蔽 iOS 长按 callout；正文、说明文字与代码块沿用系统选区菜单。 */
+.mobile-shell button,
+.mobile-shell a,
+.mobile-shell [role='button'],
+.mobile-shell [role='tab'],
+.mobile-shell [role='menuitem'],
+.mobile-shell [role='option'],
+.mobile-shell [role='separator'],
+.mobile-shell label,
+.mobile-shell kbd,
+.mobile-shell [data-no-select],
+.mobile-shell img {
+  -webkit-touch-callout: none;
+}
+
+/* 移动端隐藏桌面细滚动条轨道与滑块，改以顺滑触控惯性滚动。 */
+.mobile-shell * {
+  scrollbar-width: none;
+}
+
+.mobile-shell *::-webkit-scrollbar {
+  display: none;
+}
+
+/* 输入框采用 16px 字号，避免 iOS WKWebView 聚焦时自动放大视口。 */
+.mobile-shell textarea,
+.mobile-shell input {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+/*
+ * 输入坞的正文由底衬绘制、光标由真实 textarea 绘制，两层必须同字号同行高。
+ * 下面把移动端 textarea 提到 16px/24px（避免 iOS WKWebView 聚焦时放大视口），
+ * 底衬若仍停在 --text-input 的 15px/22px，光标就会按更宽的字模定位，
+ * 行尾累积出一个到两个字符的空档（真机实测）。
+ */
+.mobile-shell [data-composer-mirror] {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+/* 底衬同步到 24px 行高后，6 行上限要按新行高重算，否则第 6 行被裁。 */
+.mobile-shell .composer-input {
+  max-height: 164px;
+}
+
+/*
+ * 二级页（自动化任务 / 目标 / 记忆）整页纵向滚动。
+ *
+ * 这些页面复用桌面布局，内容高度普遍超过一屏；宿主只给了
+ * `flex-1 min-h-0` 而没有 overflow，手势到页面上就没有可滚动的轴。
+ * 横向一律裁掉：桌面的宽表格在窄屏只能靠内部容器自己横滚，不能把整页撑宽。
+ */
+.mobile-board-host {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+.mobile-board-host > main {
+  /* PageShell 给 main 的是 h-full：不改 height 的话外层永远没有可滚内容。 */
+  height: auto;
+  min-height: 100%;
+}
+
+/*
+ * 窄屏下的面板标题行：标题与右侧动作不再抢同一行。
+ *
+ * 请求日志的标题 + 三个过滤下拉在 412px 屏上必然超宽，行内 flex 会把标题
+ * 压成竖排、并把整页撑出横向滚动。这里改为纵向：标题在上、动作换行在下。
+ */
+.panel-header-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.panel-header-stacked > div:last-child {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/*
+ * 目标看板的列在桌面上等高分栏；窄屏四列纵向堆叠时，固定 360px 的列高
+ * 会把「待开始」这种空列也撑成一整屏，用户要滑很久才看得到「已结束」。
+ * 移动端改成按内容自适应，空列只留标题行。
+ */
+html[data-layout-class='compact'] .mobile-board-host [data-goal-column] {
+  height: auto;
+  min-height: 0;
+}
+
+/* 窄屏与横屏紧凑态正文与标题阶梯调优：严格递增避免 H3 小于正文；代码块保持横向手势隔离。 */
+html[data-layout-class='compact'] .mobile-stage {
+  --text-content: 15px;
+  --text-content--line-height: 24px;
+  --text-heading-4: 15.5px;
+  --text-heading-4--line-height: 24px;
+  --text-heading-3: 16.5px;
+  --text-heading-3--line-height: 24px;
+  --text-heading-2: 18px;
+  --text-heading-2--line-height: 26px;
+  --text-heading-1: 22px;
+  --text-heading-1--line-height: 30px;
+}
+
+.mobile-scroll-x,
+.mobile-stage pre,
+.mobile-stage table {
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 纯触控设备抑制粘滞悬浮反馈，接鼠标或触控板时自动恢复桌面悬停反馈。 */
+@media (hover: none) and (pointer: coarse) {
+  .mobile-shell .hover\:bg-row-hover:hover,
+  .mobile-shell .hover\:bg-hover:hover {
+    background-color: transparent;
+  }
+}
+
+.mobile-pressable {
+  transition: transform 120ms var(--ease-standard), opacity 120ms var(--ease-standard);
+}
+
+.mobile-pressable:active {
+  opacity: 0.72;
+  transform: scale(0.985);
+}
+
+/* 复用桌面看板页时折叠无操作按钮的重复顶栏，并隐藏重复标题，同时保留页内操作按钮。 */
+.mobile-board-host > main > header:has(> div > :only-child) {
+  display: none;
+}
+
+.mobile-board-host > main > header > div {
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+.mobile-board-host > main > header > div > :first-child:not(:only-child) {
+  display: none;
+}
+
+.mobile-board-host > main > div > div {
+  padding: 12px 14px;
+  max-width: none;
+}
+
+/* 抽屉与底部表单只动合成器属性（transform / opacity），严禁触发布局重排。 */
+.mobile-backdrop {
+  transition: opacity 200ms var(--ease-standard);
+}
+
+.mobile-backdrop[data-state='closed'] {
+  opacity: 0;
+}
+
+.mobile-drawer-panel {
+  transition: transform 240ms var(--ease-spring-smooth);
+}
+
+.mobile-sheet-panel {
+  transition: transform 220ms var(--ease-spring-smooth), opacity 180ms var(--ease-standard);
+}
+
+.mobile-sheet-panel[data-state='closed'] {
+  opacity: 0;
+  transform: translate3d(0, 28px, 0);
+}
+
+.mobile-island-in {
+  animation: mobile-island-in 180ms var(--ease-spring-smooth);
+}
+
+.mobile-detail-enter {
+  animation: mobile-detail-enter 200ms var(--ease-spring-smooth);
+}
+
+@keyframes mobile-detail-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mobile-island-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+
+/*
+ * 通话页：主题适配渐变底板、合成层慢速光晕、满屏顶部渐隐遮罩与微动画。
+ * 全部动画仅作用于 transform 与 opacity，prefers-reduced-motion 下关闭循环动效。
+ */
+.call-backdrop {
+  background: radial-gradient(
+    120% 75% at 50% -10%,
+    color-mix(in oklab, var(--color-surface) 92%, var(--color-focus) 8%) 0%,
+    var(--color-canvas) 58%,
+    var(--color-sidebar) 100%
+  );
+}
+
+html[data-theme='obsidian'] .call-backdrop {
+  background: radial-gradient(
+    120% 75% at 50% -10%,
+    color-mix(in oklab, var(--color-surface) 88%, var(--color-focus) 12%) 0%,
+    var(--color-canvas) 55%,
+    var(--color-sidebar) 100%
+  );
+}
+
+.call-glow {
+  position: absolute;
+  width: 78%;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  opacity: 0.42;
+  pointer-events: none;
+  will-change: transform;
+}
+
+html[data-theme='obsidian'] .call-glow {
+  opacity: 0.48;
+}
+
+.call-glow-a {
+  top: -22%;
+  left: -20%;
+  background: radial-gradient(
+    circle at 42% 42%,
+    color-mix(in oklab, var(--color-focus) 26%, transparent) 0%,
+    color-mix(in oklab, var(--color-focus) 12%, transparent) 38%,
+    transparent 74%
+  );
+  animation: call-drift-a 22s ease-in-out infinite;
+}
+
+.call-glow-b {
+  right: -22%;
+  bottom: -28%;
+  background: radial-gradient(
+    circle at 55% 45%,
+    color-mix(in oklab, var(--color-ok) 18%, transparent) 0%,
+    color-mix(in oklab, var(--color-ok) 8%, transparent) 40%,
+    transparent 74%
+  );
+  animation: call-drift-b 28s ease-in-out infinite;
+}
+
+.call-caption-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgb(0 0 0 / 0.25) 6%,
+    rgb(0 0 0 / 0.82) 15%,
+    #000 24%,
+    #000 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgb(0 0 0 / 0.25) 6%,
+    rgb(0 0 0 / 0.82) 15%,
+    #000 24%,
+    #000 100%
+  );
+}
+
+.call-caption-in {
+  animation: call-caption-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.call-live-ring {
+  animation: call-ring-pulse 2.4s ease-out infinite;
+}
+
+.mobile-island-timer {
+  transform-origin: left center;
+  animation: mobile-island-timer 6500ms linear forwards;
+}
+
+.call-stream-dot,
+.call-stream-cursor {
+  animation: call-blink 1.1s ease-in-out infinite;
+}
+
+.call-thinking-dot {
+  animation: call-blink 1.2s ease-in-out infinite;
+}
+
+.call-thinking-dot-1 {
+  animation-delay: 0ms;
+}
+
+.call-thinking-dot-2 {
+  animation-delay: 180ms;
+}
+
+.call-thinking-dot-3 {
+  animation-delay: 360ms;
+}
+
+@keyframes call-caption-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes call-drift-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(8%, 6%, 0) scale(1.12);
+  }
+}
+
+@keyframes call-drift-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.08);
+  }
+  50% {
+    transform: translate3d(-7%, -5%, 0) scale(1);
+  }
+}
+
+@keyframes call-ring-pulse {
+  0% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+}
+
+@keyframes mobile-island-timer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes call-blink {
+  0%,
+  100% {
+    opacity: 0.28;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-island-in,
+  .mobile-island-timer,
+  .call-glow,
+  .call-caption-in,
+  .call-live-ring,
+  .call-stream-dot,
+  .call-stream-cursor,
+  .call-thinking-dot {
+    animation: none;
+  }
+}

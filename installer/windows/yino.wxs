@@ -1,0 +1,267 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Yino WiX 5 MSI 安装包配方
+
+  构建命令（必须从仓库根执行，完整参数与前置二进制见 README.md）：
+    wix build installer/windows/yino.wxs `
+      -ext WixToolset.UI.wixext -culture zh-CN -loc installer/windows/zh-CN.wxl `
+      -d "Version=<版本号>" -d "BinaryPath=<yino.exe>" -d "DesktopBinaryPath=<yino-desktop.exe>" `
+      -d "LauncherPath=<yino-launcher.exe>" -d "CurrentManifestPath=<current.json>" `
+      -d "IconPath=crates\yino-desktop\icons\icon.ico" -o "<产物路径>"
+
+  特性：
+    - 标准 Add/Remove Programs 注册（控制面板可见、可卸载）
+    - 用户级 PATH 写入（无需管理员权限的 Per-User 安装变体）
+    - 升级切换 current.json，并按 CLI 版本复用 `versions/<Version>` 目录
+    - 组件可选：核心必装，后端与桌面端分别可勾选
+    - 支持静默安装：msiexec /i yino.msi /quiet
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package
+    Name="Yino"
+    Manufacturer="Alex.Z"
+    Version="$(Version)"
+    UpgradeCode="0C461157-CDFC-59B6-8147-3EC33F8E38F6"
+    Language="2052"
+    Codepage="936"
+    InstallerVersion="500"
+    Scope="perUser"
+    Compressed="yes">
+
+    <!-- 升级策略：版本目录名只使用 CLI 版本；由安装器负责先停服务再替换目录。 -->
+    <MajorUpgrade
+      Schedule="afterInstallInitialize"
+      DowngradeErrorMessage="已安装更新版本的 Yino，无法降级。请先卸载当前版本。" />
+
+    <!-- 媒体 -->
+    <Media Id="1" Cabinet="yino.cab" EmbedCab="yes" />
+
+    <!-- 目录结构：TARGETDIR 在 AppSearch 阶段绑定当前用户 USERPROFILE。 -->
+    <StandardDirectory Id="TARGETDIR">
+      <Directory Id="YINO_USER_ROOT" Name=".yino">
+        <Directory Id="INSTALLDIR" Name="bin">
+          <!-- 快捷方式指向稳定 launcher，而不是某个具体版本的二进制。 -->
+          <Directory Id="SHORTCUTDIR" Name="shortcuts" />
+          <Directory Id="VERSIONSDIR" Name="versions">
+            <Directory Id="VERSIONDIR" Name="$(Version)" />
+          </Directory>
+          <Directory Id="LAUNCHERDIR" Name="launcher" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="YinoMenuDir" Name="Yino" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!--
+      三个组件组，组级 Directory 统一声明为 VERSIONDIR，使组内未单独声明目录的
+      组件落在当前版本目录。组件需要别的位置时显式声明 Directory 覆盖，例如
+      launcher 落在 LAUNCHERDIR，yino.cmd 与 current.json 落在 INSTALLDIR。
+
+      归属唯一：每个组件组只被一个 Feature 引用，不依赖「同一组件被两个 Feature
+      同时引用」这种行为（它在 WiX 侧没有实测结论）。
+    -->
+
+    <!-- 核心组件：稳定入口、版本指针、PATH 与通知身份。任何安装组合都必须落地。 -->
+    <ComponentGroup Id="YinoCoreComponents" Directory="VERSIONDIR">
+      <Component Id="YinoLauncher" Directory="LAUNCHERDIR" Guid="88EDB829-2A65-54AC-A574-E5160AAB9517">
+        <File Id="YinoLauncherFile" Name="yino-launcher.exe" Source="$(LauncherPath)" KeyPath="yes" />
+      </Component>
+
+      <Component Id="YinoCurrentManifest" Directory="INSTALLDIR" Guid="6A5CBB54-C6AC-58E3-896F-CCA5031B1E98">
+        <File Id="YinoCurrentManifestFile" Name="current.json" Source="$(CurrentManifestPath)" KeyPath="yes" />
+      </Component>
+
+      <Component Id="YinoCommand" Directory="INSTALLDIR" Guid="2401B886-4463-50C2-89F0-AD55B2B1B8DD">
+        <File Id="YinoCommandFile" Name="yino.cmd" Source="installer\windows\yino.cmd" KeyPath="yes" />
+      </Component>
+
+      <!-- 用户级 PATH 环境变量。
+           PATH 的值取自 INSTALLDIR，而本组的组级目录是 VERSIONDIR，两者不是同一个
+           位置，因此这里显式声明 Directory，不依赖组级目录继承：拆组或调整目录结构
+           时，漏写会让环境变量指向错误的目录。
+           yino.cmd 与本组件同属 YinoCore，保证 PATH 入口与它指向的稳定入口一起落地。 -->
+      <Component Id="YinoPath" Directory="VERSIONDIR" Guid="5006C35E-D100-5C5C-91F4-B9D2E1363BCA">
+        <Environment
+          Id="YinoPathEntry"
+          Name="PATH"
+          Value="[INSTALLDIR]"
+          Permanent="no"
+          Part="last"
+          Action="set"
+          System="no" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\Yino"
+          Name="InstallDir"
+          Value="[INSTALLDIR]"
+          Type="string"
+          KeyPath="yes" />
+      </Component>
+
+      <!--
+        未打包应用的系统通知身份。
+
+        Windows 只给「有身份」的应用投递 toast：要么是 MSIX 打包应用，
+        要么在注册表里登记过 AppUserModelId。MSI 的 Shortcut 表没有该列，
+        因此按官方对桌面应用的做法登记这个键，通知才有归属与显示名。
+      -->
+      <Component Id="YinoAppUserModelId" Directory="INSTALLDIR" Guid="41C36BBC-3AE8-5956-A541-50F1AF560FC2">
+        <RegistryKey Root="HKCU" Key="Software\Classes\AppUserModelId\com.yino.desktop">
+          <RegistryValue Name="DisplayName" Type="string" Value="Yino" KeyPath="yes" />
+        </RegistryKey>
+      </Component>
+    </ComponentGroup>
+
+    <!-- 后端组件：只含 yino.exe。安装时同时决定 Daemon 用户服务是否注册。 -->
+    <ComponentGroup Id="YinoBackendComponents" Directory="VERSIONDIR">
+      <Component Id="YinoExe" Guid="80E1DA7F-0C14-5D59-A094-774DF8886A24">
+        <File
+          Id="YinoExeFile"
+          Name="yino.exe"
+          Source="$(BinaryPath)"
+          KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- 桌面端组件：yino-desktop.exe 与桌面、开始菜单快捷方式。
+         快捷方式指向稳定 launcher，只有桌面端二进制同时安装时才有意义，
+         因此唯一父 Feature 是 YinoDesktop，不与空 Feature 共享归属。 -->
+    <ComponentGroup Id="YinoDesktopComponents" Directory="VERSIONDIR">
+      <Component Id="YinoDesktopExe" Guid="3CB117FA-2B9C-5263-8A5C-F04CB958015C">
+        <File
+          Id="YinoDesktopExeFile"
+          Name="yino-desktop.exe"
+          Source="$(DesktopBinaryPath)"
+          KeyPath="yes" />
+      </Component>
+
+      <Component Id="YinoDesktopShortcut" Directory="SHORTCUTDIR" Guid="6348A52B-031D-5565-8894-F2AA07459872">
+        <!--
+          快捷方式进的是桌面子命令，而不是 launcher 的默认行为：
+          默认行为是命令行入口，点开只会看到 CLI 帮助，不是「打开应用」。
+        -->
+        <Shortcut
+          Id="YinoDesktopLink"
+          Directory="DesktopFolder"
+          Name="Yino"
+          Description="Yino 工作台"
+          Target="[LAUNCHERDIR]yino-launcher.exe"
+          Arguments="desktop"
+          WorkingDirectory="INSTALLDIR"
+          Icon="YinoIco" />
+        <Shortcut
+          Id="YinoStartMenuLink"
+          Directory="YinoMenuDir"
+          Name="Yino"
+          Description="Yino 工作台"
+          Target="[LAUNCHERDIR]yino-launcher.exe"
+          Arguments="desktop"
+          WorkingDirectory="INSTALLDIR"
+          Icon="YinoIco" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\Yino"
+          Name="Shortcuts"
+          Value="1"
+          Type="integer"
+          KeyPath="yes" />
+        <!-- 开始菜单目录位于用户配置目录内，卸载时必须显式列入 RemoveFile 表，
+             否则 MSI 语义校验会判定残留目录（ICE64）。目录为空时才删除，
+             用户自己放入的快捷方式不会被牵连。 -->
+        <RemoveFolder Id="YinoMenuDirRemove" Directory="YinoMenuDir" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <!--
+      功能定义：四个 Feature，组件归属唯一。
+
+        YinoCore         YinoCoreComponents 全组，必装且不可取消
+        YinoBackend      YinoBackendComponents，可选
+        YinoDesktop      YinoDesktopComponents，可选
+        DesktopShortcut  空 Feature，保留 ID 以维持 MajorUpgrade 的 Feature 状态映射
+
+      YinoCore 与 DesktopShortcut 的 ID 沿用既有取值，改名或删除会中断
+      MajorUpgrade 的 Feature 状态迁移。
+    -->
+    <Feature Id="YinoCore" Title="Yino 核心" Description="稳定 launcher、版本指针、命令行入口与 PATH。必装。" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="YinoCoreComponents" />
+    </Feature>
+
+    <Feature Id="YinoBackend" Title="Yino 后端服务" Description="安装 yino.exe，并注册当前用户的后台服务（计划任务）。" Level="1">
+      <ComponentGroupRef Id="YinoBackendComponents" />
+    </Feature>
+
+    <Feature Id="YinoDesktop" Title="Yino 桌面工作台" Description="安装 yino-desktop.exe，并创建桌面与开始菜单快捷方式。" Level="1">
+      <ComponentGroupRef Id="YinoDesktopComponents" />
+    </Feature>
+
+    <!--
+      仅保留 ID 的空 Feature：桌面快捷方式组件已归入 YinoDesktop，勾选粒度由
+      YinoDesktop 承担。此 Feature 不承载任何组件，也不在向导中显示，存在的意义
+      只有维持既有安装的 Feature 状态映射。
+    -->
+    <Feature Id="DesktopShortcut" Title="桌面快捷方式" Description="兼容保留项，不承载组件；桌面快捷方式随 Yino 桌面工作台安装。" Level="1" Display="hidden" />
+
+    <!-- 图标资源：快捷方式与「应用和功能」列表共用品牌图标。 -->
+    <Icon Id="YinoIco" SourceFile="$(IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="YinoIco" />
+
+    <!-- 安装或升级后注册同一 Yino 二进制提供的 Daemon 用户服务。服务管理器会检测
+         已有运行实例，不会因升级而停止正在执行的 Daemon。
+
+         条件只判组件选择状态 `&YinoBackend = 3`：后端组件未选中时不注册服务，
+         保证只装桌面组件或只装核心时不会留下一个常驻的后台任务。launcher 归入必装的
+         YinoCore，因此不再追加「launcher 已安装」这类恒真条件。
+
+         这里按「目录 + 可执行文件名」调用，而不是 FileRef：延迟动作不依赖组件是否
+         在本次安装中被处理，升级时 launcher 文件常被判为无需重装，组件一旦未被
+         标记安装，FileRef 形式的动作就无法执行。
+
+         Return="ignore" 表示动作失败不阻断安装，因此安装退出码不能用来判断服务注册
+         是否成功，必须用 `yino daemon status` 或计划任务列表核验。 -->
+    <CustomAction
+      Id="InstallYinoDaemon"
+      Directory="LAUNCHERDIR"
+      ExeCommand="yino-launcher.exe daemon install"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="InstallYinoDaemon" After="InstallFiles" Condition="&amp;YinoBackend = 3" />
+    </InstallExecuteSequence>
+
+    <!--
+      安装向导：WixUI_Advanced 同时提供安装路径选择与功能勾选，
+      是 per-user 安装下唯一能同时满足这两件事的内置向导。
+      静默安装仍可用：msiexec /i yino.msi /quiet INSTALLLOCATION=...
+    -->
+    <Property Id="ApplicationFolderName" Value="Yino" />
+    <Property Id="WixAppFolder" Value="WixPerUserFolder" />
+    <Property Id="YINO_USERPROFILE">
+      <RegistrySearch
+        Id="YinoUserProfileSearch"
+        Root="HKCU"
+        Key="Volatile Environment"
+        Name="USERPROFILE"
+        Type="raw" />
+    </Property>
+    <SetProperty
+      Id="TARGETDIR"
+      Value="[YINO_USERPROFILE]"
+      Before="CostFinalize"
+      Sequence="first" />
+    <!-- InstallDirectory 由 WixUI_Advanced 内部绑定 INSTALLDIR，重复声明会冲突。 -->
+    <ui:WixUI Id="WixUI_Advanced" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+
+    <!-- 安装条件 -->
+    <Launch
+      Condition="VersionNT >= 603"
+      Message="Yino 需要 Windows 8.1 或更高版本。" />
+
+  </Package>
+</Wix>

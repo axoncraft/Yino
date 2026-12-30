@@ -1,0 +1,12 @@
+[package]
+name = "yino-logger"
+version.workspace = true
+edition = "2021"
+
+[dependencies]
+yino-domain = { path = "../yino-domain" }
+chrono.workspace = true
+
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }
+tempfile.workspace = true

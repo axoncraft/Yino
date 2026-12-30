@@ -1,0 +1,35 @@
+/target/
+dist/
+**/*.rs.bk
+.env
+.env.*
+!.env.example
+.gitnexus/
+origin/
+data/runtime/
+.yino/
+.claude/
+CLAUDE.md
+.zed/
+__pycache__/
+
+# 运行态日志（调试与诊断）不得入库
+*.log
+
+# 本地临时排查脚本与提取产物（不随仓库分发）
+.tmp-*
+
+# Android Gradle 与 NDK 交叉编译中间产物（gen/android 骨架源码照常入库）
+crates/yino-mobile/gen/android/.gradle/
+crates/yino-mobile/gen/android/build/
+crates/yino-mobile/gen/android/app/build/
+crates/yino-mobile/gen/android/app/src/main/jniLibs/
+
+# 签名密钥与口令：只存在本机与 CI secret，永不入库
+*.jks
+*.keystore
+**/keystore.properties
+**/key.properties
+crates/yino-mobile/gen/android/local.properties
+crates/yino-mobile/gen/android/app/tauri.properties
+crates/yino-mobile/gen/schemas/

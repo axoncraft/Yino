@@ -1,0 +1,17 @@
+[package]
+name = "yino-jsonl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+fs4.workspace = true
+
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

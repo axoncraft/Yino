@@ -1,0 +1,525 @@
+# Yino 编译检查流水线
+# 触发条件：PR、master 直推（轻量门禁）、push 以 v 开头的 tag（全量）、人工触发
+# 分档执行：
+#   - master 直推：只跑 Docs & Architecture + Quick Gate（空白/格式/lint 豁免），约 3 分钟。
+#   - PR / tag：跑完整三端编译矩阵（tag 的全量 CI 同时是 Release 的前置门禁）。
+#
+# 频率治理：
+#   1. concurrency 取消同一 ref 上已被新提交取代的运行，连推多次只跑最后一次。
+#   2. changes 任务先做路径判定：master 直推直接判 code=false 走轻量路径；
+#      文档类 PR 也跳过矩阵，但三个必需检查名照常上报 success，不阻塞合并。
+#   3. Draft PR 不跑矩阵，转为 ready_for_review 时才跑。
+#
+# 注意：不要改用 workflow 级 paths-ignore。那样文档 PR 的必需检查永远不会上报，
+# 分支保护会把合并永久卡在 Waiting for status to be reported。
+name: CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches:
+      - master
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # CI 上增量编译只会更慢并让缓存膨胀（rust-cache 同样建议 CI 关闭），
+  # 增量产物由本机的 target/ 承担，与门禁用例无关。
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  changes:
+    name: Detect Changes
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: 判定是否触及代码或构建配置
+        id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+
+          # master 直推同样进入编译矩阵：主干没有编译门禁时，回归只能等到打 tag 才暴露
+          # （2026-12-11 的 Unix no such table 就是这样潜伏了两天）。
+          # 时长由「分支推送轻量模式」兜住：Windows / macOS 腿在分支上只做编译级验证，
+          # 三腿全量留给 PR 与发版 tag。
+
+          # 分支新建、tag 首次推送与人工触发时没有可比较的基线，按有代码改动处理
+          if [ -z "${BASE_SHA}" ] || [ "${BASE_SHA}" = "0000000000000000000000000000000000000000" ]; then
+            echo "no base commit, running full matrix"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "base commit not fetched, running full matrix"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "${BASE_SHA}" "${HEAD_SHA}")
+          printf '%s\n' "$changed"
+
+          # 只有 docs/ 与根级社区文档算纯文档改动；其余任何路径都跑完整矩阵
+          code_paths=$(printf '%s\n' "$changed" |
+            grep -vE '^(docs/|(README|AGENTS|CHANGELOG|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$)' || true)
+
+          if [ -n "${code_paths}" ]; then
+            echo "code change detected"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "documentation-only change, skipping matrix"
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  docs:
+    name: Docs & Architecture
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 文档链接与术语门禁
+        run: python3 tools/check-docs.py
+
+      - name: 架构与代码边界门禁
+        run: python3 tools/check-architecture.py
+  # 轻量门禁：master 直推时唯一的编译侧检查，不跑三端矩阵（约 2-3 分钟）。
+  quick:
+    name: Quick Gate
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # 空白与冲突痕迹检查以 HEAD^ 为基线，浅克隆下没有父提交。
+          fetch-depth: 2
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: 空白与冲突痕迹检查
+        shell: bash
+        run: |
+          base=$(git rev-parse --verify --quiet HEAD^ || git rev-parse HEAD)
+          git diff --check "$base" HEAD
+
+      - name: 格式检查
+        run: cargo fmt --all --check
+
+      - name: 编译期 lint 豁免检查
+        run: python3 tools/check-lint-allows.py
+
+  frontend:
+    name: Frontend
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 准备 Node 环境
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          # 缓存 npm 下载目录：`npm ci` 严格按锁文件还原，命中缓存时只剩本地链接。
+          cache: npm
+          cache-dependency-path: |
+            crates/yino-desktop/ui/package-lock.json
+            crates/yino-mobile/ui/package-lock.json
+
+      - name: 前端构建 (yino-desktop UI 与 yino-mobile UI)
+        run: |
+          npm --prefix crates/yino-desktop/ui ci
+          npm --prefix crates/yino-desktop/ui run build
+          npm --prefix crates/yino-mobile/ui ci
+          npm --prefix crates/yino-mobile/ui run build
+
+      - name: 校验 UI 契约门禁
+        run: python3 tools/check-ui-contract.py
+
+      # 版本三处同源：Cargo workspace / 移动端 Tauri 配置 / Android versionCode。
+      - name: 校验版本一致性
+        run: python3 tools/check-versions.py
+
+      # 风格检查与前端单测必须在这里真跑：只构建不检查等于把 lint 与断言留给本地。
+      - name: 前端风格检查与单测
+        run: |
+          npm --prefix crates/yino-desktop/ui run lint
+          npm --prefix crates/yino-desktop/ui test
+          npm --prefix crates/yino-mobile/ui run lint
+          npm --prefix crates/yino-mobile/ui test
+
+  check:
+    name: Check (${{ matrix.os }})
+    needs: [changes, docs]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # os 是分支保护比对的必需检查名，必须保持不变；runner 才是真实镜像。
+          # timeout 按腿给：Rust 全量编译 + 测试在 Windows / macOS 上明显更慢，
+          # 首次无缓存时实测会撞满 45 分钟（ubuntu 约 41 分钟跑完 24 步）。
+          - os: ubuntu-latest
+            runner: ubuntu-24.04
+            python: python3
+            timeout: 60
+            # Linux 腿跑全量；另外两条腿只跑含平台条件编译的 crate（见下方单元测试注释）。
+            test_scope: --workspace
+          - os: windows-latest
+            runner: windows-2022
+            python: python
+            timeout: 90
+            test_scope: >-
+              -p yino-cli -p yino-agent-runtime -p yino-process -p yino-desktop
+              -p yino-tui-runtime -p yino-daemon -p yino-mobile -p yino-shell-assoc
+              -p yino-launcher -p yino-session -p yino-apply -p yino-config
+              -p yino-output-filter -p yino-tunnel-host -p yino-webview2-failure
+          - os: macos-latest
+            runner: macos-15-intel
+            python: python3
+            timeout: 90
+            test_scope: >-
+              -p yino-cli -p yino-agent-runtime -p yino-process -p yino-desktop
+              -p yino-tui-runtime -p yino-daemon -p yino-mobile -p yino-shell-assoc
+              -p yino-launcher -p yino-session -p yino-apply -p yino-config
+              -p yino-output-filter -p yino-tunnel-host -p yino-webview2-failure
+    runs-on: ${{ matrix.runner }}
+    # 单腿墙钟上限：卡死的用例或交互式进程不该长期占用 runner。
+    # 数值来自实测：ubuntu 41 分钟通过；windows/macos 无缓存时 45 分钟不够，
+    # 会被平台直接掐断并记为 cancelled（看起来像取消，其实是超时）。
+    timeout-minutes: ${{ matrix.timeout }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # 空白与冲突痕迹检查以 HEAD^ 为基线，浅克隆（默认 depth 1）下没有父母提交。
+          fetch-depth: 2
+
+      # 纯文档改动不进入构建矩阵。这里刻意不用 job 级 if 跳过整个作业：
+      # 被跳过的必需检查不会上报 success，分支保护会卡住合并。
+      - name: 文档改动跳过构建矩阵
+        if: needs.changes.outputs.code != 'true'
+        run: echo "documentation-only change, build matrix skipped"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.changes.outputs.code == 'true'
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.code == 'true'
+        with:
+          shared-key: cargo-${{ matrix.os }}
+          cache-targets: true
+          # 只让 master 写缓存：PR 只读同一份，避免每次 PR 都覆盖导致互相抖动与提前淘汰。
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      # apt 依赖（webkit / rsvg / dbus 等）每次重装约 30s，按包列表缓存后命中即只做本地安装。
+      - name: 安装 Linux 系统依赖 (Tauri 2 与系统凭据库)
+        if: needs.changes.outputs.code == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          # libdbus-1-dev 是桌面端 Linux 凭据库（Secret Service）的构建依赖。
+          # libappindicator3-dev 在 Ubuntu 24.04 已改名为 libayatana-appindicator3-dev，
+          # 两个名字依次尝试，避免包名漂移把整步安装拖挂。
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libdbus-1-dev
+          sudo apt-get install -y libayatana-appindicator3-dev ||
+            sudo apt-get install -y libappindicator3-dev
+
+      # `tauri::generate_context!()` 在编译期要求 build.frontendDist（ui/dist）存在，否则直接 panic。
+      # 真实前端产物由 Frontend job 构建与校验；这里只放一个占位目录，让 yino-desktop 能过编译、clippy 与 test。
+      # 少了这一步，把前端拆出矩阵后三条腿都会以 "ui/dist this path doesn't exist" 失败。
+      - name: 准备桌面端与移动端前端占位目录
+        if: needs.changes.outputs.code == 'true'
+        shell: bash
+        run: |
+          mkdir -p crates/yino-desktop/ui/dist crates/yino-mobile/ui/dist
+          printf '<!doctype html><title>ci placeholder</title>\n' > crates/yino-desktop/ui/dist/index.html
+          printf '<!doctype html><title>ci placeholder</title>\n' > crates/yino-mobile/ui/dist/index.html
+
+      # 性能契约：与基线比较，回退即失败；尚未人工测量的项在 CI 里放行并逐项列出。
+      - name: 性能契约门禁
+        if: needs.changes.outputs.code == 'true'
+        run: ${{ matrix.python }} tools/check-perf.py --allow-incomplete
+
+      - name: 格式检查
+        if: needs.changes.outputs.code == 'true'
+        run: cargo fmt --all --check
+
+      # 空白与冲突痕迹检查：只看本次推送范围，历史上已入库的行不再翻旧账。
+      - name: 空白与冲突痕迹检查
+        if: needs.changes.outputs.code == 'true'
+        shell: bash
+        run: |
+          # 浅克隆或根提交时 HEAD^ 不存在；git rev-parse 会把未解析的参数原样回显到 stdout，
+          # 于是 $(...) 会捕获到两行，后续 diff 直接 fatal。--verify --quiet 让失败时输出为空。
+          base=$(git rev-parse --verify --quiet HEAD^ || git rev-parse HEAD)
+          git diff --check "$base" HEAD
+
+      - name: 编译期 lint 豁免检查
+        if: needs.changes.outputs.code == 'true'
+        run: ${{ matrix.python }} tools/check-lint-allows.py
+
+      # 依赖解析锁在 Cargo.lock：CI 不做实时重新解析，避免上游新版本发布
+      # 在无代码改动时把已绿的 master 变成红。升级依赖走 dependabot/显式 PR。
+      #
+      # 不单跑 `cargo check`：clippy 内部就是「用 clippy-driver 跑一遍 check + 叠加 lint」。
+      # 两者产物因编译器不同无法复用——实测 check 花 137s 跑完后，紧接着 clippy 仍要完整
+      # 131s，说明 check 那一轮完全没有被后续复用。删掉它是纯收益（本机 137s，CI 单腿
+      # 约 5-10 分钟），且检查覆盖不减少（clippy 是严格超集）。
+      #
+      # clippy 的 lint 结论与 OS 关系很小，真正平台相关的是 cfg 分支；ubuntu 与 windows
+      # 已覆盖 cfg(unix) 与 cfg(windows) 两侧。macOS 腿不跑 clippy，省下最贵那腿的 lint 时间；
+      # 它仍靠 test 的编译阶段获得类型检查，且 Linux 腿的全量 clippy 已覆盖全部 crate。
+      - name: Clippy 静态分析
+        if: needs.changes.outputs.code == 'true' && runner.os != 'macOS'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      # Windows / macOS 只跑「含平台条件编译」的 crate（见上方 test_scope）。
+      # 依据：这 15 个 crate 的源码里出现 cfg(windows)/cfg(unix)/cfg(target_os)；
+      # 其余 28 个没有平台分支，在 Linux 腿已完整覆盖，重复跑不产生额外信息。
+      # 依赖的 lib 仍会因 doctor / smoke 被编译，省下的是这些 crate 测试目标的编译与执行。
+      - name: 单元测试
+        if: needs.changes.outputs.code == 'true' && (github.ref_type == 'tag' || github.event_name == 'pull_request' || runner.os == 'Linux')
+        run: cargo test --locked ${{ matrix.test_scope }}
+
+      # 分支推送时另两条腿只做编译级验证：类型与 cfg 分支错误当场可见，
+      # 平台的运行时差异留给 tag / PR 的全量三腿。
+      - name: 编译验证（分支推送）
+        if: needs.changes.outputs.code == 'true' && github.ref_type != 'tag' && github.event_name != 'pull_request' && runner.os != 'Linux'
+        run: cargo test --locked --no-run ${{ matrix.test_scope }}
+
+      # release 全量编译（43 crate + tauri）是整条腿最贵的一步。发行包结构在各平台一致，
+      # 没必要在 3 条腿各跑一次 release；Windows/macOS 只用 debug 产物验证运行时。
+      - name: CLI release smoke
+        if: needs.changes.outputs.code == 'true' && runner.os == 'Linux'
+        run: ${{ matrix.python }} tools/smoke-cli-package.py
+
+      - name: Daemon 与 doctor smoke
+        if: needs.changes.outputs.code == 'true' && (github.ref_type == 'tag' || github.event_name == 'pull_request' || runner.os == 'Linux')
+        run: cargo run -p yino-cli -- doctor --check runtime
+
+      - name: TUI three-region smoke
+        if: needs.changes.outputs.code == 'true' && (github.ref_type == 'tag' || github.event_name == 'pull_request' || runner.os == 'Linux')
+        run: ${{ matrix.python }} tools/smoke-tui.py
+
+  mobile:
+    name: Mobile Android Check
+    needs: [changes, docs]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # 宿主端单测会编译 tauri 的桌面依赖（glib/webkit），缺系统库时 glib-sys 直接构建失败；
+      # 与 check 矩阵同口径安装 Tauri 2 的 Linux 依赖，避免同一份依赖在两处各写一套版本口径。
+      - name: 安装 Linux 系统依赖 (Tauri 2 宿主构建)
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libdbus-1-dev
+          sudo apt-get install -y libayatana-appindicator3-dev ||
+            sudo apt-get install -y libappindicator3-dev
+
+      # rust-toolchain.toml 把工具链钉在 1.98.1；上面 action 装的是 stable 的 target，
+      # 仓库内 cargo 仍走 1.98.1，缺 std 会报 E0463。这里按仓库工具链补装一次。
+      - name: 为固定工具链补齐 Android target
+        shell: bash
+        run: rustup target add aarch64-linux-android
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cargo-android
+          cache-targets: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: 准备移动端前端占位目录
+        shell: bash
+        run: |
+          mkdir -p crates/yino-mobile/ui/dist
+          printf '<!doctype html><title>ci placeholder</title>\n' > crates/yino-mobile/ui/dist/index.html
+
+      - name: 校验 Android 交叉编译与移动核心单测
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "${NDK_HOME}" ]; then
+            echo "Android NDK not found on runner" >&2
+            exit 1
+          fi
+          TOOLCHAIN_BIN="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="${TOOLCHAIN_BIN}/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="${TOOLCHAIN_BIN}/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${TOOLCHAIN_BIN}/aarch64-linux-android26-clang"
+          cargo check --locked -p yino-mobile --target aarch64-linux-android --lib
+          cargo test --locked -p yino-client-core -p yino-mobile
+
+  # APK 构建验证。只在 tag 与人工触发时跑：
+  # 首次要装 SDK/NDK 再编 Rust 依赖，二十分钟起步，每次提交都等它会把 PR 反馈周期拖垮；
+  # 而发版 tag 上它又是必要门禁——产不出 APK 的提交不该被发布。
+  android_apk:
+    name: Android APK Build
+    needs: [changes, mobile]
+    if: needs.changes.outputs.code == 'true' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 准备 Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?runner 未预装 Android SDK（ANDROID_HOME 为空）}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: 安装 NDK 与构建工具
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "ndk;27.2.12479018" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: 为固定工具链补齐 Android target
+        shell: bash
+        run: rustup target add aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cargo-android-apk
+          cache-targets: true
+
+      - name: 安装 cargo-tauri 与 cargo-ndk
+        shell: bash
+        run: |
+          cargo install tauri-cli --version "^2" --locked
+          cargo install cargo-ndk --locked
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 构建移动端前端
+        shell: bash
+        run: |
+          npm --prefix crates/yino-mobile/ui ci
+          npm --prefix crates/yino-mobile/ui run build
+
+      # release 构建强制签名：缺任何一项密钥直接失败（与 release.yml 同口径，绝不产出 unsigned 包）。
+      - name: 恢复签名密钥
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::缺少签名密钥 ${name}，拒绝产出无法安装的 unsigned APK"
+              missing=1
+            fi
+          done
+          if [ "${missing}" -ne 0 ]; then
+            exit 1
+          fi
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/yino-release.jks"
+
+      # runner 出口 IP 会被 Maven Central 429 限流，且 buildSrc/pluginManagement 的仓库列表各自独立，
+      # 逐处加镜像覆盖不全；用 Gradle init script 统一改写仓库 URL（详见脚本内注释）。
+      - name: 安装 Gradle 镜像 init script
+        shell: bash
+        run: |
+          set -euo pipefail
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "${GRADLE_HOME_DIR}/init.d"
+          cp tools/gradle/ci-mirrors.init.gradle "${GRADLE_HOME_DIR}/init.d/ci-mirrors.gradle"
+
+      - name: 构建 release APK（aarch64）
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/yino-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd crates/yino-mobile
+          # Maven Central / plugins.gradle.org 偶发 429 限流：最多重试 3 次，退避后再构建。
+          for attempt in 1 2 3; do
+            if cargo tauri android build --apk --target aarch64 \
+              --config '{"build":{"beforeBuildCommand":""}}'; then
+              exit 0
+            fi
+            echo "APK 构建第 ${attempt} 次失败，退避 ${attempt}x20s 后重试" >&2
+            sleep $((attempt * 20))
+          done
+          echo "APK 构建连续 3 次失败" >&2
+          exit 1
+
+      - name: 收集并校验 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find crates/yino-mobile/gen/android/app/build/outputs/apk -name '*.apk' -exec cp -f {} dist/ \;
+          ls -l dist
+          sha256sum dist/*.apk > dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/
+          retention-days: 3

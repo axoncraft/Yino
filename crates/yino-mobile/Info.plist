@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Yino</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>taobao</string>
+		<string>tmall</string>
+		<string>tbopen</string>
+		<string>openapp.jdmobile</string>
+		<string>weixin</string>
+		<string>alipays</string>
+		<string>pinduoduo</string>
+		<string>dingtalk</string>
+		<string>qq</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Yino 需要访问局域网，以发现并直连您电脑上运行的 Yino 网关服务。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Yino 仅在您开启地理位置开关后，于发送消息时获取当前街道级位置作为对话环境上下文。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<false/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

@@ -1,0 +1,44 @@
+[package]
+name = "yino-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Yino Mobile Client Shell (Android & iOS/iPadOS)"
+keywords = ["mobile", "android", "ios", "tauri", "ai"]
+categories = ["development-tools"]
+
+[lib]
+name = "yino_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+yino-client-core = { path = "../yino-client-core" }
+yino-proxy = { path = "../yino-proxy", features = ["ureq"] }
+yino-rustls-provider = { path = "../yino-rustls-provider" }
+base64 = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tauri = { version = "2.12.1", features = ["custom-protocol"] }
+tauri-plugin-opener = "2.7.0"
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "net", "time", "sync", "macros"] }
+ureq = { workspace = true }
+url = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22", default-features = false }
+rustls-platform-verifier = "0.7"
+
+[build-dependencies]
+tauri-build = { version = "2.7.1" }
+
+[lints]
+# Android 启动期的 JVM TLS 验证器注册必须跨 JNI 句柄移交原始指针，且 `#[tauri::mobile_entry_point]`
+# 在静态入口展开属性宏，与工作区其余 FFI 边界 crate 同口径放开 `unsafe_code`；业务与协议仍留在
+# `unsafe_code = "forbid"` 的 `yino-client-core`。
+[lints.rust]
+unsafe_code = "allow"
+missing_docs = "warn"

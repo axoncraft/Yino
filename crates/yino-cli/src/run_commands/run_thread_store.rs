@@ -1,0 +1,675 @@
+//! `yino run` 到统一 Thread 事件流的镜像。
+
+use std::path::Path;
+use std::time::Instant;
+
+#[cfg(test)]
+use yino_session::Thread;
+use yino_session::{
+    AppendTurnCommand, FailTurnCommand, InterruptTurnCommand, JsonlThreadEventStore,
+    RepairOpenTurnsCommand, StartEmptyThreadCommand, StartThreadCommand, StartTurnCommand,
+    ThreadDetail, ThreadService, ThreadSettings, ThreadSource, Turn, TurnRepairOutcome, TurnStatus,
+};
+
+use super::{
+    run_session_store::{RunSessionRecord, resolved_yino_root},
+    run_thread_history::{history_items_from_record, record_has_unsettled_tool_call},
+};
+#[path = "run_thread_model_history.rs"]
+mod model_history;
+pub(super) use model_history::{missing_projection_empty_compaction, thread_model_history_json};
+#[path = "run_thread_mirror_turn.rs"]
+mod mirror_turn;
+pub(super) use mirror_turn::mirror_existing_turn;
+#[path = "run_thread_resume_repair.rs"]
+mod resume_repair;
+use resume_repair::number_unnumbered_turns;
+
+/// 恢复会话所需的事实：全部来自 thread 文件的 settings 与最近一轮 turn metadata。
+///
+/// 目标态下模型可见历史只有一份：`data/sessions/threads/*.jsonl`。恢复时先定位
+/// thread，再从它的 settings 与最近一轮 metadata 还原 provider、模型、cwd 与父会话，
+/// 不再从第二个数据库副本反推。
+///
+/// 模型与思考强度只服务「会话仍在运行」这一种情形：沿用最近一轮的选择，不读第一轮
+/// 写死的 settings，也不做旧轮次的兼容推断；最近一轮已收口或没有记录时，调用方落回
+/// 配置项。
+#[derive(Debug, Clone)]
+pub(super) struct ResumedSessionFacts {
+    /// 这段对话所属的运行窗口（Thread 线程标识）。
+    pub(super) thread_id: String,
+    pub(super) parent_session_id: Option<String>,
+    pub(super) cwd: Option<String>,
+    /// 最近一轮是否仍在运行；只有运行中才沿用上一轮的模型与强度。
+    pub(super) running: bool,
+    /// 最近一轮用户选中的模型名称（路由键），不是上游 id。
+    pub(super) model_name: Option<String>,
+    /// 最近一轮使用的思考强度。
+    pub(super) reasoning_effort: Option<String>,
+}
+
+impl ResumedSessionFacts {
+    fn from_detail(detail: &ThreadDetail) -> Self {
+        let latest = detail.turns.last();
+        // 「仍在运行」只看最近一轮的状态：它已收口就说明这一段对话结束了，新的一轮
+        // 该按配置走，而不是继承一段已经结束的对话的选择。
+        let running = latest.is_some_and(|turn| turn.status == TurnStatus::Active);
+        // 只读最近一轮的 metadata：旧轮次缺字段时宁可落回配置，也不回溯历史推断。
+        let metadata = latest.and_then(|turn| turn_metadata(&turn.token_usage_json));
+        Self {
+            thread_id: detail.thread.thread_id.clone(),
+            parent_session_id: detail.thread.parent_thread_id.clone(),
+            cwd: Some(detail.thread.settings.cwd.clone()).filter(|cwd| !cwd.trim().is_empty()),
+            running,
+            model_name: metadata
+                .as_ref()
+                .and_then(|metadata| metadata.model_name.clone()),
+            reasoning_effort: metadata.and_then(|metadata| metadata.reasoning_effort),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct PreparedRunSession {
+    pub(super) facts: ResumedSessionFacts,
+    pub(super) model_history_json: String,
+}
+
+pub(super) fn thread_event_sequence_snapshot(root: &Path, thread_id: &str) -> Result<u64, String> {
+    let activation = yino_session::ThreadEventStore::read_thread_activation(
+        &JsonlThreadEventStore,
+        root,
+        thread_id,
+    )?;
+    Ok(activation.next_sequence.saturating_sub(1))
+}
+
+#[path = "run_thread_compaction_projection.rs"]
+mod compaction_projection;
+#[cfg(test)]
+pub(super) use compaction_projection::install_active_compaction_projection;
+pub(super) use compaction_projection::{
+    PreparedActiveCompaction, install_compaction_from_detail, install_pinned_active_compaction,
+    install_prepared_active_compaction, prepare_active_compaction_projection,
+};
+
+#[path = "run_thread_queries.rs"]
+mod queries;
+pub(crate) use queries::{
+    LatestTurnFacts, RecentTurnFact, ThreadTurnMetadata, latest_turn_facts_at_root,
+    latest_turn_record_from_detail, latest_turn_usage_tokens_at_root, patch_turn_artifacts,
+    previous_reflection_notice, recent_turn_facts, thread_turn_metadata_from_record, turn_record,
+    turn_record_by_sequence, turn_sequence,
+};
+
+/// Thread mirror 中单个工具回执摘要的字符上限。
+const THREAD_TOOL_RECEIPT_SUMMARY_CHARS: usize = 512;
+
+fn bounded_mirror_text(value: &str) -> String {
+    let single_line = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = single_line.trim();
+    if trimmed.chars().count() <= THREAD_TOOL_RECEIPT_SUMMARY_CHARS {
+        return trimmed.to_owned();
+    }
+    let mut summary = trimmed
+        .chars()
+        .take(THREAD_TOOL_RECEIPT_SUMMARY_CHARS)
+        .collect::<String>();
+    summary.push_str("...");
+    summary
+}
+
+pub(super) fn tool_receipt_mirror(
+    record_receipt: &super::run_execution::RunToolReceipt,
+) -> serde_json::Value {
+    let archive_ref = record_receipt
+        .output_ref
+        .as_ref()
+        .and_then(|output_ref| output_ref.archive_ref.as_ref())
+        .map(|archive_ref| archive_ref.relative_path.clone());
+    serde_json::json!({
+        "callId": record_receipt.tool_call_id,
+        "providerCallId": record_receipt.provider_call_id,
+        "toolName": record_receipt.tool_name,
+        "status": record_receipt.status,
+        "summary": bounded_mirror_text(&record_receipt.summary),
+        "archiveRef": archive_ref,
+    })
+}
+
+/// 将一次完成的 run 写入统一 Thread 事件流。
+///
+/// 采样覆盖整次收口（读整份 thread + 增量落盘）：这是每轮固定发生的 O(语料) 成本，
+/// 长会话是否越用越慢就看这条曲线。返回本轮在 thread 里的轮序：它由收口路径算出，
+/// 随侧车一起落地，读侧因此不必再为了一个标量去读尾窗。
+pub(super) fn mirror_session_to_thread(
+    config_path: &Path,
+    record: &RunSessionRecord,
+) -> Result<Option<u64>, String> {
+    let started = Instant::now();
+    let thread_id = record.thread_id.clone();
+    let result = mirror_session_to_thread_inner(config_path, record);
+    // 侧车与 thread 记录同一次收口落地：读侧因此不必为了三个标量再读大记录。
+    if let Ok(sequence) = &result {
+        super::run_thread_facts::record_turn_facts(config_path, record, *sequence);
+    }
+    if result.is_ok() {
+        let archive_refs = record
+            .local_images
+            .iter()
+            .filter_map(|image| image.archive_ref.as_deref())
+            .chain(
+                record
+                    .local_files
+                    .iter()
+                    .filter_map(|file| file.archive_ref.as_deref()),
+            )
+            .collect::<Vec<_>>();
+        crate::attachment_refs::record_turn(&record.session_id, &record.thread_id, &archive_refs);
+    }
+    if let Ok(root) = resolved_yino_root(config_path) {
+        crate::runtime_thread_io_metrics::record(
+            &root,
+            crate::runtime_thread_io_metrics::OPERATION_MIRROR_TERMINAL,
+            &thread_id,
+            started,
+            result.is_ok(),
+        );
+    }
+    result
+}
+
+fn mirror_session_to_thread_inner(
+    config_path: &Path,
+    record: &RunSessionRecord,
+) -> Result<Option<u64>, String> {
+    let root = resolved_yino_root(config_path)?;
+    let service = ThreadService::new(JsonlThreadEventStore);
+    let turn = turn_from_record(record, 0)?;
+    // 「不存在」与「读不出来」必须分开：尾行撕裂、分片被重写临时挪走、文件被占用都是
+    // 后者。把后者当成前者会追加新的 `ThreadStarted`，投影随即重置、历史无声清零。
+    match service.read_thread_optional(&root, &record.thread_id) {
+        Ok(Some(detail)) => {
+            mirror_existing_turn(&service, &root, &record.thread_id, &detail, turn, record)
+        }
+        Ok(None) if turn.status == TurnStatus::Active => {
+            service.start_empty_thread(
+                &root,
+                StartEmptyThreadCommand {
+                    thread_id: record.thread_id.clone(),
+                    session_root_id: record.thread_id.clone(),
+                    parent_thread_id: record.parent_thread_id.clone(),
+                    forked_from_thread_id: None,
+                    source: ThreadSource::CliRun,
+                    ephemeral: false,
+                    settings: settings_from_record(record),
+                    created_at_ms: record.created_at_ms,
+                },
+            )?;
+            service
+                .start_turn(
+                    &root,
+                    StartTurnCommand {
+                        thread_id: record.thread_id.clone(),
+                        recorded_at_ms: record.created_at_ms,
+                        turn,
+                    },
+                )
+                .map(|()| None)
+        }
+        Ok(None) => mirror_turn::mirror_new_thread_completed_turn(
+            &service,
+            &root,
+            record,
+            turn,
+            settings_from_record(record),
+        ),
+        // 读不出来不是「不存在」：向上报，由调用方重试，绝不重置已有历史。
+        Err(error) => Err(error),
+    }
+}
+
+/// 在 provider child turn 发起前创建真实 active Thread/Turn。
+pub(super) fn mirror_session_started(
+    config_path: &Path,
+    record: &RunSessionRecord,
+) -> Result<Option<u64>, String> {
+    let root = resolved_yino_root(config_path)?;
+    let service = ThreadService::new(JsonlThreadEventStore);
+    let turn_id = turn_from_record(record, 0)?.turn_id;
+
+    let activation = service.read_thread_activation(&root, &record.thread_id)?;
+    let mut repaired_detail: Option<ThreadDetail> = None;
+    if activation.exists {
+        // 崩溃重启续跑：同一 turn 已存在就复用，并先把它改回 Active（否则完成写不进终态）。
+        let reused = activation.active_turn_id.as_deref() == Some(turn_id.as_str())
+            || activation.last_turn_id.as_deref() == Some(turn_id.as_str());
+        if reused {
+            // 崩溃续跑复用同一 turn_id：新进程的 provider 轮号从 1 重新起算，
+            // 必须接在既有历史的最大轮号之后，否则新旧批次撞号（换窗断点、
+            // 工具批次索引都会把新批次误判成旧批次）。
+            let next_provider_turn_epoch = service
+                .read_thread(&root, &record.thread_id)?
+                .turns
+                .iter()
+                .find(|turn| turn.turn_id == turn_id)
+                .and_then(|turn| {
+                    turn.history_items
+                        .iter()
+                        .filter_map(|item| item.provider_turn_id())
+                        .max()
+                })
+                .map(|max| max.saturating_add(1));
+            service.reopen_turn(&root, &record.thread_id, &turn_id, record.created_at_ms)?;
+            return Ok(next_provider_turn_epoch);
+        }
+        // 崩溃恢复：上一进程若在 turn 中途被强杀，Thread 会遗留永不收口的 active turn。
+        // 该 turn 已不可能再完成，必须先收口，否则同一会话的新 turn 会被永久拒绝。
+        //
+        // 收口的是**全部**残留而不是尾部一条：只修尾部时，历史上更早留下的 Active 会
+        // 一直占着激活槽，而 `start_turn` 只看「有没有 active」，会话就此永久卡死。
+        //
+        // 走修复入口而不是 interrupt_turn：前者会把崩溃时半截的工具调用
+        // 一并补成「结果未知」的回执，历史因此平衡；后者只写终态，工具调用仍然悬空。
+        // 收口失败只告警：修不好历史不该顺带炸掉这一轮。
+        if activation.active_turn_id.is_some() {
+            match service.repair_open_turns_with_detail(
+                &root,
+                RepairOpenTurnsCommand {
+                    thread_id: record.thread_id.clone(),
+                    recorded_at_ms: record.created_at_ms,
+                },
+            ) {
+                Ok((
+                    TurnRepairOutcome::Repaired {
+                        turn_ids,
+                        synthetic_results,
+                    },
+                    detail,
+                )) => {
+                    yino_logger::warning(&format!(
+                        "Thread {} 遗留轮次 {} 已收口，补合成工具结果 {synthetic_results} 条",
+                        record.thread_id,
+                        turn_ids.join(", ")
+                    ));
+                    repaired_detail = detail;
+                }
+                Ok((TurnRepairOutcome::Balanced, detail)) => repaired_detail = detail,
+                Err(error) => yino_logger::warning(&format!(
+                    "Thread {} 遗留轮次收口失败，仍尝试开始新轮：{error}",
+                    record.thread_id
+                )),
+            }
+        }
+    } else {
+        service.start_empty_thread(
+            &root,
+            StartEmptyThreadCommand {
+                thread_id: record.thread_id.clone(),
+                session_root_id: record.thread_id.clone(),
+                parent_thread_id: record.parent_thread_id.clone(),
+                forked_from_thread_id: None,
+                source: ThreadSource::CliRun,
+                ephemeral: false,
+                settings: settings_from_record(record),
+                created_at_ms: record.created_at_ms,
+            },
+        )?;
+    }
+
+    /*
+     * 起跑定序：此刻 thread 里所有轮次都已定稿，max+1 就是本轮的真实轮序。
+     *
+     * 旧实现把序号硬写成 0，每轮起跑都与 Turn 0 撞号：换窗只能预测「收口后会不会拿到
+     * max+1」，一旦该轮被中断，边界就悬空；恢复时按它过滤会清空历史或重放巨型旧轮，
+     * 窗口交接随之错乱。序号从写入那一刻就该是事实。
+     */
+    let detail = match repaired_detail {
+        Some(detail) => detail,
+        None => service
+            .read_thread(&root, &record.thread_id)
+            .map_err(|error| format!("起跑前读取 Thread 失败：{error}"))?,
+    };
+    let sequence = mirror_turn::next_sequence(&detail, None);
+    let mut turn = turn_from_record(record, sequence)?;
+    turn.status = TurnStatus::Active;
+    turn.completed_at_ms = None;
+    turn.interrupted_at_ms = None;
+    service.start_turn(
+        &root,
+        StartTurnCommand {
+            thread_id: record.thread_id.clone(),
+            recorded_at_ms: record.created_at_ms,
+            turn,
+        },
+    )?;
+    Ok(None)
+}
+
+/// 计算仍需要落盘的历史 item：身份是 `(类别, part_id)`，与投影侧 upsert 口径一致。
+///
+/// 增量落盘不能按位置切片：item 的生成顺序不是「只追加尾部」（工具回执插在调用之间、
+/// reasoning 排在最后），切片会把回执错插到历史里并丢掉已有调用的结果。
+///
+/// 内容比较用 [`yino_session::ThreadHistoryItem::same_payload`]，明确忽略 `sequence`：
+/// 写侧每步按当前输出顺序从 0 重排，插入一条工具结果会让后面所有已有 item 的序号
+/// 整体位移，内容却没变；把序号位移当变更会让每步全量重写整轮历史。
+pub(super) fn pending_turn_items(
+    existing: &[yino_session::ThreadHistoryItem],
+    projected: &[yino_session::ThreadHistoryItem],
+) -> Vec<yino_session::ThreadHistoryItem> {
+    projected
+        .iter()
+        .filter(|item| {
+            !existing
+                .iter()
+                .any(|current| current.identity() == item.identity() && current.same_payload(item))
+        })
+        .cloned()
+        .collect()
+}
+
+/// 将 provider child turn 收口到 Thread 终态。
+pub(super) fn mirror_session_terminal(
+    config_path: &Path,
+    session_id: &str,
+    status: &str,
+    failure: Option<&yino_domain::RuntimeFailure>,
+) -> Result<(), String> {
+    let root = resolved_yino_root(config_path)?;
+    let service = ThreadService::new(JsonlThreadEventStore);
+    let detail = service.read_thread(&root, session_id)?;
+    let Some(turn) = detail
+        .turns
+        .iter()
+        .rev()
+        .find(|turn| turn.status == TurnStatus::Active)
+    else {
+        return Ok(());
+    };
+    if status == "interrupted" {
+        service.interrupt_turn(
+            &root,
+            InterruptTurnCommand {
+                thread_id: session_id.to_owned(),
+                turn_id: turn.turn_id.clone(),
+                recorded_at_ms: super::run_execution::now_ms(),
+            },
+        )
+    } else {
+        let failure = failure.ok_or_else(|| "失败终态缺少 RuntimeFailure".to_owned())?;
+        service.fail_turn(
+            &root,
+            FailTurnCommand {
+                thread_id: session_id.to_owned(),
+                turn_id: turn.turn_id.clone(),
+                failure: failure.clone(),
+                recorded_at_ms: failure.timestamp,
+            },
+        )
+    }
+}
+
+/// 从 SQLite SSOT 恢复一段运行窗口的上下文。
+/// 一次完成恢复目标定位、SQLite turn 读取与模型历史装配。
+///
+/// 入参是本轮运行窗口（`sessions.current_run_id`）：窗口与会话的对应关系由标识解析给出，
+/// 这里只按窗口读 Thread 事件流。
+pub(super) fn prepare_run_session(
+    config_path: &Path,
+    identities: &super::RunIdentities,
+) -> Result<Option<PreparedRunSession>, String> {
+    let started = Instant::now();
+    let thread_id = identities.run_session_id.clone();
+    let result = prepare_run_session_inner(config_path, identities);
+    if let Ok(root) = resolved_yino_root(config_path) {
+        crate::runtime_thread_io_metrics::record(
+            &root,
+            crate::runtime_thread_io_metrics::OPERATION_PREPARE_RUN,
+            &thread_id,
+            started,
+            result.is_ok(),
+        );
+    }
+    result
+}
+
+fn prepare_run_session_inner(
+    config_path: &Path,
+    identities: &super::RunIdentities,
+) -> Result<Option<PreparedRunSession>, String> {
+    let run_session_id = identities.run_session_id.as_str();
+    let root = resolved_yino_root(config_path)?;
+    let service = ThreadService::new(JsonlThreadEventStore);
+    // 「不存在」与「读不出来」必须分开：前者如实返回没有可恢复会话，后者是数据损坏，
+    // 静默当成空会话会让用户先看到失忆、再在起跑时才看到报错。
+    if JsonlThreadEventStore::thread_shard_paths(&root, run_session_id)?.is_empty() {
+        // 分片一个不剩但目录里还留着重写临时文件：这是崩溃现场，必须报错而不是空历史开跑。
+        if JsonlThreadEventStore::thread_has_unfinished_write(&root, run_session_id) {
+            return Err(format!(
+                "会话 {run_session_id} 的事件文件不完整（存在未完成重写），拒绝以空历史恢复"
+            ));
+        }
+        return Ok(None);
+    }
+    // 崩溃遗留的 active turn 必须在装配模型历史之前收口：否则第一次 provider 请求会带着
+    // 「有 tool_calls 却没有 tool 结果」的悬空历史，必然被拒一次。
+    let mut detail = match repair_open_turn_before_restore(&service, &root, run_session_id)? {
+        Some(detail) => detail,
+        None => service
+            .read_thread(&root, run_session_id)
+            .map_err(|error| format!("会话历史读取失败：{run_session_id}，{error}"))?,
+    };
+    match number_unnumbered_turns(&service, &root, run_session_id, &detail) {
+        Ok(0) => {}
+        Ok(numbered) => {
+            yino_logger::warning(&format!(
+                "thread {run_session_id} 有 {numbered} 条未定序轮次已补号并收口；重读历史后再装配"
+            ));
+            detail = service
+                .read_thread(&root, run_session_id)
+                .map_err(|error| format!("补号后重读会话失败：{run_session_id}，{error}"))?;
+        }
+        Err(error) => yino_logger::warning(&format!(
+            "thread {run_session_id} 未定序轮次补号失败，按现有轮次继续恢复：{error}"
+        )),
+    }
+    // 投影在时直接按投影装配：不读 SessionNotes，避免给正常恢复增加 I/O 与新的失败面。
+    // 换窗后活动窗口投影缺失：不读归档分片、不装载任何旧轮次，直接按空历史开启当前窗口，
+    // 并在恢复时补写空窗口投影，使下一次恢复回到正常路径。
+    let mut recovered_projection = None;
+    let model_history_json = if detail.compacted_history.is_some() {
+        thread_model_history_json(&detail)?
+    } else if let Some(window_number) =
+        window_number_exceeds_first(config_path, &identities.session_id)?
+    {
+        yino_logger::warning(&format!(
+            "thread {run_session_id} 已转到窗口 #{window_number}，但缺少活动窗口投影；不读取归档分片，按空历史开启当前窗口并补写空窗口投影"
+        ));
+        recovered_projection = Some(missing_projection_empty_compaction(&detail));
+        "[]".to_owned()
+    } else {
+        thread_model_history_json(&detail)?
+    };
+    let facts = ResumedSessionFacts::from_detail(&detail);
+    crate::turn_execution_ledger::restore_thread_history(&identities.session_id, &detail);
+    if let Some(compaction) = recovered_projection {
+        let thread_id = identities.run_session_id.as_str();
+        let repair =
+            thread_event_sequence_snapshot(&root, thread_id).and_then(|expected_sequence| {
+                install_compaction_from_detail(
+                    &root,
+                    thread_id,
+                    expected_sequence,
+                    compaction,
+                    detail,
+                )
+            });
+        if let Err(error) = repair {
+            yino_logger::warning(&format!(
+                "thread {thread_id} 空窗口投影落盘失败，本轮按空历史继续、下次恢复重试：{error}"
+            ));
+        }
+    }
+    Ok(Some(PreparedRunSession {
+        facts,
+        model_history_json,
+    }))
+}
+
+/// 恢复前先把崩溃遗留的 active turn 全部收口：补合成工具结果并写终态。
+///
+/// 收口在装配历史之前执行，保证发往 provider 的第一条请求就已经是平衡历史；
+/// 收口失败只告警不阻断（历史照旧装配，用户至少能看见会话并自行处理）。
+fn repair_open_turn_before_restore(
+    service: &ThreadService<JsonlThreadEventStore>,
+    root: &Path,
+    thread_id: &str,
+) -> Result<Option<ThreadDetail>, String> {
+    match service.repair_open_turns_with_detail(
+        root,
+        RepairOpenTurnsCommand {
+            thread_id: thread_id.to_owned(),
+            recorded_at_ms: super::run_execution::now_ms(),
+        },
+    ) {
+        Ok((
+            TurnRepairOutcome::Repaired {
+                turn_ids,
+                synthetic_results,
+            },
+            detail,
+        )) => {
+            yino_logger::warning(&format!(
+                "Thread {thread_id} 崩溃遗留轮次 {} 已在恢复前收口，补合成工具结果 {synthetic_results} 条",
+                turn_ids.join(", ")
+            ));
+            Ok(detail)
+        }
+        Ok((TurnRepairOutcome::Balanced, detail)) => Ok(detail),
+        Err(error) => {
+            yino_logger::warning(&format!(
+                "Thread {thread_id} 崩溃遗留轮次收口失败，按现有历史继续恢复：{error}"
+            ));
+            Ok(None)
+        }
+    }
+}
+
+/// 换窗后的 thread 必须带活动窗口投影，否则恢复出来的历史会跨窗。
+///
+/// 入参是会话 ULID（`sessions.session_id`）：窗口身份与归档都落在 `sessions/<会话 ID>`
+/// 下，用运行窗口 `current_run_id` 去查只会得到空目录，判断恒为 false，保护形同不存在。
+/// 返回窗口号（仅当已经换过窗），供调用方在拒绝恢复时写出可核对的身份。
+fn window_number_exceeds_first(
+    config_path: &Path,
+    session_id: &str,
+) -> Result<Option<u64>, String> {
+    let session_dir = resolved_yino_root(config_path)?
+        .join("sessions")
+        .join(session_id);
+    Ok(
+        yino_agent_runtime::SessionNotes::load_from_session(&session_dir)
+            .map_err(|error| format!("读取窗口身份失败：{error:?}"))?
+            .map(|notes| notes.window_number)
+            .filter(|window_number| *window_number > 1),
+    )
+}
+
+/// thread 侧记录的最近一轮 metadata。
+pub(super) fn turn_metadata(token_usage_json: &Option<String>) -> Option<ThreadTurnMetadata> {
+    let raw = token_usage_json.as_deref()?;
+    serde_json::from_str::<ThreadTurnMetadata>(raw).ok()
+}
+
+#[cfg(test)]
+use yino_session::ThreadStatus;
+
+/// 测试夹具独立成文：主文件贴 700 行硬限，夹具不该占正文的行数。
+#[cfg(test)]
+#[path = "run_thread_store_test_support.rs"]
+mod test_support;
+#[cfg(test)]
+pub(super) use test_support::thread_detail_from_records;
+
+fn settings_from_record(record: &RunSessionRecord) -> ThreadSettings {
+    ThreadSettings {
+        cwd: record.cwd.clone().unwrap_or_default(),
+        provider: record.provider.clone(),
+        model: record.model.clone(),
+        selected_skill_name: record.selected_skill_name.clone(),
+    }
+}
+
+/// 失败收尾：基于已读到的 detail 写增量并落失败终态，不再回读整条 thread。
+///
+/// 调用方（`persist_failed_run`）只整读一次并把 detail 传进来；active turn 与待补 item
+/// 都从这份 detail 算出来，随后走带序号乐观校验的追加，冲突照旧拒绝。
+pub(super) fn mirror_failed_session_to_thread_with_detail(
+    config_path: &Path,
+    detail: &ThreadDetail,
+    record: &RunSessionRecord,
+    failure: &yino_domain::RuntimeFailure,
+) -> Result<(), String> {
+    let root = resolved_yino_root(config_path)?;
+    let service = ThreadService::new(JsonlThreadEventStore);
+    let active = detail
+        .turns
+        .iter()
+        .rev()
+        .find(|turn| turn.status == TurnStatus::Active)
+        .ok_or_else(|| "thread 没有可标记失败的 active turn".to_owned())?;
+    let failed_turn = turn_from_record(record, active.sequence)?;
+    // 与中途落盘同一口径：按身份 upsert 只补差量，绝不按位置切片。
+    let items = pending_turn_items(&active.history_items, &failed_turn.history_items);
+    service.fail_active_turn(
+        &root,
+        &record.thread_id,
+        &active.turn_id,
+        items,
+        failure.clone(),
+        failure.timestamp,
+    )
+}
+
+pub(super) fn turn_from_record(record: &RunSessionRecord, sequence: u64) -> Result<Turn, String> {
+    let metadata = queries::thread_turn_metadata_from_record(record);
+    let token_usage_json = Some(
+        serde_json::to_string(&metadata)
+            .map_err(|_| "thread turn metadata 序列化失败".to_owned())?,
+    );
+    let active = record.failure.is_none() && record_has_unsettled_tool_call(record);
+    let status = if record.failure.is_some() {
+        TurnStatus::Failed
+    } else if active {
+        TurnStatus::Active
+    } else {
+        TurnStatus::Completed
+    };
+    Ok(Turn {
+        turn_id: format!("{}-turn-{}", record.thread_id, record.assistant_part_id),
+        sequence,
+        status,
+        history_items: history_items_from_record(record, sequence),
+        token_usage_json,
+        started_at_ms: record.created_at_ms,
+        completed_at_ms: record
+            .failure
+            .as_ref()
+            .map(|failure| failure.timestamp)
+            .or_else(|| (!active).then_some(record.created_at_ms)),
+        interrupted_at_ms: None,
+        failure: record.failure.clone(),
+    })
+}
+
+fn read_thread_detail(config_path: &Path, session_id: &str) -> Option<ThreadDetail> {
+    let root = resolved_yino_root(config_path).ok()?;
+    ThreadService::new(JsonlThreadEventStore)
+        .read_thread(&root, session_id)
+        .ok()
+}
+
+#[cfg(test)]
+#[path = "run_thread_store_tests.rs"]
+mod tests;

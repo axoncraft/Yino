@@ -1,0 +1,17 @@
+[package]
+name = "yino-turn-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-protocol = { path = "../yino-protocol" }
+serde.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true

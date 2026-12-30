@@ -1,0 +1,91 @@
+[package]
+name = "yino-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Model-routed agentic coding assistant with provider load balancing, memory, and accurate tool calls"
+keywords = ["cli", "ai", "agent", "coding", "tui"]
+categories = ["command-line-utilities", "development-tools"]
+readme = "README.md"
+homepage = "https://github.com/axoncraft/Yino"
+documentation = "https://github.com/axoncraft/Yino/tree/master/docs"
+
+[dependencies]
+yino-eventlog = { path = "../yino-eventlog" }
+yino-client-identity = { path = "../yino-client-identity" }
+yino-apply = { path = "../yino-apply" }
+yino-agent-runtime = { path = "../yino-agent-runtime" }
+yino-patch-model = { path = "../yino-patch-model" }
+yino-config = { path = "../yino-config" }
+yino-crypto = { path = "../yino-crypto" }
+yino-display = { path = "../yino-display" }
+yino-turn-view = { path = "../yino-turn-view" }
+yino-domain = { path = "../yino-domain" }
+yino-daemon = { path = "../yino-daemon" }
+yino-env = { path = "../yino-env" }
+yino-geolocation = { path = "../yino-geolocation", features = ["native", "reverse-geocode"] }
+yino-persona = { path = "../yino-persona" }
+yino-fs-walk = { path = "../yino-fs-walk" }
+yino-jsonl = { path = "../yino-jsonl" }
+yino-logger = { path = "../yino-logger" }
+yino-memory = { path = "../yino-memory" }
+yino-mcp-runtime = { path = "../yino-mcp-runtime" }
+yino-protocol = { path = "../yino-protocol" }
+yino-provider-transport = { path = "../yino-provider-transport" }
+yino-process = { path = "../yino-process" }
+yino-proxy = { path = "../yino-proxy", features = ["ureq"] }
+yino-rustls-provider = { path = "../yino-rustls-provider" }
+yino-session = { path = "../yino-session" }
+yino-session-runtime = { path = "../yino-session-runtime" }
+yino-time = { path = "../yino-time" }
+yino-tui-runtime = { path = "../yino-tui-runtime" }
+yino-tunnel-host = { path = "../yino-tunnel-host" }
+yino-tunnel-protocol.workspace = true
+async-trait = "0.1"
+base64.workspace = true
+clap.workspace = true
+clap_complete = "4"
+chrono.workspace = true
+sysinfo.workspace = true
+encoding_rs.workspace = true
+crossterm.workspace = true
+flate2.workspace = true
+fs4.workspace = true
+hex.workspace = true
+notify.workspace = true
+qrcode.workspace = true
+rusqlite = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+zstd.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "time"] }
+thiserror.workspace = true
+toml.workspace = true
+ureq.workspace = true
+url.workspace = true
+unicode-width.workspace = true
+uuid.workspace = true
+zip.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "yino"
+path = "src/main.rs"
+test = false
+
+[lints]
+workspace = true
+[dev-dependencies]
+yino-push-relay = { path = "../yino-push-relay" }
+yino-test-support = { path = "../yino-test-support" }
+axum.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

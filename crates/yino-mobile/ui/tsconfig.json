@@ -1,0 +1,48 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": false,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "typeRoots": ["./node_modules/@types"],
+    "paths": {
+      "@yino/ui-core/hostBridge": ["../../../packages/yino-ui-core/src/hostBridge.ts"],
+      "@yino/ui-core/backend": ["../../../packages/yino-ui-core/src/backend.ts"],
+      "@yino/ui-core/errors": ["../../../packages/yino-ui-core/src/errors.ts"],
+      "@yino/ui-core/ipc": ["../../../packages/yino-ui-core/src/ipc.ts"],
+      "@yino/ui-core/ipcTunnel": ["../../../packages/yino-ui-core/src/ipcTunnel.ts"],
+      "@yino/ui-core/connectionState": ["../../../packages/yino-ui-core/src/connectionState.ts"],
+      "@yino/ui-core/connectionTypes": ["../../../packages/yino-ui-core/src/connectionTypes.ts"],
+      "@yino/ui-core/theme": ["../../../packages/yino-ui-core/src/theme.ts"],
+      "@yino/ui-core/types": ["../../../packages/yino-ui-core/src/types.ts"],
+      "@yino/ui-core/icons": ["../../../packages/yino-ui-core/src/icons.tsx"],
+      "@yino/ui-core/components/ui/controls": ["../../../packages/yino-ui-core/src/components/ui/controls.tsx"],
+      "@yino/ui-core/components/ui/surfaces": ["../../../packages/yino-ui-core/src/components/ui/surfaces.tsx"],
+      "@yino/ui-core/*": ["../../../packages/yino-ui-core/src/*"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom": ["./node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "shiki/core": ["./node_modules/shiki/dist/core.d.mts"],
+      "shiki/engine/javascript": ["./node_modules/shiki/dist/engine-javascript.d.mts"],
+      "@shikijs/langs/*": ["./node_modules/@shikijs/langs/dist/*.d.mts"],
+      "*": ["./node_modules/*"]
+    }
+  },
+  "include": [
+    "src",
+    "../../../packages/yino-ui-core/src"
+  ]
+}

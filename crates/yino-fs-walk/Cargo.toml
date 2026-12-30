@@ -1,0 +1,19 @@
+[package]
+name = "yino-fs-walk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-domain = { path = "../yino-domain" }
+ignore.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }

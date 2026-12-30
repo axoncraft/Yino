@@ -1,0 +1,46 @@
+[package]
+name = "yino-memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-client-identity = { path = "../yino-client-identity" }
+yino-config = { path = "../yino-config" }
+yino-crypto = { path = "../yino-crypto" }
+yino-domain = { path = "../yino-domain" }
+yino-logger = { path = "../yino-logger" }
+yino-memory-mmap = { path = "../yino-memory-mmap" }
+yino-memory-simd = { path = "../yino-memory-simd" }
+yino-process = { path = "../yino-process" }
+yino-proxy = { path = "../yino-proxy", features = ["ureq"] }
+yino-rustls-provider = { path = "../yino-rustls-provider" }
+arc-swap.workspace = true
+bytemuck.workspace = true
+fs4.workspace = true
+half.workspace = true
+hex.workspace = true
+memchr.workspace = true
+memmap2.workspace = true
+notify.workspace = true
+rayon.workspace = true
+roaring.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde-saphyr.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+xxhash-rust.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }
+tempfile = "3"

@@ -1,0 +1,835 @@
+# Yino 正式发布流水线
+# 触发条件：push 以 v 开头的 tag（如 v0.2.0）+ 人工触发
+# 前置门禁：gate job 会先确认该提交的 CI 已经全绿，未通过则整条发布流水线拒绝执行
+# 产物：三平台六 target 的预编译二进制（后端 yino 与桌面端 yino-desktop 分开打包）+ MSI/pkg/deb + SHA256SUMS
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "1"
+  RUST_BACKTRACE: 1
+
+jobs:
+  # ──────────────────────────────────────────────
+  # 阶段零：发布前置门禁——该 tag 触发的那条 CI 必须已经通过
+  # ──────────────────────────────────────────────
+  gate:
+    name: Gate (CI green)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+
+    steps:
+      - name: 校验该 tag 触发的 CI 已通过
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 判定范围必须收窄到「本次 ref 触发的那条 ci.yml」。
+          # 同一个 commit 上同时还挂着一条 master 直推的 CI：它只跑 Docs 与 Quick Gate，
+          # 约一分钟就绿。按 commit 判定会在 tag 全量矩阵还没跑完时就放行发布，
+          # 门禁形同虚设（0.1.8 就是这样带着红灯的提交发了包）。
+          #
+          # 过滤条件三条同时成立：ci.yml（release.yml 自己的运行也在同一 commit 上）、
+          # push 事件、head_branch 与本次 ref 名一致（tag 推送时 head_branch 就是 tag 名）。
+          # 手动触发时 ref 是分支，按同一口径匹配该分支的直推 CI。
+          deadline=$((SECONDS + 5400))
+          # 触发到运行记录可查有秒级延迟，这里按首次成功取数起算给十分钟窗口；
+          # 超过窗口仍没有对应运行，说明 ci.yml 的触发条件根本没覆盖这个 ref。
+          observed_at=0
+          while :; do
+            payload=$(gh api "repos/${REPO}/actions/runs?head_sha=${SHA}&per_page=100" 2>/dev/null || echo '{}')
+            if [ "${payload}" = "{}" ]; then
+              echo "读取运行记录失败，稍后重试"
+            else
+              counts=$(printf '%s' "${payload}" | REF_NAME="${REF_NAME}" python3 -c 'import json,os,sys; n=os.environ["REF_NAME"]; rs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if (r.get("path") or "").endswith("ci.yml") and r.get("event")=="push" and r.get("head_branch")==n]; print(len(rs), sum(1 for r in rs if r.get("conclusion")=="success"), sum(1 for r in rs if r.get("status")!="completed"), sum(1 for r in rs if r.get("conclusion") in ("failure","cancelled","timed_out","startup_failure")))' 2>/dev/null || echo '')
+              if [ -z "${counts}" ]; then
+                echo "运行记录解析失败，稍后重试"
+              else
+                read -r matched ok pending bad <<<"${counts}"
+                echo "ref=${REF_TYPE}:${REF_NAME} sha=${SHA} 范围内 CI：matched=${matched} success=${ok} pending=${pending} failed=${bad}"
+                if [ "${ok}" -gt 0 ]; then
+                  echo "该 ref 的 CI 已通过，放行发布"
+                  exit 0
+                fi
+                if [ "${matched}" -gt 0 ] && [ "${pending}" -eq 0 ]; then
+                  echo "::error::该 ref 的 CI 已结束但没有成功记录（failed=${bad}），拒绝发布"
+                  exit 1
+                fi
+                if [ "${matched}" -eq 0 ]; then
+                  if [ "${observed_at}" -eq 0 ]; then
+                    observed_at=${SECONDS}
+                  elif [ $((SECONDS - observed_at)) -ge 600 ]; then
+                    echo "::error::十分钟内没有出现 ${REF_TYPE}:${REF_NAME} 触发的 ci.yml 运行，检查 ci.yml 的触发条件"
+                    exit 1
+                  fi
+                fi
+              fi
+            fi
+
+            if [ "${SECONDS}" -ge "${deadline}" ]; then
+              echo "::error::等待该 ref 的 CI 超时（90 分钟），拒绝发布"
+              exit 1
+            fi
+            sleep 30
+          done
+
+  # ──────────────────────────────────────────────
+  # 阶段一：多平台并行构建 + 打包
+  # ──────────────────────────────────────────────
+  build:
+    name: Build (${{ matrix.target }})
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+            archive: zip
+            desktop: 'true'
+
+          # macOS Apple Silicon
+          - os: macos-15-intel
+            target: aarch64-apple-darwin
+            ext: ''
+            archive: tar.gz
+            desktop: 'true'
+
+          # macOS Intel（macos-13 已退役，改用 macos-15-intel 保持 x64 架构不变）
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            ext: ''
+            archive: tar.gz
+            desktop: 'true'
+
+          # Linux x64 (glibc)
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            ext: ''
+            archive: tar.gz
+            desktop: 'true'
+
+          # Linux ARM64
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            ext: ''
+            archive: tar.gz
+            desktop: 'true'
+
+          # Linux x64 (musl — Alpine/静态链接)。musl 没有 webkit2gtk，只能出后端。
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            ext: ''
+            archive: tar.gz
+            desktop: 'false'
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: 补齐目标标准库
+        # dtolnay/rust-toolchain 的 targets 只作用于默认 toolchain，而仓库 rust-toolchain.toml
+        # 固定了 channel；在仓库目录内显式补一次，避免 musl 这类非宿主 target 缺 core 库。
+        run: rustup target add ${{ matrix.target }}
+
+      - name: 安装 musl 工具链（Linux musl only）
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get install -y musl-tools
+
+      - name: 缓存 Cargo 编译产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          shared-key: release-${{ matrix.target }}
+          cache-targets: true
+
+      - name: 安装 Linux 系统依赖 (Tauri 桌面端)
+        if: runner.os == 'Linux' && matrix.desktop == 'true'
+        shell: bash
+        run: |
+          sudo apt-get update
+          # 桌面端（yino-desktop）在 Linux 链接 webkit2gtk 与 rsvg，缺依赖会直接编译失败。
+          # libappindicator3-dev 在 Ubuntu 24.04 已改名为 libayatana-appindicator3-dev。
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libdbus-1-dev
+          sudo apt-get install -y libayatana-appindicator3-dev ||
+            sudo apt-get install -y libappindicator3-dev
+
+      - name: 准备 Node 环境 (yino-desktop UI)
+        if: matrix.desktop == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 构建 yino-desktop 前端
+        if: matrix.desktop == 'true'
+        run: |
+          npm --prefix crates/yino-desktop/ui ci
+          npm --prefix crates/yino-desktop/ui run build
+
+      - name: 编译 release 二进制（后端 + 桌面端）
+        shell: bash
+        run: |
+          # musl 腿只出后端：webkit2gtk 没有 musl 构建，GUI 无法静态链接。
+          if [ "${{ matrix.desktop }}" = "true" ]; then
+            cargo build -p yino-cli -p yino-launcher -p yino-desktop --release --target ${{ matrix.target }}
+          else
+            cargo build -p yino-cli -p yino-launcher --release --target ${{ matrix.target }}
+          fi
+
+      - name: CLI doctor smoke
+        shell: bash
+        run: |
+          # 直接跑发布产物：cargo run 会为 debug profile 全量重编译（实测白花 16-24 分钟/架构），
+          # 且验的不是真正要发布的二进制。
+          # 交叉编译腿（如 Intel runner 出 aarch64 产物）物理上无法执行目标架构二进制，
+          # 仅在产物架构与 runner 架构一致时做 smoke；跨架构由同架构腿覆盖。
+          TARGET="${{ matrix.target }}"
+          HOST_ARCH="$(uname -m)"
+          case "${HOST_ARCH}" in
+            arm64|aarch64) HOST_ARCH="arm64" ;;
+            x86_64|amd64)  HOST_ARCH="x86_64" ;;
+          esac
+          case "${TARGET}" in
+            aarch64-*) WANT_ARCH="arm64" ;;
+            x86_64-*)  WANT_ARCH="x86_64" ;;
+            *)         WANT_ARCH="${HOST_ARCH}" ;;
+          esac
+          if [ "${HOST_ARCH}" != "${WANT_ARCH}" ]; then
+            echo "跳过跨架构 CLI doctor smoke：target=${TARGET} 需要 ${WANT_ARCH}，runner 为 $(uname -m)"
+            exit 0
+          fi
+          BIN="target/${TARGET}/release/yino"
+          if [ -f "${BIN}.exe" ]; then BIN="${BIN}.exe"; fi
+          "${BIN}" doctor --check provider
+
+      # ── Unix 打包：后端与桌面端分开出包 ──────
+      - name: 打包 tar.gz（Unix）
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          # 产物命名统一为 <name>-<version>-<target>：name 只有 yino（后端）与 yino-desktop（桌面端），
+          # 版本不带 v 前缀，与 msi / pkg / deb 对齐。
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="yino-${VERSION}-${{ matrix.target }}"
+          DESKTOP_NAME="yino-desktop-${VERSION}-${{ matrix.target }}"
+
+          mkdir -p "dist/${NAME}"
+          cp "target/${{ matrix.target }}/release/yino" "dist/${NAME}/"
+          mkdir -p "dist/${NAME}/launcher"
+          cp "target/${{ matrix.target }}/release/yino-launcher" "dist/${NAME}/launcher/"
+          cp README.md "dist/${NAME}/" 2>/dev/null || true
+          mkdir -p "dist/${NAME}/docs/skills"
+          cp -R "docs/skills/operate-yino" "dist/${NAME}/docs/skills/"
+          mkdir -p "dist/${NAME}/assets/defaults"
+          cp "assets/defaults/SOUL.md" "dist/${NAME}/assets/defaults/"
+          tar czf "dist/${NAME}.tar.gz" -C dist "${NAME}"
+          sha256sum "dist/${NAME}.tar.gz" | awk '{print $1}' > "dist/${NAME}.tar.gz.sha256"
+
+          # musl 腿不产出桌面端（webkit2gtk 无 musl 构建），只有 desktop=true 的腿才打桌面端包。
+          if [ "${{ matrix.desktop }}" = "true" ]; then
+            mkdir -p "dist/${DESKTOP_NAME}"
+            cp "target/${{ matrix.target }}/release/yino-desktop" "dist/${DESKTOP_NAME}/"
+            cp README.md "dist/${DESKTOP_NAME}/" 2>/dev/null || true
+            tar czf "dist/${DESKTOP_NAME}.tar.gz" -C dist "${DESKTOP_NAME}"
+            sha256sum "dist/${DESKTOP_NAME}.tar.gz" | awk '{print $1}' > "dist/${DESKTOP_NAME}.tar.gz.sha256"
+          fi
+
+          echo "ASSET_PATH=dist/${NAME}.tar.gz" >> "$GITHUB_ENV"
+          echo "ASSET_SHA=dist/${NAME}.tar.gz.sha256" >> "$GITHUB_ENV"
+
+      # ── Windows 打包：后端 zip 与桌面端 zip 分开 ──
+      - name: 打包 zip（Windows）
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $name = "yino-$version-${{ matrix.target }}"
+          $desktopName = "yino-desktop-$version-${{ matrix.target }}"
+
+          # 后端包：CLI + launcher + 技能文档 + 默认 Soul + scoop 安装脚本
+          New-Item -Force "dist/$name" -Type Directory | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/yino.exe" "dist/$name/"
+          New-Item -Force "dist/$name/launcher" -Type Directory | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/yino-launcher.exe" "dist/$name/launcher/"
+          Copy-Item "README.md" "dist/$name/" -ErrorAction SilentlyContinue
+          New-Item -Force "dist/$name/docs/skills" -Type Directory | Out-Null
+          Copy-Item "docs/skills/operate-yino" "dist/$name/docs/skills/" -Recurse -Force
+          New-Item -Force "dist/$name/assets/defaults" -Type Directory | Out-Null
+          Copy-Item "assets/defaults/SOUL.md" "dist/$name/assets/defaults/"
+          Copy-Item "installer/scoop/yino-scoop-install.ps1" "dist/$name/"
+          Compress-Archive "dist/$name" "dist/$name.zip"
+          (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() |
+            Out-File -NoNewline "dist/$name.zip.sha256"
+
+          # 桌面端包：GUI 单独分发，避免把两种运行时塞进同一个 zip
+          New-Item -Force "dist/$desktopName" -Type Directory | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/yino-desktop.exe" "dist/$desktopName/"
+          Copy-Item "README.md" "dist/$desktopName/" -ErrorAction SilentlyContinue
+          Compress-Archive "dist/$desktopName" "dist/$desktopName.zip"
+          (Get-FileHash "dist/$desktopName.zip" -Algorithm SHA256).Hash.ToLower() |
+            Out-File -NoNewline "dist/$desktopName.zip.sha256"
+
+          "ASSET_PATH=dist/$name.zip" | Out-File -Append $env:GITHUB_ENV
+          "ASSET_SHA=dist/$name.zip.sha256" | Out-File -Append $env:GITHUB_ENV
+
+      # ── Windows 代码签名（Authenticode）───────
+      - name: Windows Authenticode 签名
+        if: matrix.os == 'windows-latest' && env.SIGN_WINDOWS == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          # 将 Base64 证书还原为 .pfx 文件
+          $certPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+          # 对二进制签名（Microsoft Trusted Root Program EV 证书）
+          & "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe" `
+            sign /fd SHA256 /f $certPath /p $env:WINDOWS_CERT_PASSWORD `
+            /tr http://timestamp.digicert.com /td SHA256 `
+            "target/${{ matrix.target }}/release/yino.exe"
+          Remove-Item $certPath -Force
+        continue-on-error: true
+
+      # ── macOS 代码签名 + 公证 ──────────────────
+      - name: macOS codesign
+        if: matrix.os == 'macos-latest' || matrix.os == 'macos-15-intel'
+        env:
+          MACOS_CERT_BASE64: ${{ secrets.MACOS_CERT_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+        run: |
+          if [ -n "${MACOS_CERT_BASE64}" ]; then
+            echo "${MACOS_CERT_BASE64}" | base64 -d > "${RUNNER_TEMP}/devid.p12"
+            security create-keychain -p "" build.keychain
+            security default-keychain -s build.keychain
+            security unlock-keychain -p "" build.keychain
+            security import "${RUNNER_TEMP}/devid.p12" -k build.keychain \
+              -P "${MACOS_CERT_PASSWORD}" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
+            codesign --timestamp --options runtime \
+              --sign "Developer ID Application: ${MACOS_TEAM_ID}" \
+              "target/${{ matrix.target }}/release/yino"
+            rm -f "${RUNNER_TEMP}/devid.p12"
+          fi
+        continue-on-error: true
+        shell: bash
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/
+          retention-days: 1
+
+  # ──────────────────────────────────────────────
+  # 阶段一（续）：macOS .pkg 打包
+  # ──────────────────────────────────────────────
+  macos_pkg:
+    name: Build macOS .pkg (${{ matrix.target }})
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: 补齐目标标准库
+        # dtolnay/rust-toolchain 的 targets 只作用于默认 toolchain，而仓库 rust-toolchain.toml
+        # 固定了 channel；在仓库目录内显式补一次，避免 musl 这类非宿主 target 缺 core 库。
+        run: rustup target add ${{ matrix.target }}
+
+      - name: 缓存 Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-pkg
+          shared-key: release-${{ matrix.target }}
+          cache-targets: true
+
+      - name: 编译 macOS release 二进制
+        run: cargo build -p yino-cli -p yino-launcher --release --target ${{ matrix.target }}
+
+      - name: 构建 .pkg
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="yino-${VERSION}-${{ matrix.target }}"
+          BINARY="target/${{ matrix.target }}/release/yino"
+          LAUNCHER="target/${{ matrix.target }}/release/yino-launcher"
+          bash installer/macos/build-pkg.sh "${VERSION}" "${BINARY}" "${LAUNCHER}" "${NAME}"
+
+      - name: 生成 SHA256
+        shell: bash
+        run: |
+          NAME="yino-${GITHUB_REF_NAME#v}-${{ matrix.target }}"
+          shasum -a 256 "dist/${NAME}.pkg" | awk '{print $1}' > "dist/${NAME}.pkg.sha256"
+
+      - name: macOS .pkg 公证
+        if: env.MACOS_NOTARY_PASSWORD != ''
+        shell: bash
+        env:
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          MACOS_NOTARY_USER: ${{ secrets.MACOS_NOTARY_USER }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+        run: |
+          NAME="yino-${GITHUB_REF_NAME#v}-${{ matrix.target }}"
+          bash installer/macos/notarize.sh "dist/${NAME}.pkg"
+        continue-on-error: true
+
+      - name: 上传 .pkg 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-pkg-${{ matrix.target }}
+          path: dist/
+          retention-days: 1
+
+  # ──────────────────────────────────────────────
+  # 阶段一（续）：Linux .deb 打包
+  # ──────────────────────────────────────────────
+  linux_deb:
+    name: Build Linux .deb (${{ matrix.target }})
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            arch: amd64
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: 补齐目标标准库
+        # dtolnay/rust-toolchain 的 targets 只作用于默认 toolchain，而仓库 rust-toolchain.toml
+        # 固定了 channel；在仓库目录内显式补一次，避免 musl 这类非宿主 target 缺 core 库。
+        run: rustup target add ${{ matrix.target }}
+
+      - name: 缓存 Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-deb
+          shared-key: release-${{ matrix.target }}
+          cache-targets: true
+
+      - name: 编译 Linux release 二进制
+        run: cargo build -p yino-cli -p yino-launcher --release --target ${{ matrix.target }}
+
+      - name: 构建 .deb
+        shell: bash
+        run: |
+          export YINO_VERSION="${GITHUB_REF_NAME#v}"
+          export YINO_ARCH="${{ matrix.arch }}"
+          export YINO_BINARY="target/${{ matrix.target }}/release/yino"
+          export YINO_LAUNCHER="target/${{ matrix.target }}/release/yino-launcher"
+          bash installer/linux/build-deb.sh
+
+      - name: 生成 SHA256
+        shell: bash
+        run: |
+          NAME="yino-${GITHUB_REF_NAME#v}-${{ matrix.target }}"
+          sha256sum "dist/${NAME}.deb" | awk '{print $1}' > "dist/${NAME}.deb.sha256"
+
+      - name: 上传 .deb 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-deb-${{ matrix.target }}
+          path: dist/
+          retention-days: 1
+
+  # ──────────────────────────────────────────────
+  # 阶段一（续）：Android APK（与其它平台并行，不阻塞发布前的其它构建）
+  # ──────────────────────────────────────────────
+  android:
+    name: Build Android APK
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 准备 Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?runner 未预装 Android SDK（ANDROID_HOME 为空）}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: 安装 NDK 与构建工具
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "ndk;27.2.12479018" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: 补齐固定工具链 target
+        run: rustup target add aarch64-linux-android
+
+      - name: 缓存 Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cargo-android
+          cache-targets: true
+
+      - name: 安装 cargo-tauri 与 cargo-ndk
+        shell: bash
+        run: |
+          cargo install tauri-cli --version "^2" --locked
+          cargo install cargo-ndk --locked
+
+      - name: 准备 Node 环境
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 构建移动端前端
+        shell: bash
+        run: |
+          npm --prefix crates/yino-mobile/ui ci
+          npm --prefix crates/yino-mobile/ui run build
+
+      # 签名是发布硬门禁：缺任何一项密钥都直接失败。
+      # 一个装不上的 APK 比没有 APK 更糟——0.0.9 就是因为缺密钥静默发布了 unsigned 包。
+      - name: 恢复签名密钥
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::缺少签名密钥 ${name}，拒绝发布无法安装的 unsigned APK"
+              missing=1
+            fi
+          done
+          if [ "${missing}" -ne 0 ]; then
+            exit 1
+          fi
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/yino-release.jks"
+
+      # 构建前密钥必须就位：app/build.gradle.kts 的 signingConfig 直接读这四个环境变量，
+      # gradle 产出即是 signed 包，不再需要事后 apksigner 补签。
+      # runner 出口 IP 会被 Maven Central 429 限流，且 buildSrc/pluginManagement 的仓库列表各自独立，
+      # 逐处加镜像覆盖不全；用 Gradle init script 统一改写仓库 URL（详见脚本内注释）。
+      - name: 安装 Gradle 镜像 init script
+        shell: bash
+        run: |
+          set -euo pipefail
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "${GRADLE_HOME_DIR}/init.d"
+          cp tools/gradle/ci-mirrors.init.gradle "${GRADLE_HOME_DIR}/init.d/ci-mirrors.gradle"
+
+      - name: 构建 release APK（aarch64）
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/yino-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd crates/yino-mobile
+          cargo tauri android build --apk --target aarch64 \
+            --config '{"build":{"beforeBuildCommand":""}}'
+
+      - name: 校验签名并规范命名 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          # Tauri 产物在 apk/universal/release/ 下，不能写死 apk/release；
+          # 用 *-release*.apk 兜住 release 包，同时排除 debug 包。
+          SOURCE=$(find crates/yino-mobile/gen/android/app/build/outputs/apk -name '*-release*.apk' -print -quit)
+          if [ -z "${SOURCE}" ]; then
+            echo "::error::没有找到 release APK 产物"
+            exit 1
+          fi
+          TARGET="dist/yino-${VERSION}-aarch64.apk"
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          cp "${SOURCE}" "${TARGET}"
+          # 只做自证：签名由 gradle 完成，v2/v3 任一缺失就中止发布。
+          "${APKSIGNER}" verify --verbose "${TARGET}"
+          sha256sum "${TARGET}" | awk '{print $1}' > "${TARGET}.sha256"
+          ls -l dist
+
+      - name: 上传 APK 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apk
+          path: dist/
+          retention-days: 1
+
+  # ──────────────────────────────────────────────
+  # 阶段二：Windows MSI 打包（依赖 WiX）
+  # ──────────────────────────────────────────────
+  msi:
+    name: Build Windows MSI
+    runs-on: windows-latest
+    needs: build
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: 缓存 Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-pc-windows-msvc-msi
+          shared-key: release-x86_64-pc-windows-msvc
+          cache-targets: true
+
+      - name: 准备 Node 环境并构建前端 (yino-desktop UI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 构建 yino-desktop 前端
+        run: |
+          npm --prefix crates/yino-desktop/ui ci
+          npm --prefix crates/yino-desktop/ui run build
+
+      - name: 编译 Windows release 二进制
+        run: cargo build -p yino-cli -p yino-launcher -p yino-desktop --release --target x86_64-pc-windows-msvc
+
+      - name: 安装 WiX Toolset v5 与 UI 扩展
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+
+      - name: 构建 MSI
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          # dist 目录不会凭空存在：后续的 current.json / MSI / 校验和都往这里写。
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $binaryPath = "target\x86_64-pc-windows-msvc\release\yino.exe"
+          $desktopBinaryPath = "target\x86_64-pc-windows-msvc\release\yino-desktop.exe"
+          $launcherPath = "target\x86_64-pc-windows-msvc\release\yino-launcher.exe"
+          $manifestPath = "dist\current.json"
+          @{ versionId = $version } | ConvertTo-Json -Compress | Set-Content -NoNewline $manifestPath
+          $msiPath = "dist/yino-$version-x86_64-pc-windows-msvc.msi"
+          wix build installer/windows/yino.wxs `
+            -ext WixToolset.UI.wixext `
+            -culture zh-CN `
+            -loc installer/windows/zh-CN.wxl `
+            -d "Version=$version" `
+            -d "BinaryPath=$binaryPath" `
+            -d "DesktopBinaryPath=$desktopBinaryPath" `
+            -d "LauncherPath=$launcherPath" `
+            -d "CurrentManifestPath=$manifestPath" `
+            -d "IconPath=crates\yino-desktop\icons\icon.ico" `
+            -o $msiPath
+          $hash = (Get-FileHash $msiPath -Algorithm SHA256).Hash.ToLower()
+          $hash | Out-File -NoNewline "$msiPath.sha256"
+
+      - name: 上传 MSI 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-msi
+          path: dist/
+          retention-days: 1
+
+  # ──────────────────────────────────────────────
+  # 阶段三：聚合所有产物 → 生成 SHA256SUMS → 发布 Release
+  # ──────────────────────────────────────────────
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build, msi, macos_pkg, linux_deb, android]
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 下载所有构建产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: all-dist/
+          merge-multiple: true
+
+      - name: 同步包管理与安装器元数据
+        shell: pwsh
+        run: |
+          pwsh -NoLogo -NoProfile -File scripts/sync-release-metadata.ps1 `
+            -Version "${{ github.ref_name }}" `
+            -DistDir "all-dist"
+
+      - name: 生成聚合 SHA256SUMS
+        run: |
+          cd all-dist
+          find . \( -name "*.tar.gz" -o -name "*.zip" -o -name "*.msi" -o -name "*.pkg" -o -name "*.deb" -o -name "*.apk" \) \
+            -not -name "*.sha256" | sort | xargs sha256sum > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Linux GPG 分离签名
+        if: env.GPG_PRIVATE_KEY != ''
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          echo "${GPG_PRIVATE_KEY}" | gpg --batch --import
+          cd all-dist
+          gpg --batch --passphrase "${GPG_PASSPHRASE}" \
+            --pinentry-mode loopback --armor \
+            --detach-sign SHA256SUMS
+          echo "SHA256SUMS.asc 已生成"
+        continue-on-error: true
+
+      - name: 提取版本号与 Changelog
+        id: meta
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: 发布到 GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Yino ${{ github.ref_name }}"
+          body: |
+            ## Yino ${{ github.ref_name }}
+
+            ### 安装方式
+
+            **macOS / Linux — 一键安装：**
+            ```sh
+            curl -fsSL https://raw.githubusercontent.com/axoncraft/Yino/master/scripts/install.sh | sh
+            ```
+
+            **Windows PowerShell — 一键安装：**
+            ```powershell
+            irm https://raw.githubusercontent.com/axoncraft/Yino/master/scripts/install.ps1 | iex
+            ```
+
+            **Windows — MSI 安装包：**
+            下载下方 `yino-${{ github.ref_name }}-x86_64-pc-windows-msvc.msi` 双击安装。
+
+            **macOS — .pkg 安装包：**
+            下载下方对应架构的 `.pkg` 文件双击安装。
+
+            **Linux — .deb 安装包：**
+            ```sh
+            sudo dpkg -i yino-*.deb
+            ```
+
+            **Android — APK：**
+            下载 `yino-${{ github.ref_name }}-aarch64.apk` 安装；首次安装需在系统设置里允许该应用安装未知来源。
+
+            **Homebrew：**
+            ```sh
+            brew tap axoncraft/tap
+            brew install yino
+            ```
+
+            ### 文件校验
+
+            下载 `SHA256SUMS` 后运行：
+            ```sh
+            sha256sum --check SHA256SUMS
+            ```
+
+            ### 平台支持
+
+            产物按**后端（CLI/Daemon）**与**桌面端（GUI）**分开打包，按需下载：
+
+            | 文件 | 平台 |
+            |------|------|
+            | `yino-*-x86_64-pc-windows-msvc.zip` | Windows x64 后端 (portable) |
+            | `yino-desktop-*-x86_64-pc-windows-msvc.zip` | Windows x64 桌面端 (GUI) |
+            | `yino-*-x86_64-pc-windows-msvc.msi` | Windows x64 安装包 (后端 + 桌面端) |
+            | `yino-*-aarch64-apple-darwin.tar.gz` | macOS Apple Silicon 后端 |
+            | `yino-desktop-*-aarch64-apple-darwin.tar.gz` | macOS Apple Silicon 桌面端 |
+            | `yino-*-x86_64-apple-darwin.tar.gz` | macOS Intel 后端 |
+            | `yino-desktop-*-x86_64-apple-darwin.tar.gz` | macOS Intel 桌面端 |
+            | `yino-*-x86_64-unknown-linux-gnu.tar.gz` | Linux x64 后端 (glibc) |
+            | `yino-desktop-*-x86_64-unknown-linux-gnu.tar.gz` | Linux x64 桌面端 |
+            | `yino-*-aarch64-unknown-linux-gnu.tar.gz` | Linux ARM64 后端 |
+            | `yino-desktop-*-aarch64-unknown-linux-gnu.tar.gz` | Linux ARM64 桌面端 |
+            | `yino-*-x86_64-unknown-linux-musl.tar.gz` | Linux x64 后端 (musl/静态链接，仅后端) |
+            | `yino-*-x86_64-unknown-linux-gnu.deb` | Linux x64 (.deb, 后端) |
+            | `yino-*-aarch64-unknown-linux-gnu.deb` | Linux ARM64 (.deb, 后端) |
+            | `yino-*-aarch64-apple-darwin.pkg` | macOS Apple Silicon (.pkg, 后端) |
+            | `yino-*-x86_64-apple-darwin.pkg` | macOS Intel (.pkg, 后端) |
+            | `yino-*-aarch64.apk` | Android (aarch64, 移动端) |
+            | `SHA256SUMS` | 所有文件校验和 |
+            | `SHA256SUMS.asc` | GPG 分离签名 |
+          draft: false
+          prerelease: false
+          files: |
+            all-dist/*.tar.gz
+            all-dist/*.zip
+            all-dist/*.msi
+            all-dist/*.pkg
+            all-dist/*.deb
+            all-dist/*.apk
+            all-dist/SHA256SUMS
+            all-dist/SHA256SUMS.asc

@@ -1,0 +1,16 @@
+[package]
+name = "yino-voice-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-voice-protocol = { path = "../yino-voice-protocol" }
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true

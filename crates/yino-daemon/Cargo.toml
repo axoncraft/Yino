@@ -1,0 +1,59 @@
+[package]
+name = "yino-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yino-eventlog = { path = "../yino-eventlog" }
+yino-agent-runtime = { path = "../yino-agent-runtime" }
+yino-client-identity = { path = "../yino-client-identity" }
+yino-config = { path = "../yino-config" }
+yino-crypto = { path = "../yino-crypto" }
+yino-domain = { path = "../yino-domain" }
+yino-logger = { path = "../yino-logger" }
+yino-persona = { path = "../yino-persona" }
+yino-process = { path = "../yino-process" }
+yino-prompts = { path = "../yino-prompts" }
+yino-protocol = { path = "../yino-protocol" }
+yino-proxy = { path = "../yino-proxy", features = ["tokio-net", "ureq"] }
+yino-session = { path = "../yino-session" }
+yino-session-runtime = { path = "../yino-session-runtime" }
+yino-voice = { path = "../yino-voice" }
+yino-voice-bridge = { path = "../yino-voice-bridge" }
+yino-rustls-provider = { path = "../yino-rustls-provider" }
+nnnoiseless.workspace = true
+serde.workspace = true
+axum = { workspace = true, features = ["query"] }
+base64.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+hex.workspace = true
+hmac.workspace = true
+interprocess.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+url.workspace = true
+uuid.workspace = true
+futures-util.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+widestring.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[dev-dependencies]
+yino-test-support = { path = "../yino-test-support" }
+rusqlite.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

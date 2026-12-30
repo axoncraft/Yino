@@ -1,0 +1,64 @@
+[package]
+name = "yino-geolocation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Cross-platform native geolocation capture, anti-IP-drift filtering, coordinate transforms, and Amap/Tencent reverse geocoding"
+
+[features]
+default = []
+native = [
+    "dep:windows",
+    "dep:zbus",
+    "dep:objc2-core-location",
+    "dep:objc2-foundation",
+]
+reverse-geocode = ["dep:ureq", "dep:url", "dep:md-5", "dep:yino-proxy"]
+
+[dependencies]
+yino-proxy = { path = "../yino-proxy", features = ["ureq"], optional = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+md-5 = { workspace = true, optional = true }
+thiserror = { workspace = true }
+ureq = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", optional = true, features = [
+    "Devices_Geolocation",
+    "Foundation",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# zbus 5.19 的 blocking-api 单独启用时源码仍无条件引用 async_io（上游 feature
+# 拆分 bug：utils.rs 调 async_io::block_on），必须同时打开 async-io，否则 Linux
+# 目标编译直接 39 处报错，而 Windows 目标不编译该模块、本地永远是绿的。
+zbus = { version = "5", optional = true, default-features = false, features = [
+    "blocking-api",
+    "async-io",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-location = { version = "0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "CLLocation",
+    "CLLocationManager",
+] }
+objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "NSRunLoop",
+    "NSDate",
+] }
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+# 仅 macOS CoreLocation 适配需要调用 objc2 FFI；在 native/mod.rs 上以局部 #[allow(unsafe_code)]
+# 收口，其余全部模块与 Windows / Linux 适配器在编译期严格保持零 unsafe。
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"

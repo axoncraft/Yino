@@ -1,0 +1,26 @@
+{
+  "recordedAt": "2026-12-24T20:18:17.327871+08:00",
+  "recordedOn": {
+    "platform": "win32",
+    "node": "Alex-ThinkBook"
+  },
+  "measurements": {
+    "p1_endpoint_reads_assertion": 1,
+    "p12_file_route_hits": 1,
+    "event_append_p99_ms": 1.547,
+    "control_tx_p95_ms": 0.489,
+    "sessions_first_page_ms": 23.0,
+    "session_first_screen_ms": 7.0,
+    "inbound_session_lookup_p95_ms": 0.0357,
+    "subscription_admission_cached_us": 0.3
+  },
+  "manual": {
+    "p2_offline_start_ms": 1821,
+    "p9_idle_cpu_percent": 0.45,
+    "p10_cold_start_ms": 2373,
+    "p11_upload_1mib_ms": 19,
+    "p11_upload_8mib_ms": 17,
+    "p11_upload_32mib_ms": 17
+  },
+  "pending": []
+}
