@@ -318,10 +318,22 @@ pub(crate) fn finish_resize_now(window: &WebviewWindow) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, MutexGuard};
+
     use super::*;
+
+    /// 拖拽与缩放状态是进程级原子量：默认并行测试会互相重置，用同一把锁串行化。
+    static DRAG_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_drag_tests() -> MutexGuard<'static, ()> {
+        DRAG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     #[test]
     fn programmatic_move_is_ignored_while_user_drag_records() {
+        let _guard = lock_drag_tests();
         reset_drag_flags();
         mark_drag_begin();
         assert!(is_dragging());
@@ -338,6 +350,7 @@ mod tests {
 
     #[test]
     fn programmatic_guard_ignores_resize_while_user_resize_records() {
+        let _guard = lock_drag_tests();
         reset_drag_flags();
         mark_resize_begin();
         assert!(is_resizing());

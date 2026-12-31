@@ -9108,7 +9108,7 @@ dependencies = [
 
 [[package]]
 name = "yino-agent-runtime"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -9225,7 +9225,7 @@ dependencies = [
 
 [[package]]
 name = "yino-apply"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "yino-patch-model",
  "yino-test-support",
@@ -9233,7 +9233,7 @@ dependencies = [
 
 [[package]]
 name = "yino-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -9301,7 +9301,7 @@ dependencies = [
 
 [[package]]
 name = "yino-client-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -9328,11 +9328,11 @@ dependencies = [
 
 [[package]]
 name = "yino-client-identity"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-config"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9344,11 +9344,11 @@ dependencies = [
 
 [[package]]
 name = "yino-context-fragments"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-crypto"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "getrandom 0.4.4",
  "hex",
@@ -9358,7 +9358,7 @@ dependencies = [
 
 [[package]]
 name = "yino-daemon"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -9404,7 +9404,7 @@ dependencies = [
 
 [[package]]
 name = "yino-desktop"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -9449,7 +9449,7 @@ dependencies = [
 
 [[package]]
 name = "yino-display"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9457,7 +9457,7 @@ dependencies = [
 
 [[package]]
 name = "yino-domain"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "hex",
  "serde",
@@ -9468,11 +9468,11 @@ dependencies = [
 
 [[package]]
 name = "yino-env"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-eventlog"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9484,11 +9484,11 @@ dependencies = [
 
 [[package]]
 name = "yino-fixtures"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-fs-walk"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ignore",
  "yino-domain",
@@ -9497,7 +9497,7 @@ dependencies = [
 
 [[package]]
 name = "yino-geolocation"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "md-5",
  "objc2-core-location",
@@ -9514,7 +9514,7 @@ dependencies = [
 
 [[package]]
 name = "yino-jsonl"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "fs4",
  "serde_json",
@@ -9524,7 +9524,7 @@ dependencies = [
 
 [[package]]
 name = "yino-launcher"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9535,7 +9535,7 @@ dependencies = [
 
 [[package]]
 name = "yino-logger"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "tempfile",
@@ -9545,7 +9545,7 @@ dependencies = [
 
 [[package]]
 name = "yino-mcp-runtime"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -9562,7 +9562,7 @@ dependencies = [
 
 [[package]]
 name = "yino-memory"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arc-swap",
  "bytemuck",
@@ -9597,7 +9597,7 @@ dependencies = [
 
 [[package]]
 name = "yino-memory-mmap"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bytemuck",
  "memmap2",
@@ -9606,14 +9606,14 @@ dependencies = [
 
 [[package]]
 name = "yino-memory-simd"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "half",
 ]
 
 [[package]]
 name = "yino-mobile"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -9635,7 +9635,7 @@ dependencies = [
 
 [[package]]
 name = "yino-output-filter"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "regex",
  "serde",
@@ -9646,11 +9646,11 @@ dependencies = [
 
 [[package]]
 name = "yino-patch-model"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-persona"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -9660,7 +9660,7 @@ dependencies = [
 
 [[package]]
 name = "yino-process"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc",
  "tokio",
@@ -9669,11 +9669,11 @@ dependencies = [
 
 [[package]]
 name = "yino-prompts"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9682,7 +9682,7 @@ dependencies = [
 
 [[package]]
 name = "yino-provider-transport"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "eventsource-stream",
  "futures-util",
@@ -9704,7 +9704,7 @@ dependencies = [
 
 [[package]]
 name = "yino-proxy"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -9718,7 +9718,7 @@ dependencies = [
 
 [[package]]
 name = "yino-push-relay"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "clap",
@@ -9734,7 +9734,7 @@ dependencies = [
 
 [[package]]
 name = "yino-relay"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "clap",
@@ -9750,14 +9750,14 @@ dependencies = [
 
 [[package]]
 name = "yino-rustls-provider"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rustls",
 ]
 
 [[package]]
 name = "yino-session"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "fs4",
  "rusqlite",
@@ -9778,7 +9778,7 @@ dependencies = [
 
 [[package]]
 name = "yino-session-runtime"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9793,7 +9793,7 @@ dependencies = [
 
 [[package]]
 name = "yino-shell-assoc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "png",
@@ -9805,15 +9805,15 @@ dependencies = [
 
 [[package]]
 name = "yino-test-support"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-time"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-tui-runtime"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arboard",
  "crossterm",
@@ -9850,7 +9850,7 @@ dependencies = [
 
 [[package]]
 name = "yino-tunnel-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -9879,7 +9879,7 @@ dependencies = [
 
 [[package]]
 name = "yino-tunnel-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -9896,7 +9896,7 @@ dependencies = [
 
 [[package]]
 name = "yino-turn-view"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "yino-protocol",
@@ -9904,18 +9904,18 @@ dependencies = [
 
 [[package]]
 name = "yino-voice"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "yino-voice-bridge"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "yino-voice-protocol",
 ]
 
 [[package]]
 name = "yino-voice-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9923,7 +9923,7 @@ dependencies = [
 
 [[package]]
 name = "yino-webview2-failure"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "tauri",
  "webview2-com",
