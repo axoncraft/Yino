@@ -158,6 +158,12 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
     onSetDrawerOpen(false);
   }, [onSetDrawerOpen]);
 
+  /** 抽屉里的「新会话」与顶部按钮同一动作；先收起抽屉，结果与报错走同一套全局提示。 */
+  const handleCreateDraftFromDrawer = useCallback((): void => {
+    handleCloseDrawer();
+    onCreateDraft();
+  }, [handleCloseDrawer, onCreateDraft]);
+
   const handleOpenHostSheet = useCallback((): void => {
     onSetHostSheetOpen(true);
   }, [onSetHostSheetOpen]);
@@ -191,6 +197,7 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
       onSelectSession: handleSelectDrawerSession,
       onWorkspacesUpdated,
       onRefreshWorkspaces: onRetryWorkspaces,
+      onCreateDraft: handleCreateDraftFromDrawer,
     }),
     [
       snapshot?.profiles,
@@ -209,6 +216,7 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
       handleSelectDrawerSession,
       onWorkspacesUpdated,
       onRetryWorkspaces,
+      handleCreateDraftFromDrawer,
     ],
   );
 

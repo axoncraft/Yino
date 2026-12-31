@@ -60,6 +60,8 @@ export interface MobileNavDrawerProps {
   onSelectSession: (workspace: WorkspaceItem, session: SessionItem) => void;
   onWorkspacesUpdated: (workspaces: WorkspaceItem[]) => void;
   onRefreshWorkspaces?: () => void;
+  /** 与顶部新会话同一动作：直接复用工作区生命周期的新建会话流程。 */
+  onCreateDraft: () => void;
   onCloseDrawer?: () => void;
 }
 
@@ -110,6 +112,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
   onSelectSession,
   onWorkspacesUpdated,
   onRefreshWorkspaces,
+  onCreateDraft,
   onCloseDrawer,
 }) => {
   const [actionTarget, setActionTarget] = useState<{ ws: WorkspaceItem; session: SessionItem } | null>(null);
@@ -144,26 +147,34 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
     setActionTarget({ ws, session });
   }, []);
 
+  const applyCreatedDraft = useCallback(
+    (workspaceId: string, updated: WorkspaceItem[]): void => {
+      onWorkspacesUpdated(updated);
+      const nextWs = updated.find((w) => w.id === workspaceId);
+      const newest = nextWs?.sessions.find((s) => s.draft) ?? nextWs?.sessions[0];
+      if (nextWs !== undefined && newest !== undefined) {
+        onSelectSession(nextWs, newest);
+      }
+      onSelectSection('chat');
+      onCloseDrawer?.();
+    },
+    [onWorkspacesUpdated, onSelectSession, onSelectSection, onCloseDrawer],
+  );
+
   const handleNewDraft = useCallback(
     async (workspaceId: string): Promise<void> => {
       setActionError(null);
       setBusyAction(true);
       try {
         const updated = await ipc.createSessionDraft(workspaceId);
-        onWorkspacesUpdated(updated);
-        const nextWs = updated.find((w) => w.id === workspaceId);
-        const newest = nextWs?.sessions.find((s) => s.draft) ?? nextWs?.sessions[0];
-        if (nextWs !== undefined && newest !== undefined) {
-          onSelectSession(nextWs, newest);
-        }
-        onCloseDrawer?.();
+        applyCreatedDraft(workspaceId, updated);
       } catch (caught: unknown) {
         setActionError(caught instanceof Error ? caught.message : '新建会话草稿失败');
       } finally {
         setBusyAction(false);
       }
     },
-    [onWorkspacesUpdated, onSelectSession, onCloseDrawer],
+    [applyCreatedDraft],
   );
 
   const handleSelectSessionFromList = useCallback(
@@ -309,25 +320,42 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
           </IconButton>
         )}
       </div>
+      <div className="px-2.5 pt-2 pb-1 shrink-0 space-y-2">
+        <div className="flex items-center gap-1.5">
+          {onOpenSearch !== undefined && (
+            <button
+              type="button"
+              aria-label="搜索对话"
+              onClick={() => {
+                triggerHaptic('selection');
+                onCloseDrawer?.();
+                onOpenSearch();
+              }}
+              className="flex-1 min-w-0 min-h-[44px] px-3 rounded-full bg-surface hairline border-border-hairline flex items-center gap-2 text-left text-text-placeholder hover:bg-hover transition-colors duration-100 mobile-pressable"
+            >
+              <SearchIcon size={14} className="shrink-0 text-text-tertiary" />
+              <Text tone="tertiary" size="xs" className="truncate">
+                搜索对话…
+              </Text>
+            </button>
+          )}
+          <Button
+            variant="outline"
+            size="md"
+            shape="pill"
+            className="shrink-0 min-h-[44px] mobile-pressable"
+            onClick={onCreateDraft}
+          >
+            <IconCompose size={15} />
+            新会话
+          </Button>
+        </div>
+        {actionError !== null && (
+          <Banner tone="danger" icon={<AlertCircleIcon size={14} />} title={actionError} />
+        )}
+      </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto scroll-visible px-2.5 py-2 space-y-3">
-        {onOpenSearch !== undefined && (
-          <button
-            type="button"
-            aria-label="搜索对话"
-            onClick={() => {
-              triggerHaptic('selection');
-              onCloseDrawer?.();
-              onOpenSearch();
-            }}
-            className="w-full min-h-[44px] px-3 rounded-full bg-surface hairline border-border-hairline flex items-center gap-2 text-left text-text-placeholder hover:bg-hover transition-colors duration-100 mobile-pressable"
-          >
-            <SearchIcon size={14} className="shrink-0 text-text-tertiary" />
-            <Text tone="tertiary" size="xs" className="truncate">
-              搜索对话…
-            </Text>
-          </button>
-        )}
         <div className="grid grid-cols-4 gap-1.5">
           {SECTION_ITEMS.filter((item) => item.id !== 'chat').map((item) => {
             const active = section === item.id;
