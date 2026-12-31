@@ -27,6 +27,27 @@ You are not locked to one device. The desktop workbench, phone and tablet, full-
   <sub>Yino cross-platform workbench: the Paper desktop workspace and mobile immersive chat share one brain and context.</sub>
 </p>
 
+## Official Videos
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/FuiPftsx8ck">
+        <img src="docs/images/yino-brand-film-cover.jpg" alt="Yino Official Brand Film (Watch on YouTube)" width="100%">
+      </a>
+      <br>
+      <sub><a href="https://youtu.be/FuiPftsx8ck"><strong>Official Brand Film (01:24)</strong></a>: five forms, private cloud host, real-time dual-brain voice, and long-term memory</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/2VyjGnhI_Bc">
+        <img src="docs/images/yino-walkthrough-cover.jpg" alt="Yino Paper-Theme Real-UI Walkthrough (Watch on YouTube)" width="100%">
+      </a>
+      <br>
+      <sub><a href="https://youtu.be/2VyjGnhI_Bc"><strong>Real-UI Walkthrough (01:58)</strong></a>: five entry points, background daemon, floating orb, and five memory categories</sub>
+    </td>
+  </tr>
+</table>
+
 ## Why Yino
 
 | Common fragmentation | How Yino solves it |

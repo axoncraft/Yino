@@ -28,6 +28,27 @@ Yino 不是又一个聊天窗口。它把**会话、记忆、人格、工具与�
   <sub>Yino 跨端一体工作台：桌面素宣工作台与掌中移动端沉浸式对话共享同一大脑与上下文。</sub>
 </p>
 
+## 官方视频
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/FuiPftsx8ck">
+        <img src="docs/images/yino-brand-film-cover.jpg" alt="Yino 官方品牌宣传片（点击前往 YouTube 观看）" width="100%">
+      </a>
+      <br>
+      <sub><a href="https://youtu.be/FuiPftsx8ck"><strong>官方品牌宣传片 (01:24)</strong></a>：五种形态、私人云电脑、实时语音双脑与长期记忆</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/2VyjGnhI_Bc">
+        <img src="docs/images/yino-walkthrough-cover.jpg" alt="Yino 全素宣真机工作流演示（点击前往 YouTube 观看）" width="100%">
+      </a>
+      <br>
+      <sub><a href="https://youtu.be/2VyjGnhI_Bc"><strong>全素宣真机工作流演示 (01:58)</strong></a>：五端协同、后台托管、悬浮球与五类记忆实操</sub>
+    </td>
+  </tr>
+</table>
+
 ## 为什么值得深入了解
 
 | 常见的割裂 | Yino 的做法 |
