@@ -308,12 +308,17 @@ export type {
 /** 界面主题标识。素宣（paper）是默认，曜石（obsidian）为可选暗色主题。 */
 export type ThemeId = 'paper' | 'obsidian' | 'system';
 
+/** 界面使用模式：everyday（日常办公，全局默认）或 engineering（软件工程）。 */
+export type PresentationMode = 'everyday' | 'engineering';
+
 /** 桌面偏好。 */
 export interface DesktopPreferences {
   /** 是否发送系统通知。 */
   notificationsEnabled: boolean;
   /** 界面主题标识。 */
   theme: ThemeId;
+  /** 界面使用模式；缺省为日常办公。 */
+  presentationMode?: PresentationMode;
   /** 左侧导航是否折叠；空值表示用户还没有手动表态。 */
   sidebarCollapsed: boolean | null;
   /** 输入坞最近一次显式选择的模型名称；空值表示从未选过。 */

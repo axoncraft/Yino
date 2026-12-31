@@ -199,6 +199,18 @@ internal class YinoInsetsBridge(private val activity: AppCompatActivity) {
       view.height > 0 -> view.height
       else -> activity.resources.displayMetrics.heightPixels
     }
+    val cornerRadiusPx = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+      val platformInsets = insets.toWindowInsets()
+      val positions = intArrayOf(
+        android.view.RoundedCorner.POSITION_TOP_LEFT,
+        android.view.RoundedCorner.POSITION_TOP_RIGHT,
+        android.view.RoundedCorner.POSITION_BOTTOM_LEFT,
+        android.view.RoundedCorner.POSITION_BOTTOM_RIGHT,
+      )
+      positions.maxOfOrNull { pos -> platformInsets?.getRoundedCorner(pos)?.radius ?: 0 } ?: 0
+    } else {
+      0
+    }
     return YinoNativeUi.NativeInsetsSnapshot(
       safeTop = bars.top / density,
       safeRight = bars.right / density,
@@ -210,6 +222,7 @@ internal class YinoInsetsBridge(private val activity: AppCompatActivity) {
       navMode = if (isGestureNav) "gesture" else "buttons",
       rootWidth = rootWidthPx / density,
       rootHeight = rootHeightPx / density,
+      cornerRadius = cornerRadiusPx / density,
     )
   }
 

@@ -5,8 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{
-    FAILURE_FILE, FailureRecord, HANDLED_FILE, RelayMode, is_launchable, launcher_relative_path,
-    resolve_launcher_at, take_relaunch_argument, take_relaunch_mode_argument,
+    FAILURE_FILE, FailureRecord, HANDLED_FILE, RelayMode, desktop_launcher_relative_path,
+    is_launchable, launcher_relative_path, resolve_desktop_launcher_at, resolve_launcher_at,
+    take_relaunch_argument, take_relaunch_mode_argument,
 };
 
 fn os(value: &str) -> OsString {
@@ -88,6 +89,39 @@ fn launcher_resolution_does_not_fall_back_to_other_candidates() {
         fs::set_permissions(&launcher, permissions).expect("应可设置可执行位");
     }
     assert!(resolve_launcher_at(&root).is_ok());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn desktop_launcher_prefers_gui_binary_on_windows_and_falls_back() {
+    let root = temp_dir("desktop-launcher");
+    let launcher_dir = root.join("launcher");
+    fs::create_dir_all(&launcher_dir).expect("launcher 目录应可创建");
+    let cli_launcher = root.join(launcher_relative_path());
+    fs::write(&cli_launcher, b"cli").expect("CLI launcher 应可写入");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut permissions = fs::metadata(&cli_launcher).expect("元数据").permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&cli_launcher, permissions).expect("应可设置可执行位");
+    }
+
+    let (fallback, needs_subcommand) =
+        resolve_desktop_launcher_at(&root).expect("缺少伴生启动器时应回退 CLI launcher");
+    assert_eq!(fallback, cli_launcher);
+    assert!(needs_subcommand);
+
+    #[cfg(windows)]
+    {
+        let gui_launcher = root.join(desktop_launcher_relative_path());
+        fs::write(&gui_launcher, b"gui").expect("GUI launcher 应可写入");
+        let (preferred, needs_sub) =
+            resolve_desktop_launcher_at(&root).expect("存在伴生启动器时应优先命中");
+        assert_eq!(preferred, gui_launcher);
+        assert!(!needs_sub);
+    }
 
     let _ = fs::remove_dir_all(&root);
 }

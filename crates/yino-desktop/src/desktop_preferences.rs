@@ -47,6 +47,7 @@ fn snapshot(state: &DesktopState, runtime: &Runtime) -> DesktopPreferences {
     DesktopPreferences {
         notifications_enabled: state.notifications_enabled,
         theme: theme_of(state),
+        presentation_mode: yino_client_core::state::presentation_mode_of(state),
         sidebar_collapsed: runtime.sidebar_collapsed(),
         composer_model: runtime.composer_model(),
         composer_reasoning_effort: runtime.composer_reasoning_effort(),
@@ -66,6 +67,8 @@ pub struct DesktopPreferences {
     pub notifications_enabled: bool,
     /// 界面主题标识，取值为 `paper` 或 `obsidian`。
     pub theme: String,
+    /// 界面使用模式标识，取值为 `everyday`（日常办公）或 `engineering`（软件工程）。
+    pub presentation_mode: String,
     /// 左侧导航是否折叠；空值表示用户还没有手动表态。
     pub sidebar_collapsed: Option<bool>,
     /// 输入坞最近一次显式选择的模型名称；空值表示用户从未选过。
@@ -157,6 +160,24 @@ pub fn desktop_set_theme(theme: String) -> Result<DesktopPreferences, String> {
     Ok(snapshot(&state, runtime))
 }
 
+/// Tauri IPC 命令：切换界面使用模式（日常办公 / 软件工程）。
+///
+/// 日常办公为默认值并存空值，软件工程存 `engineering`。
+#[tauri::command(async)]
+pub fn desktop_set_presentation_mode(mode: String) -> Result<DesktopPreferences, String> {
+    let normalized = yino_client_core::state::normalize_presentation_mode(&mode);
+    let runtime = crate::connection::runtime();
+    let mut state = load_state();
+    state.presentation_mode = if normalized == yino_client_core::state::PRESENTATION_MODE_EVERYDAY {
+        None
+    } else {
+        Some(normalized.clone())
+    };
+    save_state(&state)?;
+    companion_island::sync_presentation_mode(&normalized);
+    Ok(snapshot(&state, runtime))
+}
+
 /// Tauri IPC 命令：设置左侧导航是否折叠。
 #[tauri::command(async)]
 pub fn desktop_set_sidebar_collapsed(collapsed: bool) -> Result<DesktopPreferences, String> {
@@ -233,6 +254,7 @@ mod tests {
         let value = serde_json::to_value(DesktopPreferences {
             notifications_enabled: true,
             theme: THEME_PAPER.to_string(),
+            presentation_mode: yino_client_core::state::PRESENTATION_MODE_EVERYDAY.to_string(),
             sidebar_collapsed: Some(true),
             composer_model: Some("deepseek-v4.1-flash".to_string()),
             composer_reasoning_effort: Some("high".to_string()),
@@ -245,6 +267,7 @@ mod tests {
         .expect("序列化");
         assert_eq!(value["notificationsEnabled"], true);
         assert_eq!(value["theme"], THEME_PAPER);
+        assert_eq!(value["presentationMode"], "everyday");
         assert_eq!(value["sidebarCollapsed"], true);
         assert_eq!(value["composerModel"], "deepseek-v4.1-flash");
         assert_eq!(value["composerReasoningEffort"], "high");
@@ -263,6 +286,7 @@ mod tests {
         let value = serde_json::to_value(DesktopPreferences {
             notifications_enabled: true,
             theme: THEME_PAPER.to_string(),
+            presentation_mode: yino_client_core::state::PRESENTATION_MODE_EVERYDAY.to_string(),
             sidebar_collapsed: None,
             composer_model: None,
             composer_reasoning_effort: None,

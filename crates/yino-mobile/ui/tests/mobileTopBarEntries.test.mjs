@@ -146,3 +146,39 @@ test('无障碍标签和元数据浅比较正确区分运行中与全部已结�
   assert.equal(sameMobileConversationMeta(base, { ...base, goalRunningCount: 1 }), false);
   assert.equal(sameMobileConversationMeta(base, { ...base, jobRunningCount: 1 }), false);
 });
+
+test('日常办公模式重命名入口并隐藏已结束的后台任务与并行协作', () => {
+  const finished = resolveTopBarSessionEntries(
+    true,
+    baseCounts({
+      jobCount: 2,
+      jobRunningCount: 0,
+      subagentCount: 1,
+      subagentRunningCount: 0,
+      goalCount: 1,
+      goalRunningCount: 0,
+    }),
+    'everyday',
+  );
+  assert.equal(finished.mode, 'single');
+  assert.equal(finished.singleEntry?.key, 'goals');
+  assert.equal(finished.singleEntry?.label, '任务进度');
+
+  const active = resolveTopBarSessionEntries(
+    true,
+    baseCounts({
+      jobCount: 1,
+      jobRunningCount: 1,
+      subagentCount: 2,
+      subagentRunningCount: 1,
+      goalCount: 1,
+      goalRunningCount: 0,
+    }),
+    'everyday',
+  );
+  assert.equal(active.mode, 'more');
+  assert.deepEqual(
+    active.entries.map((entry) => entry.label),
+    ['后台处理中', '并行协作', '任务进度'],
+  );
+});

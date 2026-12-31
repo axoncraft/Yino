@@ -34,6 +34,8 @@ interface VoiceModelListEditorProps {
   roles?: readonly string[];
   /** 是否禁用编辑。 */
   disabled?: boolean;
+  /** 移动端紧凑模式：去嵌套卡片、行内步进器与原生选择器。 */
+  compact?: boolean;
   /** 草稿变化回调。 */
   onChange: (models: VoiceModelInput[]) => void;
 }
@@ -43,6 +45,7 @@ export const VoiceModelListEditor: React.FC<VoiceModelListEditorProps> = ({
   models,
   roles,
   disabled = false,
+  compact = false,
   onChange,
 }) => {
   const nextIdRef = useRef(models.length);
@@ -101,109 +104,169 @@ export const VoiceModelListEditor: React.FC<VoiceModelListEditorProps> = ({
     onChange([...models, { ...EMPTY_VOICE_MODEL }]);
   };
 
-  return (
-    <section className="space-y-2" aria-label="语音产品清单">
-      <SectionHeading title="语音产品" description={`已配置 ${models.length} 项（ASR / TTS）`} />
+  const listContent =
+    models.length === 0 ? (
+      <EmptyState title="暂无语音产品" description="点击下方按钮添加 ASR 或 TTS 产品" />
+    ) : (
+      <div className="divide-hairline divide-border-hairline">
+        {models.map((model, index) => {
+          const rowId = rowIds[index] ?? `voice-row-fallback-${index}`;
+          const showAdvanced = expandedAdvanced[rowId] === true;
+          return (
+            <div key={rowId} className="@container px-3 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Text tone="secondary" size="xs" truncate className="min-w-0">
+                    {model.name.length > 0
+                      ? `产品 ${index + 1} · ${model.name}`
+                      : `产品 ${index + 1}`}
+                  </Text>
+                  <Chip>{voiceRoleBadge(model.role)}</Chip>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() => removeAt(index, rowId)}
+                >
+                  <TrashIcon size={13} className="text-danger" />
+                  <span className="text-danger">移除</span>
+                </Button>
+              </div>
 
-      <Panel clip>
-        {models.length === 0 ? (
-          <EmptyState title="暂无语音产品" description="点击下方按钮添加 ASR 或 TTS 产品" />
-        ) : (
-          <div className="divide-hairline divide-border-hairline">
-            {models.map((model, index) => {
-              const rowId = rowIds[index] ?? `voice-row-fallback-${index}`;
-              const showAdvanced = expandedAdvanced[rowId] === true;
-              return (
-                <div key={rowId} className="@container px-3 py-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Text tone="secondary" size="xs" truncate className="min-w-0">
-                        {model.name.length > 0
-                          ? `产品 ${index + 1} · ${model.name}`
-                          : `产品 ${index + 1}`}
-                      </Text>
-                      <Chip>{voiceRoleBadge(model.role)}</Chip>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
+              <div className={compact ? 'space-y-2.5' : 'grid grid-cols-1 @[480px]:grid-cols-2 gap-2'}>
+                {compact ? (
+                  <div className="min-h-[44px] flex items-center justify-between gap-3">
+                    <Text tone="secondary" size="xs">类型</Text>
+                    <Select
+                      label={`产品 ${index + 1} 类型`}
+                      variant="inline"
+                      value={model.role}
                       disabled={disabled}
-                      onClick={() => removeAt(index, rowId)}
-                    >
-                      <TrashIcon size={13} className="text-danger" />
-                      <span className="text-danger">移除</span>
-                    </Button>
+                      options={voiceRoleOptions(roles, model.role)}
+                      onChange={(value) => patch(index, { role: value })}
+                    />
                   </div>
+                ) : (
+                  <FormField label="类型">
+                    <Select
+                      label={`产品 ${index + 1} 类型`}
+                      value={model.role}
+                      disabled={disabled}
+                      options={voiceRoleOptions(roles, model.role)}
+                      onChange={(value) => patch(index, { role: value })}
+                    />
+                  </FormField>
+                )}
+                <FormField label="名称">
+                  <Input
+                    value={model.name}
+                    disabled={disabled}
+                    className={compact ? 'h-10 rounded-[10px]' : undefined}
+                    placeholder="如 doubao-tts"
+                    onChange={(event) => patch(index, { name: event.target.value })}
+                  />
+                </FormField>
+                <FormField label="产品 ID" className={compact ? undefined : 'col-span-1 @[480px]:col-span-2'}>
+                  <Input
+                    value={model.id}
+                    disabled={disabled}
+                    className={compact ? 'h-10 rounded-[10px]' : undefined}
+                    placeholder={voiceModelIdPlaceholder(protocol, model.role)}
+                    onChange={(event) => patch(index, { id: event.target.value })}
+                  />
+                </FormField>
 
-                  <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-2">
-                    <FormField label="类型">
-                      <Select
-                        label={`产品 ${index + 1} 类型`}
-                        value={model.role}
-                        disabled={disabled}
-                        options={voiceRoleOptions(roles, model.role)}
-                        onChange={(value) => patch(index, { role: value })}
-                      />
-                    </FormField>
-                    <FormField label="名称">
+                {model.role === 'tts' && (
+                  <>
+                    <FormField label="音色">
                       <Input
-                        value={model.name}
+                        value={model.voice}
                         disabled={disabled}
-                        placeholder="如 doubao-tts"
-                        onChange={(event) => patch(index, { name: event.target.value })}
+                        className={compact ? 'h-10 rounded-[10px]' : undefined}
+                        placeholder={voiceSpeakerPlaceholder(protocol)}
+                        onChange={(event) => patch(index, { voice: event.target.value })}
                       />
                     </FormField>
-                    <FormField label="产品 ID" className="col-span-1 @[480px]:col-span-2">
-                      <Input
-                        value={model.id}
-                        disabled={disabled}
-                        placeholder={voiceModelIdPlaceholder(protocol, model.role)}
-                        onChange={(event) => patch(index, { id: event.target.value })}
-                      />
-                    </FormField>
+                    {compact ? (
+                      <div className="min-h-[44px] flex items-center justify-between gap-3">
+                        <Text tone="secondary" size="xs">语速</Text>
+                        <NumberInput
+                          compact
+                          label={`产品 ${index + 1} 语速`}
+                          value={model.speechRate}
+                          min={-50}
+                          max={100}
+                          step={5}
+                          integer
+                          disabled={disabled}
+                          onChange={(next) => patch(index, { speechRate: next })}
+                        />
+                      </div>
+                    ) : (
+                      <FormField label="语速">
+                        <NumberInput
+                          label={`产品 ${index + 1} 语速`}
+                          value={model.speechRate}
+                          min={-50}
+                          max={100}
+                          step={5}
+                          integer
+                          disabled={disabled}
+                          onChange={(next) => patch(index, { speechRate: next })}
+                        />
+                      </FormField>
+                    )}
+                  </>
+                )}
+              </div>
 
-                    {model.role === 'tts' && (
+              <div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  aria-expanded={showAdvanced}
+                  onClick={() => toggleAdvanced(rowId)}
+                >
+                  <ChevronDownIcon
+                    size={12}
+                    className={`transition-transform ${showAdvanced ? 'rotate-0' : '-rotate-90'}`}
+                  />
+                  高级设置
+                </Button>
+                {showAdvanced && (
+                  <div className={compact ? 'mt-2 space-y-2.5' : 'mt-2 grid grid-cols-1 @[480px]:grid-cols-2 gap-2'}>
+                    {compact ? (
                       <>
-                        <FormField label="音色">
-                          <Input
-                            value={model.voice}
-                            disabled={disabled}
-                            placeholder={voiceSpeakerPlaceholder(protocol)}
-                            onChange={(event) => patch(index, { voice: event.target.value })}
-                          />
-                        </FormField>
-                        <FormField label="语速">
+                        <div className="min-h-[44px] flex items-center justify-between gap-3">
+                          <Text tone="secondary" size="xs">优先级</Text>
                           <NumberInput
-                            label={`产品 ${index + 1} 语速`}
-                            value={model.speechRate}
-                            min={-50}
-                            max={100}
-                            step={5}
+                            compact
+                            label={`产品 ${index + 1} 优先级`}
+                            value={model.priority}
+                            step={1}
                             integer
                             disabled={disabled}
-                            onChange={(next) => patch(index, { speechRate: next })}
+                            onChange={(next) => patch(index, { priority: next })}
                           />
-                        </FormField>
+                        </div>
+                        <div className="min-h-[44px] flex items-center justify-between gap-3">
+                          <Text tone="secondary" size="xs">权重</Text>
+                          <NumberInput
+                            compact
+                            label={`产品 ${index + 1} 权重`}
+                            value={model.weight}
+                            min={1}
+                            step={1}
+                            integer
+                            disabled={disabled}
+                            onChange={(next) => patch(index, { weight: next })}
+                          />
+                        </div>
                       </>
-                    )}
-                  </div>
-
-                  <div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={disabled}
-                      aria-expanded={showAdvanced}
-                      onClick={() => toggleAdvanced(rowId)}
-                    >
-                      <ChevronDownIcon
-                        size={12}
-                        className={`transition-transform ${showAdvanced ? 'rotate-0' : '-rotate-90'}`}
-                      />
-                      高级设置
-                    </Button>
-                    {showAdvanced && (
-                      <div className="mt-2 grid grid-cols-1 @[480px]:grid-cols-2 gap-2">
+                    ) : (
+                      <>
                         <FormField label="优先级">
                           <NumberInput
                             label={`产品 ${index + 1} 优先级`}
@@ -225,104 +288,121 @@ export const VoiceModelListEditor: React.FC<VoiceModelListEditorProps> = ({
                             onChange={(next) => patch(index, { weight: next })}
                           />
                         </FormField>
-                        {model.role === 'asr' && protocol === 'volcengine-ark-multimodal' && (
-                          <>
-                            <FormField label="热词表 ID">
-                              <Input
-                                value={model.boostingTableId ?? ''}
-                                disabled={disabled}
-                                placeholder="可选，云端热词表 ID"
-                                onChange={(event) =>
-                                  patch(index, { boostingTableId: event.target.value })
-                                }
-                              />
-                            </FormField>
-                            <FormField label="替换词表 ID">
-                              <Input
-                                value={model.correctTableId ?? ''}
-                                disabled={disabled}
-                                placeholder="可选，云端替换词表 ID"
-                                onChange={(event) =>
-                                  patch(index, { correctTableId: event.target.value })
-                                }
-                              />
-                            </FormField>
-                          </>
-                        )}
-                        {model.role === 'asr' && protocol === 'dashscope' && (
-                          <FormField label="定制热词 ID" className="col-span-1 @[480px]:col-span-2">
-                            <Input
-                              value={model.vocabularyId ?? ''}
-                              disabled={disabled}
-                              placeholder="可选，百炼热词 ID"
-                              onChange={(event) =>
-                                patch(index, { vocabularyId: event.target.value })
-                              }
-                            />
-                          </FormField>
-                        )}
-                        {model.role === 'tts' && (() => {
-                          const rawTags =
-                            toneTagsDrafts[rowId] ?? formatToneTagsInput(model.toneTags);
-                          const analysis = analyzeToneTagsInput(rawTags);
-                          const issues: string[] = [];
-                          if (analysis.tooLongCount > 0) {
-                            issues.push(
-                              `已忽略 ${analysis.tooLongCount} 个超长标签（限 ${MAX_TONE_TAG_CHARS} 字）`,
-                            );
-                          }
-                          if (analysis.invalidCount > 0) {
-                            issues.push(`已忽略 ${analysis.invalidCount} 个含非法符号的标签`);
-                          }
-                          if (analysis.overflowCount > 0) {
-                            issues.push(
-                              `最多 ${MAX_TONE_TAGS} 个，末尾 ${analysis.overflowCount} 个不保存`,
-                            );
-                          }
-                          return (
-                            <FormField
-                              label="语气标签"
-                              className="col-span-1 @[480px]:col-span-2"
-                            >
-                              <div className="space-y-1.5">
-                                <Textarea
-                                  rows={3}
-                                  value={rawTags}
-                                  disabled={disabled}
-                                  placeholder={voiceToneTagsPlaceholder(protocol)}
-                                  onChange={(event) => {
-                                    const raw = event.target.value;
-                                    setToneTagsDrafts((prev) => ({ ...prev, [rowId]: raw }));
-                                    patch(index, {
-                                      toneTags: analyzeToneTagsInput(raw).tags,
-                                    });
-                                  }}
-                                />
-                                <Text size="xs" tone="secondary" className="block">
-                                  支持「标签：含义」格式（如 [sad]：悲伤），逗号、顿号、换行或空格分隔，最多 {MAX_TONE_TAGS} 条；留空则不启用语气控制
-                                </Text>
-                                {issues.length > 0 && (
-                                  <Text size="xs" tone="warning" className="block">
-                                    {issues.join('；')}
-                                  </Text>
-                                )}
-                              </div>
-                            </FormField>
-                          );
-                        })()}
-                      </div>
+                      </>
                     )}
+                    {model.role === 'asr' && protocol === 'volcengine-ark-multimodal' && (
+                      <>
+                        <FormField label="热词表 ID">
+                          <Input
+                            value={model.boostingTableId ?? ''}
+                            disabled={disabled}
+                            className={compact ? 'h-10 rounded-[10px]' : undefined}
+                            placeholder="可选，云端热词表 ID"
+                            onChange={(event) =>
+                              patch(index, { boostingTableId: event.target.value })
+                            }
+                          />
+                        </FormField>
+                        <FormField label="替换词表 ID">
+                          <Input
+                            value={model.correctTableId ?? ''}
+                            disabled={disabled}
+                            className={compact ? 'h-10 rounded-[10px]' : undefined}
+                            placeholder="可选，云端替换词表 ID"
+                            onChange={(event) =>
+                              patch(index, { correctTableId: event.target.value })
+                            }
+                          />
+                        </FormField>
+                      </>
+                    )}
+                    {model.role === 'asr' && protocol === 'dashscope' && (
+                      <FormField label="定制热词 ID" className={compact ? undefined : 'col-span-1 @[480px]:col-span-2'}>
+                        <Input
+                          value={model.vocabularyId ?? ''}
+                          disabled={disabled}
+                          className={compact ? 'h-10 rounded-[10px]' : undefined}
+                          placeholder="可选，百炼热词 ID"
+                          onChange={(event) =>
+                            patch(index, { vocabularyId: event.target.value })
+                          }
+                        />
+                      </FormField>
+                    )}
+                    {model.role === 'tts' && (() => {
+                      const rawTags =
+                        toneTagsDrafts[rowId] ?? formatToneTagsInput(model.toneTags);
+                      const analysis = analyzeToneTagsInput(rawTags);
+                      const issues: string[] = [];
+                      if (analysis.tooLongCount > 0) {
+                        issues.push(
+                          `已忽略 ${analysis.tooLongCount} 个超长标签（限 ${MAX_TONE_TAG_CHARS} 字）`,
+                        );
+                      }
+                      if (analysis.invalidCount > 0) {
+                        issues.push(`已忽略 ${analysis.invalidCount} 个含非法符号的标签`);
+                      }
+                      if (analysis.overflowCount > 0) {
+                        issues.push(
+                          `最多 ${MAX_TONE_TAGS} 个，末尾 ${analysis.overflowCount} 个不保存`,
+                        );
+                      }
+                      return (
+                        <FormField
+                          label="语气标签"
+                          className={compact ? undefined : 'col-span-1 @[480px]:col-span-2'}
+                        >
+                          <div className="space-y-1.5">
+                            <Textarea
+                              rows={3}
+                              value={rawTags}
+                              disabled={disabled}
+                              placeholder={voiceToneTagsPlaceholder(protocol)}
+                              onChange={(event) => {
+                                const raw = event.target.value;
+                                setToneTagsDrafts((prev) => ({ ...prev, [rowId]: raw }));
+                                patch(index, {
+                                  toneTags: analyzeToneTagsInput(raw).tags,
+                                });
+                              }}
+                            />
+                            <Text size="xs" tone="secondary" className="block">
+                              支持「标签：含义」格式（如 [sad]：悲伤），逗号、顿号、换行或空格分隔，最多 {MAX_TONE_TAGS} 条；留空则不启用语气控制
+                            </Text>
+                            {issues.length > 0 && (
+                              <Text size="xs" tone="warning" className="block">
+                                {issues.join('；')}
+                              </Text>
+                            )}
+                          </div>
+                        </FormField>
+                      );
+                    })()}
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Panel>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+
+  return (
+    <section className="space-y-2" aria-label="语音产品清单">
+      <SectionHeading title="语音产品" description={`已配置 ${models.length} 项（ASR / TTS）`} />
+
+      {compact ? (
+        <div className="rounded-[12px] bg-surface-sunken/50 divide-hairline divide-border-hairline overflow-clip">
+          {listContent}
+        </div>
+      ) : (
+        <Panel clip>{listContent}</Panel>
+      )}
 
       <Button
         variant="outline"
         size="sm"
+        className={compact ? 'w-full min-h-[42px] rounded-[10px]' : undefined}
         disabled={disabled}
         onClick={appendRow}
       >

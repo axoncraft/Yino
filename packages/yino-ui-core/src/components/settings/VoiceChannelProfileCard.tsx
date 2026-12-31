@@ -3,6 +3,7 @@ import {
   AlertCircleIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CloseIcon,
   EditIcon,
   KeyIcon,
@@ -17,7 +18,7 @@ import type {
 } from '../../types';
 import * as ipc from '../../ipc';
 import { Button, Input, NumberInput, Switch } from '../ui/controls';
-import { ConfirmDialog, Select } from '../ui/overlays';
+import { ConfirmDialog, Modal, Select } from '../ui/overlays';
 import {
   Banner,
   Chip,
@@ -74,6 +75,8 @@ export interface VoiceChannelProfileCardProps {
   onChanged: () => void;
   /** 关闭新建卡片。 */
   onCancelCreate: () => void;
+  /** 移动端紧凑模式：清单行 + 底部表单编辑。 */
+  compact?: boolean;
 }
 
 export const VoiceChannelProfileCard: React.FC<VoiceChannelProfileCardProps> = ({
@@ -87,6 +90,7 @@ export const VoiceChannelProfileCard: React.FC<VoiceChannelProfileCardProps> = (
   onToggle,
   onChanged,
   onCancelCreate,
+  compact = false,
 }) => {
   const [draft, setDraft] = useState<VoiceChannelInput>(EMPTY_VOICE_CHANNEL);
   const [draftModels, setDraftModels] = useState<VoiceModelInput[]>([]);
@@ -166,6 +170,303 @@ export const VoiceChannelProfileCard: React.FC<VoiceChannelProfileCardProps> = (
   const isCreate = channel === null;
   const displayName = isCreate ? '新建供应商' : channel.name;
   const keyEnv = (draft.apiKeyEnv ?? '').trim();
+  const closeEditor = () => (isCreate ? onCancelCreate() : onToggle());
+
+  const formBody = (
+    <div className={compact ? 'space-y-4' : '@container px-3 py-3 space-y-4 hairline-t border-border-hairline bg-surface'}>
+      {error !== null && (
+        <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={error} />
+      )}
+
+      <div className={compact ? 'space-y-3' : 'grid grid-cols-1 @[480px]:grid-cols-2 gap-3'}>
+        {compact ? (
+          <div className="min-h-[48px] flex items-center justify-between gap-3 hairline-b border-border-hairline">
+            <Text tone="secondary" size="xs">供应商</Text>
+            <Select
+              label="语音供应商"
+              variant="inline"
+              value={draft.protocol}
+              options={voiceProtocolOptions(protocols, draft.protocol)}
+              onChange={(value) => {
+                setDraft((current) => applyVoiceProtocolDefaults(current, value));
+                setDraftModels((current) => stripForeignVoiceModelTables(current, value));
+                setError(null);
+              }}
+            />
+          </div>
+        ) : (
+          <FormField label="供应商">
+            <Select
+              label="语音供应商"
+              value={draft.protocol}
+              options={voiceProtocolOptions(protocols, draft.protocol)}
+              onChange={(value) => {
+                setDraft((current) => applyVoiceProtocolDefaults(current, value));
+                setDraftModels((current) => stripForeignVoiceModelTables(current, value));
+                setError(null);
+              }}
+            />
+          </FormField>
+        )}
+        <FormField label="名称">
+          <Input
+            value={draft.name}
+            className={compact ? 'h-10 rounded-[10px]' : undefined}
+            placeholder={draft.protocol === 'dashscope' ? '如 bailian' : '如 volcengine'}
+            onChange={(event) => {
+              setDraft({ ...draft, name: event.target.value });
+              setError(null);
+            }}
+          />
+        </FormField>
+        <FormField label="接口地址" className={compact ? undefined : 'col-span-1 @[480px]:col-span-2'}>
+          <Input
+            value={draft.baseUrl}
+            className={compact ? 'h-10 rounded-[10px]' : undefined}
+            placeholder={baseUrlPlaceholder(draft.protocol)}
+            onChange={(event) => {
+              setDraft({ ...draft, baseUrl: event.target.value });
+              setError(null);
+            }}
+          />
+          {voiceBaseUrlHint(draft.protocol) !== undefined && (
+            <Text tone="secondary" size="xs" className="block mt-1">
+              {voiceBaseUrlHint(draft.protocol)}
+            </Text>
+          )}
+        </FormField>
+        <FormField label="密钥变量" className={compact ? undefined : 'col-span-1 @[480px]:col-span-2'}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={draft.apiKeyEnv ?? ''}
+              placeholder={apiKeyEnvPlaceholder(draft.protocol)}
+              onChange={(event) => {
+                setDraft({ ...draft, apiKeyEnv: event.target.value });
+                setError(null);
+              }}
+              className={compact ? 'flex-1 min-w-[140px] h-10 rounded-[10px]' : 'flex-1 min-w-[160px]'}
+            />
+            <Button
+              variant={compact ? 'ghost' : 'outline'}
+              size="sm"
+              className={compact ? 'min-h-[40px] text-text-link' : undefined}
+              disabled={keyEnv.length === 0}
+              onClick={() => setSecretOpen(true)}
+            >
+              <KeyIcon size={13} />
+              配置密钥
+            </Button>
+          </div>
+        </FormField>
+        <div className={compact ? undefined : 'col-span-1 @[480px]:col-span-2'}>
+          <ToggleField
+            label="启用"
+            description="关闭后暂停使用，配置仍会保留"
+            control={
+              <Switch
+                label="启用语音供应商"
+                checked={draft.enabled}
+                onChange={(next) => setDraft({ ...draft, enabled: next })}
+              />
+            }
+          />
+        </div>
+      </div>
+
+      <div>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((current) => !current)}
+        >
+          <ChevronDownIcon
+            size={12}
+            className={`transition-transform ${advancedOpen ? 'rotate-0' : '-rotate-90'}`}
+          />
+          高级设置
+        </Button>
+        {advancedOpen && (
+          <div className={compact ? 'mt-2 space-y-2.5' : 'mt-2 grid grid-cols-1 @[480px]:grid-cols-2 gap-3'}>
+            <div className={compact ? 'flex items-center justify-between gap-3' : undefined}>
+              {compact ? (
+                <>
+                  <Text tone="secondary" size="xs">优先级</Text>
+                  <NumberInput
+                    compact
+                    label="供应商优先级"
+                    value={draft.priority}
+                    step={1}
+                    integer
+                    onChange={(next) => setDraft({ ...draft, priority: next })}
+                  />
+                </>
+              ) : (
+                <FormField label="优先级">
+                  <NumberInput
+                    label="供应商优先级"
+                    value={draft.priority}
+                    step={1}
+                    integer
+                    onChange={(next) => setDraft({ ...draft, priority: next })}
+                  />
+                </FormField>
+              )}
+            </div>
+            <div className={compact ? 'flex items-center justify-between gap-3' : undefined}>
+              {compact ? (
+                <>
+                  <Text tone="secondary" size="xs">权重</Text>
+                  <NumberInput
+                    compact
+                    label="供应商权重"
+                    value={draft.weight}
+                    min={1}
+                    step={1}
+                    integer
+                    onChange={(next) => setDraft({ ...draft, weight: next })}
+                  />
+                </>
+              ) : (
+                <FormField label="权重">
+                  <NumberInput
+                    label="供应商权重"
+                    value={draft.weight}
+                    min={1}
+                    step={1}
+                    integer
+                    onChange={(next) => setDraft({ ...draft, weight: next })}
+                  />
+                </FormField>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <VoiceModelListEditor
+        compact={compact}
+        protocol={draft.protocol}
+        models={draftModels}
+        roles={roles}
+        disabled={busy}
+        onChange={(next) => {
+          setDraftModels(next);
+          setError(null);
+        }}
+      />
+
+      {!compact && (
+        <div className="flex items-center gap-2">
+          {!isCreate && (
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmRemove(true)}>
+              <TrashIcon size={13} className="text-danger" />
+              <span className="text-danger">移除供应商</span>
+            </Button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="outline" size="sm" disabled={busy} onClick={closeEditor}>
+              <CloseIcon size={13} />
+              取消
+            </Button>
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => void save()}>
+              <CheckIcon size={13} />
+              {busy ? '保存中' : '保存'}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={confirmRemove}
+        onClose={() => setConfirmRemove(false)}
+        onConfirm={() => void remove()}
+        title={`移除供应商 ${displayName}？`}
+        description={`移除后将同步删除名下 ${models.length} 个产品，不可撤销。`}
+        tone="danger"
+        icon={<TrashIcon size={16} />}
+        confirmLabel="确认移除"
+        busyLabel="移除中"
+        cancelLabel="取消"
+        busy={busy}
+      />
+      <SecretDialog
+        open={secretOpen}
+        envKey={keyEnv}
+        onClose={() => setSecretOpen(false)}
+        onChanged={onChanged}
+      />
+    </>
+  );
+
+  if (compact) {
+    return (
+      <>
+        {!isCreate && (
+          <button
+            type="button"
+            onClick={onToggle}
+            className="w-full min-h-[58px] px-3.5 py-2.5 flex items-center gap-3 text-left active:bg-hover transition-colors duration-100"
+          >
+            <WaveformIcon size={16} className="shrink-0 text-text-secondary" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Text size="sm" strong truncate className="min-w-0">
+                  {displayName}
+                </Text>
+                <Chip>{voiceProtocolLabel(channel.protocol)}</Chip>
+                {!channel.enabled && <Chip tone="warning">已停用</Chip>}
+              </div>
+              <Text tone="tertiary" size="xs" truncate className="block mt-0.5 tabular-nums">
+                {channel.apiKeyConfigured ? '已配密钥' : '未配密钥'} · {models.length} 个产品
+              </Text>
+            </div>
+            <ChevronRightIcon size={15} className="shrink-0 text-text-tertiary" />
+          </button>
+        )}
+        {open && (
+          <Modal
+            open={open}
+            onClose={closeEditor}
+            title={isCreate ? '添加语音供应商' : displayName}
+            variant="bar"
+          >
+            <div className="w-full min-h-0 flex flex-col">
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5">{formBody}</div>
+              <div className="shrink-0 px-4 py-3 hairline-t border-border-hairline bg-surface flex items-center gap-2.5">
+                {!isCreate && (
+                  <Button
+                    variant="danger"
+                    size="md"
+                    className="min-h-[44px] rounded-[12px]"
+                    disabled={busy}
+                    onClick={() => setConfirmRemove(true)}
+                  >
+                    移除
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  size="md"
+                  className="flex-1 min-h-[44px] rounded-[12px]"
+                  disabled={busy}
+                  onClick={() => void save()}
+                >
+                  {busy ? '保存中…' : '保存'}
+                </Button>
+              </div>
+            </div>
+          </Modal>
+        )}
+        {dialogs}
+      </>
+    );
+  }
 
   return (
     <Panel clip>
@@ -206,193 +507,8 @@ export const VoiceChannelProfileCard: React.FC<VoiceChannelProfileCardProps> = (
         </div>
       </ListRow>
 
-      {open && (
-        <div className="@container px-3 py-3 space-y-4 hairline-t border-border-hairline bg-surface">
-          {error !== null && (
-            <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={error} />
-          )}
-
-          <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-3">
-            <FormField label="供应商">
-              <Select
-                label="语音供应商"
-                value={draft.protocol}
-                options={voiceProtocolOptions(protocols, draft.protocol)}
-                onChange={(value) => {
-                  setDraft((current) => applyVoiceProtocolDefaults(current, value));
-                  setDraftModels((current) => stripForeignVoiceModelTables(current, value));
-                  setError(null);
-                }}
-              />
-            </FormField>
-            <FormField label="名称">
-              <Input
-                value={draft.name}
-                placeholder={draft.protocol === 'dashscope' ? '如 bailian' : '如 volcengine'}
-                onChange={(event) => {
-                  setDraft({ ...draft, name: event.target.value });
-                  setError(null);
-                }}
-              />
-            </FormField>
-            <FormField label="接口地址" className="col-span-1 @[480px]:col-span-2">
-              <Input
-                value={draft.baseUrl}
-                placeholder={baseUrlPlaceholder(draft.protocol)}
-                onChange={(event) => {
-                  setDraft({ ...draft, baseUrl: event.target.value });
-                  setError(null);
-                }}
-              />
-              {voiceBaseUrlHint(draft.protocol) !== undefined && (
-                <Text tone="secondary" size="xs" className="block mt-1">
-                  {voiceBaseUrlHint(draft.protocol)}
-                </Text>
-              )}
-            </FormField>
-            <FormField label="密钥变量" className="col-span-1 @[480px]:col-span-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  value={draft.apiKeyEnv ?? ''}
-                  placeholder={apiKeyEnvPlaceholder(draft.protocol)}
-                  onChange={(event) => {
-                    setDraft({ ...draft, apiKeyEnv: event.target.value });
-                    setError(null);
-                  }}
-                  className="flex-1 min-w-[160px]"
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={keyEnv.length === 0}
-                  onClick={() => setSecretOpen(true)}
-                >
-                  <KeyIcon size={13} />
-                  配置密钥
-                </Button>
-              </div>
-            </FormField>
-            <div className="col-span-1 @[480px]:col-span-2">
-              <ToggleField
-                label="启用"
-                description="关闭后暂停使用，配置仍会保留"
-                control={
-                  <Switch
-                    label="启用语音供应商"
-                    checked={draft.enabled}
-                    onChange={(next) => setDraft({ ...draft, enabled: next })}
-                  />
-                }
-              />
-            </div>
-          </div>
-
-          <div>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              aria-expanded={advancedOpen}
-              onClick={() => setAdvancedOpen((current) => !current)}
-            >
-              <ChevronDownIcon
-                size={12}
-                className={`transition-transform ${advancedOpen ? 'rotate-0' : '-rotate-90'}`}
-              />
-              高级设置
-            </Button>
-            {advancedOpen && (
-              <div className="mt-2 grid grid-cols-1 @[480px]:grid-cols-2 gap-3">
-                <FormField label="优先级">
-                  <NumberInput
-                    label="供应商优先级"
-                    value={draft.priority}
-                    step={1}
-                    integer
-                    onChange={(next) => setDraft({ ...draft, priority: next })}
-                  />
-                </FormField>
-                <FormField label="权重">
-                  <NumberInput
-                    label="供应商权重"
-                    value={draft.weight}
-                    min={1}
-                    step={1}
-                    integer
-                    onChange={(next) => setDraft({ ...draft, weight: next })}
-                  />
-                </FormField>
-              </div>
-            )}
-          </div>
-
-          <VoiceModelListEditor
-            protocol={draft.protocol}
-            models={draftModels}
-            roles={roles}
-            disabled={busy}
-            onChange={(next) => {
-              setDraftModels(next);
-              setError(null);
-            }}
-          />
-
-          <div className="flex items-center gap-2">
-            {!isCreate && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => setConfirmRemove(true)}
-              >
-                <TrashIcon size={13} className="text-danger" />
-                <span className="text-danger">移除供应商</span>
-              </Button>
-            )}
-            <div className="ml-auto flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => (isCreate ? onCancelCreate() : onToggle())}
-              >
-                <CloseIcon size={13} />
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={busy}
-                onClick={() => void save()}
-              >
-                <CheckIcon size={13} />
-                {busy ? '保存中' : '保存'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <ConfirmDialog
-        open={confirmRemove}
-        onClose={() => setConfirmRemove(false)}
-        onConfirm={() => void remove()}
-        title={`移除供应商 ${displayName}？`}
-        description={`移除后将同步删除名下 ${models.length} 个产品，不可撤销。`}
-        tone="danger"
-        icon={<TrashIcon size={16} />}
-        confirmLabel="确认移除"
-        busyLabel="移除中"
-        cancelLabel="取消"
-        busy={busy}
-      />
-
-      <SecretDialog
-        open={secretOpen}
-        envKey={keyEnv}
-        onClose={() => setSecretOpen(false)}
-        onChanged={onChanged}
-      />
+      {open && formBody}
+      {dialogs}
     </Panel>
   );
 };

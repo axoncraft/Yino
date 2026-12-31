@@ -8,6 +8,7 @@ import {
   subscribeTurnProgress,
   type TurnProgressSnapshot,
 } from '@yino/ui-core/conversation/turnProgress';
+import { useSessionPresentationMode } from '@yino/ui-core/presentationMode';
 import { applyTheme } from '@yino/ui-core/theme';
 import { installIslandCueUnlock, playIslandCue } from '@yino/ui-core/speech/islandCueAudio';
 import { invalidateVoiceRuntimeCache } from '@yino/ui-core/speech/voicePermission';
@@ -318,17 +319,25 @@ export function useCompanionIslandBridge({
   const rtHasPendingQuestion = sessionRuntime?.hasPendingQuestion === true;
   const selectedWorking = isRunning(sessionRuntime);
 
+  const bridgeSessionKey =
+    selection === null ? null : `${selection.workspaceId}:${selection.sessionId}`;
+  const { mode: presentationMode } = useSessionPresentationMode(bridgeSessionKey);
   const selectedSessionId = selection?.draft === true ? null : (selection?.sessionId ?? null);
   const bgRun = selectedSessionId === null ? workspaceSignals.runningSession : null;
   const backgroundSession = !selectedWorking ? workspaceSignals.runningSession : null;
   const effectiveWorking = selectedWorking || bgRun !== null;
   const totalRunningCount = Math.max(workspaceSignals.runningSessionCount, selectedWorking ? 1 : 0);
+  const everyday = presentationMode === 'everyday';
   const effectiveWorkingText = selectedWorking
     ? rtTurnRunning
       ? '正在准备'
       : rtActiveSubagents > 0
-        ? `子代理执行中（${rtActiveSubagents}）`
-        : `后台作业执行中（${rtActiveJobs}）`
+        ? everyday
+          ? `并行协作中（${rtActiveSubagents}）`
+          : `子代理执行中（${rtActiveSubagents}）`
+        : everyday
+          ? `后台处理中（${rtActiveJobs}）`
+          : `后台作业执行中（${rtActiveJobs}）`
     : bgRun !== null
       ? totalRunningCount > 1
         ? `${totalRunningCount} 个会话运行中`

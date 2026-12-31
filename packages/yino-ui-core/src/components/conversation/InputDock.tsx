@@ -23,6 +23,8 @@ import { useVoiceDockBridge } from './useVoiceDockBridge';
 import { useHoldToTalk } from './useHoldToTalk';
 import { useExpiringNotice } from './composerNotice';
 import { useComposerAttachments } from './useComposerAttachments';
+import { useComposerClipboard } from './useComposerClipboard';
+import { ComposerClipboardStrip } from './ComposerClipboardStrip';
 import { useComposerEditing, type CaretRange } from './useComposerEditing';
 import { useComposerLinks } from './useComposerLinks';
 import { useInputHistory } from './useInputHistory';
@@ -132,7 +134,7 @@ export const InputDock: React.FC<InputDockProps> = ({
   /** 候选菜单的锚点：菜单贴在卡片上沿，与它同宽。 */
   const cardRef = React.useRef<HTMLDivElement>(null);
   const {
-    attachments, notice, dragging, notify, handlePaste, pick, captureScreen, remove, clear, stageLargeText, dropHandlers,
+    attachments, notice, dragging, notify, handlePaste, pick, captureScreen, addAttachment, remove, clear, stageLargeText, dropHandlers,
   } = useComposerAttachments(sessionKey, {
     enableScreenCapture: !compact && !mobile && enabled,
     enableNativeDrop: !compact && !mobile && enabled,
@@ -253,6 +255,16 @@ export const InputDock: React.FC<InputDockProps> = ({
     draftKey: sessionKey,
   });
   pasteProjection.current = links.projectPaste;
+  const clipboard = useComposerClipboard({
+    enabled: !compact && enabled && !readOnly,
+    sessionKey,
+    currentText: text,
+    preparePaste,
+    onStageLargeText: stageLargeText,
+    onCommitText: (next, nextCaret) => { editing.commit(next); setPendingCaret(nextCaret); },
+    onStageImageAttachment: addAttachment,
+    onNotify: notify,
+  });
   /** `@` 文件引用、`/` 指令与输入历史各一个控制器：取数与缓存都不属于渲染。 */
   const references = useReferenceCompletion({ workspaceRoot, text, caret });
   const slash = useSlashCompletion({ text, caret });
@@ -493,6 +505,7 @@ export const InputDock: React.FC<InputDockProps> = ({
               <ComposerWorkingLine primary={command.label} elapsedMs={command.elapsedMs} queued={0} interruptible={false} />
             )}
             <ComposerNotices error={error} localError={localError} notice={notice} />
+            <ComposerClipboardStrip candidate={clipboard.candidate} busy={clipboard.busy} onApply={() => void clipboard.applyToComposer()} onDismiss={clipboard.dismiss} />
             {/* 工作状态行：与 TUI 的 composer dock 同位置同口径，运行期间一直保留。 */}
             {working !== null && (
               <ComposerWorkingLine
@@ -617,7 +630,7 @@ export const InputDock: React.FC<InputDockProps> = ({
                   }}
                   onCompositionStart={() => { setComposing(true); editing.onCompositionStart(); }}
                   onCompositionEnd={(event) => { setComposing(false); editing.onCompositionEnd(event); }}
-                  onKeyDown={onKeyDown} onFocus={onInputFocus}
+                  onKeyDown={onKeyDown} onFocus={() => { onInputFocus?.(); void clipboard.inspectOnFocus(); }}
                   onContextMenu={mobile ? undefined : (event) => menu.open(event, editing.buildMenu())}
                   ariaExpanded={openCandidates !== null} ariaControls={openCandidates?.listId}
                   ariaActiveDescendant={openCandidates === null ? undefined : composerOptionId(openCandidates.listId, openCandidates.index)}

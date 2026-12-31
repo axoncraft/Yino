@@ -74,10 +74,6 @@ export interface MobileWorkspaceLayoutProps {
   onDismissLocalNotice: () => void;
   onOpenSessionById: (sessionId: string) => void;
   onCreateDraft: () => void;
-  incomingShareText: string | null;
-  incomingShareSource?: 'share' | 'clipboard';
-  onStageShareText: (text: string) => void;
-  onClearIncomingShareText: () => void;
   incomingShareAttachment: AttachmentRef | null;
   onClearIncomingShareAttachment: () => void;
 }

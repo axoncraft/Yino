@@ -18,8 +18,9 @@
 $version            = "<版本号>"
 $binaryPath         = "target\x86_64-pc-windows-msvc\release\yino.exe"
 $desktopBinaryPath  = "target\x86_64-pc-windows-msvc\release\yino-desktop.exe"
-$launcherPath       = "target\x86_64-pc-windows-msvc\release\yino-launcher.exe"
-$manifestPath       = "dist\current.json"
+$launcherPath        = "target\x86_64-pc-windows-msvc\release\yino-launcher.exe"
+$desktopLauncherPath = "target\x86_64-pc-windows-msvc\release\yino-desktop-launcher.exe"
+$manifestPath        = "dist\current.json"
 @{ versionId = $version } | ConvertTo-Json -Compress | Set-Content -NoNewline $manifestPath
 
 wix build installer/windows/yino.wxs `
@@ -30,6 +31,7 @@ wix build installer/windows/yino.wxs `
   -d "BinaryPath=$binaryPath" `
   -d "DesktopBinaryPath=$desktopBinaryPath" `
   -d "LauncherPath=$launcherPath" `
+  -d "DesktopLauncherPath=$desktopLauncherPath" `
   -d "CurrentManifestPath=$manifestPath" `
   -d "IconPath=crates\yino-desktop\icons\icon.ico" `
   -o "dist/yino-$version-x86_64-pc-windows-msvc.msi"

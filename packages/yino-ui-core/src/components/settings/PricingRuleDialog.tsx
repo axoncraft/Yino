@@ -48,6 +48,8 @@ export interface PricingRuleDialogProps {
   rule?: PriceRule;
   /** 提交：返回 true 表示已落库并应关闭弹窗。 */
   onSubmit: (input: PriceRuleInput) => Promise<boolean>;
+  /** 可选删除回调（移动端编辑底单内删除）。 */
+  onDelete?: () => void;
 }
 
 export const PricingRuleDialog: React.FC<PricingRuleDialogProps> = ({
@@ -55,6 +57,7 @@ export const PricingRuleDialog: React.FC<PricingRuleDialogProps> = ({
   onClose,
   rule,
   onSubmit,
+  onDelete,
 }) => {
   const [pattern, setPattern] = useState('');
   const [style, setStyle] = useState<PricingStyle>('openai');
@@ -145,7 +148,11 @@ export const PricingRuleDialog: React.FC<PricingRuleDialogProps> = ({
       title={editing ? '编辑定价' : '新增定价'}
       size="lg"
       hint="单价单位为美元 / 百万 Token"
-      secondary={{ label: '取消', onClick: onClose }}
+      secondary={
+        editing && onDelete !== undefined
+          ? { label: '删除', danger: true, onClick: onDelete }
+          : { label: '取消', onClick: onClose }
+      }
       primary={{
         label: editing ? '保存并替换' : '新增规则',
         busy,

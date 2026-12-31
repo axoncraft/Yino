@@ -376,6 +376,11 @@ function Main {
             }
             Copy-Item $BundledLauncher $LauncherPath
         }
+        $DesktopLauncherPath = Join-Path $LauncherDir "yino-desktop-launcher.exe"
+        $BundledDesktopLauncher = Join-Path $ExtractedBin.Directory.FullName "launcher\yino-desktop-launcher.exe"
+        if (Test-Path -LiteralPath $BundledDesktopLauncher -PathType Leaf) {
+            Copy-Item $BundledDesktopLauncher $DesktopLauncherPath -Force
+        }
         $currentJson = @{ versionId = $ReleaseName } | ConvertTo-Json -Compress
         $currentNext = Join-Path $InstallRoot ".current.$PID.json"
         [IO.File]::WriteAllText($currentNext, "$currentJson`n", [Text.UTF8Encoding]::new($false))

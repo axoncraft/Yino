@@ -596,6 +596,9 @@ pub struct NativeInsetsDto {
     pub root_width: f64,
     /// 宿主根视图高度（逻辑像素）。
     pub root_height: f64,
+    /// 设备屏幕物理圆角半径（逻辑像素，旧版或不支持时为 0）。
+    #[serde(default)]
+    pub corner_radius: f64,
 }
 
 /// 移动端硬件与系统导航能力探测结果。

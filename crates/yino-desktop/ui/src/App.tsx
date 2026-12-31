@@ -54,6 +54,9 @@ import { notifyDesktopReady, useWindowDynamicSurfaces } from './windowSurfaces';
 import { useCompanionIslandBridge } from './useCompanionIslandBridge';
 import { useDesktopNativeShell } from './useDesktopNativeShell';
 import { useWorkspacesFeed } from '@yino/ui-core/useWorkspacesFeed';
+import { BrandSplash } from '@yino/ui-core/components/ui/BrandSplash';
+import { hydrateGlobalPresentationMode } from '@yino/ui-core/presentationMode';
+import { useDesktopSplash } from './useDesktopSplash';
 
 /*
  * 应用外壳：左侧工作区与会话，右侧主区域，设置以浮层弹窗叠加。
@@ -94,6 +97,7 @@ export const App: React.FC = () => {
   const connection = useConnectionFact();
   /** 还没有可用档案时整个窗口交给首开引导，背后不留可点可读的界面。 */
   const needsOnboarding = connection.snapshot?.needsOnboarding === true;
+  const splash = useDesktopSplash(needsOnboarding);
   const {
     health,
     lastFailure,
@@ -226,6 +230,7 @@ export const App: React.FC = () => {
     let cancelled = false;
     void ipc.desktopPreferences()
       .then((preferences: DesktopPreferences) => {
+        hydrateGlobalPresentationMode(preferences.presentationMode);
         if (cancelled || sidebarPreferenceGeneration.current !== 0) return;
         setSidebarPreference(
           preferences.sidebarCollapsed === null ? null : !preferences.sidebarCollapsed,
@@ -678,6 +683,9 @@ export const App: React.FC = () => {
       )}
 
       <ConfirmHost />
+      {splash.mode !== 'none' && (
+        <BrandSplash variant="desktop" mode={splash.mode} onDone={splash.dismiss} />
+      )}
     </div>
   );
 };

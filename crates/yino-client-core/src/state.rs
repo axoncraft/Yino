@@ -24,6 +24,30 @@ pub const DESKTOP_STATE_FILE: &str = store::V2_FILE_NAME;
 /// 当前状态结构版本。
 pub const DESKTOP_STATE_VERSION: u32 = 2;
 
+/// 默认使用模式：日常办公。
+pub const PRESENTATION_MODE_EVERYDAY: &str = "everyday";
+
+/// 软件工程模式：展示完整调用日志、路径与技术指标。
+pub const PRESENTATION_MODE_ENGINEERING: &str = "engineering";
+
+/// 归一化使用模式标识；未知取值一律回落到日常办公。
+#[must_use]
+pub fn normalize_presentation_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        PRESENTATION_MODE_ENGINEERING => PRESENTATION_MODE_ENGINEERING.to_owned(),
+        _ => PRESENTATION_MODE_EVERYDAY.to_owned(),
+    }
+}
+
+/// 从持久状态里读出使用模式标识；空值即日常办公。
+#[must_use]
+pub fn presentation_mode_of(state: &DesktopState) -> String {
+    state.presentation_mode.as_deref().map_or_else(
+        || PRESENTATION_MODE_EVERYDAY.to_owned(),
+        normalize_presentation_mode,
+    )
+}
+
 /// 用户登记的工作区。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -61,6 +85,8 @@ pub struct DesktopState {
     pub notifications_enabled: bool,
     /// 界面主题标识；空值就是默认的素宣主题。
     pub theme: Option<String>,
+    /// 界面使用模式；空值就是默认的日常办公模式。
+    pub presentation_mode: Option<String>,
 }
 
 /// 通知默认开启：轮次结束提示是桌面应用的默认预期行为。
@@ -99,6 +125,7 @@ impl Default for DesktopState {
             last_workspace_dir: None,
             notifications_enabled: default_notifications_enabled(),
             theme: None,
+            presentation_mode: None,
         }
     }
 }
@@ -120,6 +147,7 @@ impl DesktopState {
             last_workspace_dir: client.last_workspace_dir.clone(),
             notifications_enabled: client.notifications_enabled,
             theme: client.theme.clone(),
+            presentation_mode: client.presentation_mode.clone(),
         }
     }
 
@@ -178,6 +206,7 @@ pub fn save_state(state: &DesktopState) -> Result<(), String> {
     let projection = state.to_projection();
     runtime.update_document(|document| {
         document.client.theme = state.theme.clone();
+        document.client.presentation_mode = state.presentation_mode.clone();
         document.client.notifications_enabled = state.notifications_enabled;
         document.client.last_workspace_dir = state.last_workspace_dir.clone();
         document.set_projection(&profile_id, projection.clone());
@@ -209,6 +238,7 @@ mod tests {
     fn state_round_trips_through_the_projection() {
         let mut state = DesktopState {
             theme: Some("obsidian".to_owned()),
+            presentation_mode: Some("engineering".to_owned()),
             notifications_enabled: false,
             ..DesktopState::default()
         };
@@ -218,6 +248,7 @@ mod tests {
 
         let client = crate::connection::store::ClientLayer {
             theme: state.theme.clone(),
+            presentation_mode: state.presentation_mode.clone(),
             notifications_enabled: state.notifications_enabled,
             last_workspace_dir: state.last_workspace_dir.clone(),
             ..crate::connection::store::ClientLayer::default()
@@ -225,8 +256,33 @@ mod tests {
         let rebuilt = DesktopState::from_parts(&client, &projection);
         assert_eq!(rebuilt.version, super::DESKTOP_STATE_VERSION);
         assert_eq!(rebuilt.theme.as_deref(), Some("obsidian"));
+        assert_eq!(rebuilt.presentation_mode.as_deref(), Some("engineering"));
         assert!(!rebuilt.notifications_enabled);
         assert_eq!(rebuilt.session_pinned, vec!["session-1".to_owned()]);
+    }
+
+    #[test]
+    fn presentation_mode_normalization_defaults_to_everyday() {
+        assert_eq!(
+            super::normalize_presentation_mode("engineering"),
+            super::PRESENTATION_MODE_ENGINEERING
+        );
+        assert_eq!(
+            super::normalize_presentation_mode(" ENGINEERING "),
+            super::PRESENTATION_MODE_ENGINEERING
+        );
+        assert_eq!(
+            super::normalize_presentation_mode("everyday"),
+            super::PRESENTATION_MODE_EVERYDAY
+        );
+        assert_eq!(
+            super::normalize_presentation_mode("unknown"),
+            super::PRESENTATION_MODE_EVERYDAY
+        );
+        assert_eq!(
+            super::normalize_presentation_mode(""),
+            super::PRESENTATION_MODE_EVERYDAY
+        );
     }
 
     #[test]

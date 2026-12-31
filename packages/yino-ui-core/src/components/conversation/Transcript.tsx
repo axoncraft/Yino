@@ -35,8 +35,6 @@ import { FailureCard } from './FailureCard';
 import { ImageLightbox } from './ImageLightbox';
 import { turnChannelLabel } from '../../conversation/channelLabel';
 import { MessageActionButton, MessageFooter } from './MessageFooter';
-import { planSettled } from '../../conversation/planStatus';
-import { PlanCard } from './PlanCard';
 import { QuestionCellBlock } from './QuestionCellBlock';
 import { SummaryBlock } from './SummaryBlock';
 import { ToolContent } from './ToolContent';
@@ -45,6 +43,8 @@ import { JobOutputTail } from './JobOutputTail';
 import { NotesBody } from './NotesBody';
 import { jobOutputJobId } from './jobFolding';
 import { UserText } from './UserText';
+import { SystemEventCard } from './SystemEventCard';
+import { parseSystemUserMessage } from '../../conversation/systemUserMessage';
 import {
   extractFilePath,
   notesRowContent,
@@ -557,23 +557,16 @@ export const NoticeBlock: React.FC<{ cell: Extract<TranscriptCell, { role: 'noti
  * 记录：点击即按标识重新回放，回放完把完整正文整段换回来。行的样式与思考、执行行
  * 同一份实现，读者不必学第二套折叠语义。
  */
-const FoldedBlock: React.FC<{ cell: Extract<TranscriptCell, { role: 'folded' }> }> = ({ cell }) => {
+import { everydayFriendlyFoldedSummary } from '../../conversation/everydayProcess';
+const FoldedBlock: React.FC<{ cell: Extract<TranscriptCell, { role: 'folded' }>; everyday?: boolean }> = ({ cell, everyday = false }) => {
   const actions = useConversationActions();
-  /*
-   * 展开要先回放一窗帧，这段时间里控件必须自己说"在动"：否则用户点下去看到的是一秒
-   * 毫无反应的一行，会以为点空了。转圈由共用的可展开行负责（`active` 会把箭头换成
-   * 转圈），这里只把状态递进去。
-   */
   const unfolding = useUnfoldingInteractionId();
   const expanding = unfolding === cell.interactionId;
   const expanded = cell.expanded === true;
-  /*
-   * 只有索引的轮次没有动作摘要，标题就写中性的标签本身。此时再把同一个词当标题递进去，
-   * 一行里会读成「过程 · 过程」：读者会以为有两个不同的东西。
-   */
   const summary = cell.summary.trim();
-  const detail = summary.length > 0 && summary !== FOLDED_LABEL ? summary : undefined;
-  /* 没有用时事实就不占位：`0ms` 是「没测到」，不是「零耗时」。 */
+  const detail = everyday
+    ? everydayFriendlyFoldedSummary(summary)
+    : summary.length > 0 && summary !== FOLDED_LABEL ? summary : undefined;
   const elapsed =
     cell.elapsedMs !== null && cell.elapsedMs > 0 ? compactDuration(cell.elapsedMs) : undefined;
   return (
@@ -581,17 +574,15 @@ const FoldedBlock: React.FC<{ cell: Extract<TranscriptCell, { role: 'folded' }> 
       <DisclosureRow
         open={expanded}
         onToggle={() => {
-          // 展开态点一下即收起：收起会释放过程正文，只留这一根抬头。
           if (expanded) {
             actions?.collapseTurn(cell.interactionId);
             return;
           }
-          // 同一条正在回放时不重复发起：第二次订阅会与第一路抢同一份临时投影。
           if (expanding) return;
           actions?.unfoldTurn(cell.interactionId);
         }}
         icon={<ChecklistIcon size={14} />}
-        label={FOLDED_LABEL}
+        label={everyday ? '处理' : FOLDED_LABEL}
         title={detail}
         titleText={detail}
         meta={elapsed}
@@ -615,25 +606,37 @@ export const TranscriptCellView: React.FC<{
   repeatsMs?: number | null;
   /** 移动端阅读模式：常显正文复制按钮并隐藏文件导出入口。 */
   mobile?: boolean;
-}> = React.memo(({ cell, retryPrompt = null, repeats = 1, repeatsMs = null, mobile = false }) => {
+  /** 日常办公模式：简化折叠摘要文案。 */
+  everyday?: boolean;
+}> = React.memo(({ cell, retryPrompt = null, repeats = 1, repeatsMs = null, mobile = false, everyday = false }) => {
   switch (cell.role) {
-    case 'user':
+    case 'user': {
+      const pending =
+        cell.id.startsWith(LOCAL_STEER_PREFIX) &&
+        cell.undelivered !== true &&
+        cell.requeued !== true;
+      const carrying = cell.requeued === true && cell.undelivered !== true;
+      const undelivered = cell.undelivered === true;
+      const systemEvent =
+        !pending && !carrying && !undelivered && cell.attachments.length === 0
+          ? parseSystemUserMessage(cell.text, cell.channel)
+          : null;
+      if (systemEvent !== null) {
+        return <SystemEventCard event={systemEvent} atMs={cell.atMs} mobile={mobile} />;
+      }
       return (
         <UserBubble
           text={cell.text}
           atMs={cell.atMs}
           attachments={cell.attachments}
           mobile={mobile}
-          pending={
-            cell.id.startsWith(LOCAL_STEER_PREFIX) &&
-            cell.undelivered !== true &&
-            cell.requeued !== true
-          }
-          carrying={cell.requeued === true && cell.undelivered !== true}
-          undelivered={cell.undelivered === true}
+          pending={pending}
+          carrying={carrying}
+          undelivered={undelivered}
           channel={cell.channel}
         />
       );
+    }
     case 'assistant':
       return (
         <AssistantBlock
@@ -656,19 +659,10 @@ export const TranscriptCellView: React.FC<{
     case 'history':
       return <HistoryBlock cell={cell} />;
     case 'plan':
-      /*
-       * 时间线上的计划单元是「某一次 update_plan 的原子记录」，由该次事件本身立起：
-       * 默认收起成一行计数摘要，展开才看步骤明细。它与输入坞上方的固定计划坞读的
-       * 是同一份计划卡实现，只是默认展开态不同（那边也是收起）。
-       *
-       * 计划全部完成后整块不渲染：此时它已不是「当前进度」，与计划坞、指标条同一判据，
-       * 三端不再把一句已经做完的旧结论钉在屏幕上。
-       */
-      return planSettled(cell.steps) ? null : (
-        <PlanCard title={cell.title} steps={cell.steps} defaultOpen={false} />
-      );
+      // 无论日常办公还是软件工程模式，计划统一由底部固定计划坞呈现，正文过程不再重复展示。
+      return null;
     case 'folded':
-      return <FoldedBlock cell={cell} />;
+      return <FoldedBlock cell={cell} everyday={everyday} />;
     case 'question':
       return <QuestionCellBlock cell={cell} />;
     case 'notice':

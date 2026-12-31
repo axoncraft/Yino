@@ -122,29 +122,52 @@ export const UsageStatistics: React.FC<{ mobile?: boolean }> = ({ mobile = false
         onChange={setTab}
         mobile={mobile}
         trailing={
-          <>
-            <SegmentedControl
-              label="统计周期"
-              value={period}
-              onChange={setPeriod}
-              options={PERIODS}
-            />
-            <Text tone="secondary" size="meta">
-              {data.refreshing
-                ? '正在刷新'
-                : data.refreshedAt === null
-                  ? '尚未取数'
-                  : `更新于 ${formatRelative(data.refreshedAt, derived.now)}`}
-            </Text>
-            <IconButton
-              label="刷新用量数据"
-              disabled={data.refreshing}
-              onClick={data.refresh}
-              className="hairline border-border-hairline bg-surface"
-            >
-              <RefreshIcon size={14} />
-            </IconButton>
-          </>
+          mobile ? (
+            <div className="w-full flex items-center justify-between gap-2">
+              <SegmentedControl
+                label="统计周期"
+                value={period}
+                onChange={setPeriod}
+                options={PERIODS}
+              />
+              <button
+                type="button"
+                disabled={data.refreshing}
+                onClick={data.refresh}
+                className="shrink-0 min-h-[32px] px-2 rounded-full text-meta text-text-tertiary active:opacity-70 disabled:opacity-45"
+              >
+                {data.refreshing
+                  ? '刷新中…'
+                  : data.refreshedAt === null
+                    ? '刷新'
+                    : `更新于 ${formatRelative(data.refreshedAt, derived.now)}`}
+              </button>
+            </div>
+          ) : (
+            <>
+              <SegmentedControl
+                label="统计周期"
+                value={period}
+                onChange={setPeriod}
+                options={PERIODS}
+              />
+              <Text tone="secondary" size="meta">
+                {data.refreshing
+                  ? '正在刷新'
+                  : data.refreshedAt === null
+                    ? '尚未取数'
+                    : `更新于 ${formatRelative(data.refreshedAt, derived.now)}`}
+              </Text>
+              <IconButton
+                label="刷新用量数据"
+                disabled={data.refreshing}
+                onClick={data.refresh}
+                className="hairline border-border-hairline bg-surface"
+              >
+                <RefreshIcon size={14} />
+              </IconButton>
+            </>
+          )
         }
       />
 

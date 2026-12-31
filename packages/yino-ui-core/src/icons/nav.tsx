@@ -40,6 +40,13 @@ export const IconPanelLeft: React.FC<IconProps> = ({ size = 16, className = '', 
   </svg>
 );
 
+export const MenuLinesIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" className={className} {...props}>
+    <path d="M2.5 5.5H13.5" stroke="currentColor" />
+    <path d="M2.5 10.5H13.5" stroke="currentColor" />
+  </svg>
+);
+
 export const SearchIcon: React.FC<IconProps> = ({ size = 16, className = '', ...props }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" strokeWidth="1" aria-hidden="true" className={className} {...props}>
     <path d="M6.58727 11.8586C9.55061 11.8586 11.9529 9.45637 11.9529 6.49304C11.9529 3.5297 9.55061 1.12744 6.58727 1.12744C3.62394 1.12744 1.22168 3.5297 1.22168 6.49304C1.22168 9.45637 3.62394 11.8586 6.58727 11.8586Z" stroke="currentColor" />

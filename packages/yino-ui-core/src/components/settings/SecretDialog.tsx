@@ -126,6 +126,7 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
           type="password"
           autoFocus
           value={value}
+          className="h-10 rounded-[10px]"
           placeholder={configured ? '输入新值以覆盖现有密钥' : '粘贴密钥值'}
           onChange={(event) => {
             setValue(event.target.value);

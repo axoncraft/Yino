@@ -323,6 +323,12 @@ function applyStaticNativeInsetVars(
   setVar('--native-safe-left', `${Math.max(0, Math.round(payload.safeLeft))}px`);
   setVar('--native-gesture-left', `${Math.max(0, Math.round(payload.gestureLeft))}px`);
   setVar('--native-gesture-right', `${Math.max(0, Math.round(payload.gestureRight))}px`);
+  const rawCorner = payload.cornerRadius;
+  const cornerPx =
+    typeof rawCorner === 'number' && Number.isFinite(rawCorner) && rawCorner > 0
+      ? Math.max(16, Math.min(56, Math.round(rawCorner)))
+      : 28;
+  setVar('--device-corner-radius', `${cornerPx}px`);
 }
 
 /**

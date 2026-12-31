@@ -15,6 +15,7 @@ import {
   type DockCellKey,
   type DockDiffSource,
 } from '../../conversation/dockCells';
+import { useSessionPresentationMode } from '../../presentationMode';
 import { registerUiBackHandler } from '../ui/backRegistry';
 import { StateDot } from '../ui/surfaces';
 import { ChangedFilesCard, ChangedFilesList } from './ChangedFilesCard';
@@ -49,10 +50,12 @@ export const ConversationDockTray: React.FC<ConversationDockTrayProps> = React.m
     const [open, setOpen] = React.useState(false);
     const [activeView, setActiveView] = React.useState<DockCellKey | null>(null);
     const containerRef = React.useRef<HTMLDivElement | null>(null);
+    const { mode: presentationMode } = useSessionPresentationMode(sessionKey);
+    const everyday = presentationMode === 'everyday';
 
     const cellsPlan = React.useMemo(
-      () => resolveDockCellsPlan({ plan, diff, notifications }),
-      [plan, diff, notifications],
+      () => resolveDockCellsPlan({ plan, diff, notifications, presentationMode }),
+      [plan, diff, notifications, presentationMode],
     );
 
     React.useEffect(() => {
@@ -128,13 +131,14 @@ export const ConversationDockTray: React.FC<ConversationDockTrayProps> = React.m
       if (cellsPlan.singleKey === 'diff' && diff !== null) {
         return (
           <section
-            aria-label="改动"
+            aria-label={everyday ? '文件' : '改动'}
             data-testid="diff-dock"
             className={`popover-up-in shrink-0 flex justify-center ${outerPadding}`}
           >
             <div className="w-full max-w-chat">
               <ChangedFilesCard
                 files={diff.files}
+                everyday={everyday}
                 onOpen={(index) => onOpenDiff?.(diff.turnId, diff.turnNumber, index)}
               />
             </div>
@@ -271,6 +275,7 @@ export const ConversationDockTray: React.FC<ConversationDockTrayProps> = React.m
                     {activeView === 'diff' && diff !== null && (
                       <ChangedFilesList
                         files={diff.files}
+                        everyday={everyday}
                         onOpen={(index) => {
                           setOpen(false);
                           setActiveView(null);

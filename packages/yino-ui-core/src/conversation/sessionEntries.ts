@@ -8,6 +8,8 @@
  * - 角标只统计运行中数量，已结束绝不计入。
  */
 
+import type { PresentationMode } from '../types';
+
 export type SessionEntryKey = 'jobs' | 'subagents' | 'goals';
 
 export interface SessionEntryCounts {
@@ -42,6 +44,7 @@ function nonNegativeInt(value: number): number {
 export function resolveTopBarSessionEntries(
   enabled: boolean,
   counts: SessionEntryCounts,
+  presentationMode: PresentationMode = 'engineering',
 ): TopBarSessionEntryPlan {
   if (!enabled) {
     return {
@@ -52,28 +55,36 @@ export function resolveTopBarSessionEntries(
     };
   }
 
+  const everyday = presentationMode === 'everyday';
   const candidates: SessionEntrySummary[] = [
     {
       key: 'jobs',
-      label: '后台任务',
+      label: everyday ? '后台处理中' : '后台任务',
       totalCount: nonNegativeInt(counts.jobCount),
       runningCount: nonNegativeInt(counts.jobRunningCount),
     },
     {
       key: 'subagents',
-      label: '子代理',
+      label: everyday ? '并行协作' : '子代理',
       totalCount: nonNegativeInt(counts.subagentCount),
       runningCount: nonNegativeInt(counts.subagentRunningCount),
     },
     {
       key: 'goals',
-      label: '目标',
+      label: everyday ? '任务进度' : '目标',
       totalCount: nonNegativeInt(counts.goalCount),
       runningCount: nonNegativeInt(counts.goalRunningCount),
     },
   ];
 
-  const entries = candidates.filter((entry) => entry.totalCount > 0);
+  // 日常办公模式下：仅保留运行中的后台任务/并行协作，任务进度（目标）保持可见。
+  const entries = candidates.filter((entry) => {
+    if (entry.totalCount <= 0) return false;
+    if (everyday && (entry.key === 'jobs' || entry.key === 'subagents')) {
+      return entry.runningCount > 0;
+    }
+    return true;
+  });
   if (entries.length === 0) {
     return {
       mode: 'none',

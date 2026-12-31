@@ -47,6 +47,8 @@ export interface ComposerAttachmentsController {
   pick: () => void;
   /** 区域截屏并暂存为 PNG 附件（桌面端）。 */
   captureScreen: () => void;
+  /** 直接追加一个已暂存的附件（例如聚焦剪贴板图片带入）。 */
+  addAttachment: (attachment: AttachmentRef) => void;
   remove: (path: string) => void;
   /** 提交之后清空。 */
   clear: () => void;
@@ -260,6 +262,12 @@ export function useComposerAttachments(
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [captureScreen, enableScreenCapture]);
 
+  const addAttachment = React.useCallback((attachment: AttachmentRef) => {
+    setAttachments((current) =>
+      current.some((item) => item.path === attachment.path) ? current : [...current, attachment],
+    );
+  }, []);
+
   const remove = React.useCallback((path: string) => {
     setAttachments((current) => current.filter((item) => item.path !== path));
   }, []);
@@ -319,6 +327,7 @@ export function useComposerAttachments(
     handlePaste,
     pick,
     captureScreen,
+    addAttachment,
     remove,
     clear,
     stageLargeText,

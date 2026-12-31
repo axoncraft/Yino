@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircleIcon, CloseIcon, InfoCircleIcon } from '../../icons';
+import { isMobileNativeHost, mobileShowConfirmDialog } from '../../ipcMobileNative';
 import { Button, IconButton } from './controls';
 import { Modal } from './modal';
 import { Banner } from './surfaces';
@@ -72,9 +73,40 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 }) => {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const nativeOpenedRef = useRef(false);
+  const cleanSubject = subject?.trim() ?? '';
+  const canDelegateNative =
+    isMobileNativeHost() &&
+    children === undefined &&
+    (description === undefined || typeof description === 'string') &&
+    !error;
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || !canDelegateNative) {
+      nativeOpenedRef.current = false;
+      return;
+    }
+    if (nativeOpenedRef.current) return;
+    nativeOpenedRef.current = true;
+    const message = [typeof description === 'string' ? description : '', cleanSubject]
+      .filter((part) => part.trim().length > 0)
+      .join('\n\n');
+    void mobileShowConfirmDialog({
+      title,
+      message,
+      confirmLabel,
+      cancelLabel,
+      danger: tone === 'danger',
+    })
+      .then((confirmed) => {
+        if (confirmed) onConfirm();
+        else onClose();
+      })
+      .catch(() => onClose());
+  }, [open, canDelegateNative, title, description, cleanSubject, confirmLabel, cancelLabel, tone, onConfirm, onClose]);
+
+  useEffect(() => {
+    if (!open || canDelegateNative) return undefined;
     const frame = window.requestAnimationFrame(() => {
       if (tone === 'danger') {
         cancelRef.current?.focus({ preventScroll: true });
@@ -83,9 +115,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, tone]);
+  }, [open, tone, canDelegateNative]);
 
-  const cleanSubject = subject?.trim() ?? '';
+  if (canDelegateNative) return null;
+
+  const isCompactMobile =
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.layoutClass === 'compact';
 
   return (
     <Modal
@@ -143,17 +179,22 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             </IconButton>
           </div>
         </div>
-        <div className="shrink-0 flex items-center gap-2 px-5 py-3 bg-surface-sunken/35 hairline-t border-border-hairline">
-          {hint !== undefined && hint.length > 0 && (
+        <div
+          className={`shrink-0 flex items-center gap-2 hairline-t border-border-hairline ${
+            isCompactMobile ? 'px-4 py-3 bg-surface' : 'px-5 py-3 bg-surface-sunken/35'
+          }`}
+        >
+          {!isCompactMobile && hint !== undefined && hint.length > 0 && (
             <span className="flex-1 min-w-0 truncate text-meta text-text-tertiary" title={hint}>
               {hint}
             </span>
           )}
-          <div className="ml-auto shrink-0 flex items-center gap-2">
+          <div className={isCompactMobile ? 'flex items-center gap-2.5 w-full' : 'ml-auto shrink-0 flex items-center gap-2'}>
             <Button
               ref={cancelRef}
               variant="outline"
               size="md"
+              className={isCompactMobile ? 'flex-1 min-h-[44px] rounded-[12px]' : undefined}
               disabled={busy}
               onClick={onClose}
             >
@@ -163,6 +204,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
               ref={confirmRef}
               variant={tone === 'danger' ? 'danger-solid' : 'primary'}
               size="md"
+              className={isCompactMobile ? 'flex-1 min-h-[44px] rounded-[12px]' : undefined}
               disabled={busy}
               onClick={onConfirm}
             >

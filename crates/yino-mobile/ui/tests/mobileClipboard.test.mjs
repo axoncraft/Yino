@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTauriHostBridge, getHostBridge, registerHostBridge } from '@yino/ui-core/hostBridge';
-import { clipboardReadText, clipboardWriteText } from '@yino/ui-core/ipc';
+import {
+  clipboardInspectSummary,
+  clipboardReadText,
+  clipboardStageImage,
+  clipboardWriteText,
+} from '@yino/ui-core/ipc';
 
 const HAD_WINDOW = 'window' in globalThis;
 const REAL_WINDOW = globalThis.window;
@@ -209,6 +214,95 @@ test('非 Android 移动宿主首次探测不支持原生剪贴板后，后续�
     await clipboardWriteText('second');
     assert.equal(ipcCalls, 1, '首次确认桥接未启用后，后续调用不应再跨 IPC 丢手势');
   } finally {
+    restoreGlobals(previousBridge);
+  }
+});
+
+test('移动宿主原生 clipboard_inspect_summary 与 clipboard_stage_image 走原生 IPC 并保留缩略图', async () => {
+  const previousBridge = getHostBridge();
+  const calls = [];
+  installHostWindow(async (cmd) => {
+    calls.push(cmd);
+    if (cmd === 'clipboard_inspect_summary') {
+      return {
+        kind: 'image',
+        fingerprint: 'abcdef0123456789',
+        preview: '图片 120×80',
+        sample: '',
+        lineCount: 0,
+        charCount: 0,
+        width: 120,
+        height: 80,
+        thumbnailDataUrl: 'data:image/jpeg;base64,AA==',
+      };
+    }
+    if (cmd === 'clipboard_stage_image') {
+      return { name: 'clipboard.jpg', path: '/tmp/clipboard.jpg', size: 1234 };
+    }
+    throw new Error(`unexpected cmd: ${cmd}`);
+  });
+
+  try {
+    const bridge = createTauriHostBridge('app');
+    registerHostBridge(bridge);
+
+    const summary = await clipboardInspectSummary();
+    assert.equal(summary.kind, 'image');
+    assert.equal(summary.thumbnailDataUrl, 'data:image/jpeg;base64,AA==');
+
+    const staged = await clipboardStageImage();
+    assert.equal(staged.name, 'clipboard.jpg');
+    assert.deepEqual(calls, ['clipboard_inspect_summary', 'clipboard_stage_image']);
+  } finally {
+    restoreGlobals(previousBridge);
+  }
+});
+
+test('Web/iOS 兜底可通过 navigator.clipboard.read 感知图片并经 attachment_stage 暂存', async () => {
+  const previousBridge = getHostBridge();
+  const uaDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, 'userAgent');
+  const stageCalls = [];
+  const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+  installHostWindow(async (cmd, args) => {
+    if (cmd === 'attachment_stage') {
+      stageCalls.push(args);
+      return { name: args.name, path: '/remote/clipboard.png', bytes: pngBytes.length };
+    }
+    throw new Error('当前平台未启用移动端原生剪贴板桥接');
+  });
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+      clipboard: {
+        read: async () => [
+          {
+            types: ['image/png'],
+            getType: async () => new Blob([pngBytes], { type: 'image/png' }),
+          },
+        ],
+      },
+    },
+  });
+
+  try {
+    const bridge = createTauriHostBridge('app');
+    registerHostBridge(bridge);
+
+    const summary = await clipboardInspectSummary();
+    assert.equal(summary.kind, 'image');
+    assert.ok(summary.thumbnailDataUrl?.startsWith('data:image/png;base64,'));
+
+    const staged = await clipboardStageImage();
+    assert.equal(staged.name, 'clipboard.png');
+    assert.equal(stageCalls.length, 1);
+    assert.equal(stageCalls[0].name, 'clipboard.png');
+  } finally {
+    if (uaDesc !== undefined) {
+      Object.defineProperty(globalThis.navigator, 'userAgent', uaDesc);
+    }
     restoreGlobals(previousBridge);
   }
 });

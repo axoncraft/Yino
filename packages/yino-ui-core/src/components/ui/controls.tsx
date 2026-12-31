@@ -223,6 +223,8 @@ export interface NumberInputProps {
   label: string;
   /** 禁用态。 */
   disabled?: boolean;
+  /** 移动端紧凑胶囊步进器样式。 */
+  compact?: boolean;
   /** 附加类名，仅用于布局。 */
   className?: string;
 }
@@ -241,6 +243,7 @@ export const NumberInput: React.FC<NumberInputProps> = ({
   unit,
   label,
   disabled = false,
+  compact = false,
   className = '',
 }) => {
   const clamp = (next: number): number => {
@@ -253,7 +256,11 @@ export const NumberInput: React.FC<NumberInputProps> = ({
 
   return (
     <div
-      className={`flex items-center h-8 rounded-md bg-surface ${HAIRLINE} focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-soft)] transition-colors duration-100 ${className}`}
+      className={`flex items-center ${
+        compact
+          ? 'h-9 w-[118px] rounded-full bg-surface-sunken hairline border-border-hairline'
+          : `h-8 rounded-md bg-surface ${HAIRLINE}`
+      } focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-soft)] transition-colors duration-100 ${className}`}
     >
       <button
         type="button"

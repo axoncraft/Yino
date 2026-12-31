@@ -3,8 +3,11 @@ import { changedFilesOf, conclusionMarkerOf } from '../../conversation/transcrip
 import type { TranscriptCell, TurnState } from '../../conversation/transcript/state';
 import { orderTurnCells } from '../../conversation/transcript/order';
 import { retryPromptOf } from '../../conversation/transcript/retryPrompt';
+import { isEverydayHiddenCell } from '../../conversation/everydayProcess';
+import type { PresentationMode } from '../../types';
 import { ChangedFilesCard } from './ChangedFilesCard';
 import { DisclosureRow } from './DisclosureRow';
+import { EverydayProcessGroup } from './EverydayProcessGroup';
 import { foldJobReads } from './jobFolding';
 import { NoticeBlock, TranscriptCellView } from './Transcript';
 import { LATEST_PROCESS_ROW_LIMIT, applyHiddenCells, hiddenProcessRows } from './turnWindow';
@@ -113,6 +116,8 @@ export interface TurnBlockProps {
   turn: TurnState;
   /** 轮次序号，从 1 开始；只用于改动卡片的分组标题。 */
   turnNumber: number;
+  /** 生效的使用模式（由 ConversationStream 单次订阅后下传，避免逐轮重复订阅）。 */
+  presentationMode?: PresentationMode;
   /** 这一轮被窗口折掉的前导单元数。 */
   hiddenCells: number;
   /** 登记轮次锚点；正文导航条据此定位与高亮。 */
@@ -156,6 +161,7 @@ export const TurnBlock = React.memo<TurnBlockProps>(
   ({
     turn,
     turnNumber,
+    presentationMode = 'engineering',
     hiddenCells,
     onAnchor,
     onOpenChange,
@@ -165,23 +171,23 @@ export const TurnBlock = React.memo<TurnBlockProps>(
     mobile = false,
     hideChangedFiles = false,
   }) => {
+    const everyday = presentationMode === 'everyday';
+    const turnSettledOk =
+      turn.status !== 'failed' && turn.status !== 'rejected' && turn.status !== 'interrupted';
     const files = changedFilesOf(turn.changes);
     const cells = orderTurnCells(applyHiddenCells(turn.cells, hiddenCells));
-    /*
-     * 移动端把轮次收尾的指标单元整块撤下：它不是对话内容，九段读数在窄屏里只会
-     * 把正文顶走。桌面端仍按原样平铺。
-     *
-     * 「过程不完整」这类截断提示在移动端一并撤下：窄屏没有可回放的阅读空间，
-     * 它只会把一整段解释性长文插进时间线中间。判定用投影给这一格的标识后缀
-     * （`:truncated`），不依赖文案，改字也不会重新冒出来。
-     */
-    const visibleCells = mobile
-      ? cells.filter(
-          (cell) =>
-            cell.role !== 'summary' &&
-            !(cell.role === 'notice' && cell.id.endsWith(':truncated')),
-        )
-      : cells;
+    const visibleCells = cells.filter((cell) => {
+      if (cell.role === 'plan') return false;
+      if (everyday && isEverydayHiddenCell(cell)) return false;
+      if (
+        mobile &&
+        (cell.role === 'summary' ||
+          (cell.role === 'notice' && cell.id.endsWith(':truncated')))
+      ) {
+        return false;
+      }
+      return true;
+    });
     /*
      * 折行在排序之后：相邻说的是**显示上**相邻。排序会把待接手的用户消息挪到轮末，
      * 若先折再看顺序，两次中间隔着别的东西的观察动作会被错并成一次。
@@ -200,23 +206,23 @@ export const TurnBlock = React.memo<TurnBlockProps>(
      */
     const [allProcessVisible, setAllProcessVisible] = React.useState(false);
     const displayRows = React.useMemo(() => {
-      if (!live || allProcessVisible) return rows;
+      if (everyday || !live || allProcessVisible) return rows;
       return withCollapsedProcess(rows, hiddenProcessRows(rows, LATEST_PROCESS_ROW_LIMIT));
-    }, [allProcessVisible, live, rows]);
+    }, [allProcessVisible, everyday, live, rows]);
     const tail = visibleCells[visibleCells.length - 1];
     const endsWithSummary = tail !== undefined && tail.role === 'summary';
-    /*
-     * 改动卡片插在收尾分割线之前：改动属于这一轮真的做过的工作，分割线负责收口这一轮，
-     * 因此卡片不会被读成下一轮的开场白；没有收尾时卡片落在轮末。
-     */
     const card =
       mobile || hideChangedFiles || files.length === 0 ? null : (
         <ChangedFilesCard
           files={files}
+          everyday={everyday}
           onOpen={(index) => onOpenChange(turn.id, turnNumber, index)}
         />
       );
     const groups = groupCells(displayRows);
+    const hasExpandedFoldedHeader = visibleCells.some(
+      (cell) => cell.role === 'folded' && cell.expanded === true,
+    );
     /*
      * 异常结论轮次的视觉标记：中断、失败与被拒绝的轮次保持展开，末尾给一条结论标记。
      * 正文里已经有结论单元时它是 null（一轮只留一条结论），因此这里不会重复。
@@ -260,6 +266,13 @@ export const TurnBlock = React.memo<TurnBlockProps>(
               position === groups.length - 1 &&
               group.process === false &&
               card}
+            {group.process && everyday ? (
+              <EverydayProcessGroup
+                cells={group.rows.map((row) => row.cell)}
+                turnSettledOk={turnSettledOk}
+                flat={hasExpandedFoldedHeader}
+              />
+            ) : (
             <div
               className={
                 group.process
@@ -276,12 +289,9 @@ export const TurnBlock = React.memo<TurnBlockProps>(
                     repeatsMs={row.repeatsMs}
                     retryPrompt={row.cell.role === 'failure' ? retryPrompt : undefined}
                     mobile={mobile}
+                    everyday={everyday}
                   />
                 ) : (
-                  /*
-                   * 「更早的 N 行过程已收起」：与思考、执行同款的可展开行（28px、不铺
-                   * 底色、悬浮只提行首图形），点开即把被收起的行放回原位，不回放。
-                   */
                   <DisclosureRow
                     key={row.key}
                     open={false}
@@ -292,6 +302,7 @@ export const TurnBlock = React.memo<TurnBlockProps>(
                 )
               ))}
             </div>
+            )}
           </React.Fragment>
         ))}
         {card !== null && !endsWithSummary ? card : null}

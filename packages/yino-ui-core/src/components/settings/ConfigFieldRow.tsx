@@ -113,6 +113,7 @@ export const ConfigFieldRow: React.FC<ConfigFieldRowProps> = ({
         <Select
           label={label}
           value={value}
+          variant={hideDetail ? 'inline' : 'box'}
           disabled={!spec.editable || busy}
           options={referenceOptions.map((name) => ({ value: name, label: name }))}
           onChange={onChange}
@@ -124,6 +125,7 @@ export const ConfigFieldRow: React.FC<ConfigFieldRowProps> = ({
         <Select
           label={label}
           value={value}
+          variant={hideDetail ? 'inline' : 'box'}
           disabled={!spec.editable || busy}
           options={spec.options.map((option) => ({
             value: option,
@@ -140,6 +142,8 @@ export const ConfigFieldRow: React.FC<ConfigFieldRowProps> = ({
           label={label}
           value={Number(value) || 0}
           min={0}
+          compact={hideDetail}
+          className={hideDetail ? 'w-[126px]' : undefined}
           disabled={!spec.editable || busy}
           onChange={(next) => onChange(String(next))}
         />
@@ -156,7 +160,9 @@ export const ConfigFieldRow: React.FC<ConfigFieldRowProps> = ({
           defaultValue={value}
           key={`${value}:${busy}`}
           spellCheck={false}
-          className={multiline.mono ? 'font-mono' : ''}
+          className={`${multiline.mono ? 'font-mono ' : ''}${
+            hideDetail ? 'rounded-[10px] bg-surface-sunken/60 border-border-hairline' : ''
+          }`}
           onBlur={(event) => {
             if (event.target.value !== value) onChange(event.target.value);
           }}
@@ -174,6 +180,7 @@ export const ConfigFieldRow: React.FC<ConfigFieldRowProps> = ({
         disabled={!spec.editable || busy}
         defaultValue={value}
         key={`${value}:${busy}`}
+        className={hideDetail ? 'h-10 rounded-[10px] bg-surface-sunken/60 border-border-hairline' : undefined}
         onBlur={(event) => {
           if (event.target.value !== value) onChange(event.target.value);
         }}
@@ -208,22 +215,25 @@ export const ConfigFieldRow: React.FC<ConfigFieldRowProps> = ({
   );
 
   const isBoolean = spec.kind === 'bool';
+  const isInlineCompact =
+    hideDetail &&
+    (spec.kind === 'unsigned' || MODEL_REFERENCE_KEYS.has(spec.key) || spec.options.length > 0);
 
   return (
     <div className="@container">
       {multiline !== null ? (
-        <div className="space-y-2 py-3.5" title={rowTitle}>
+        <div className="space-y-2 py-3" title={rowTitle}>
           {headerBlock}
           <div>{control}</div>
         </div>
-      ) : isBoolean ? (
-        <div className="flex items-start justify-between gap-4 py-3.5" title={rowTitle}>
+      ) : isBoolean || isInlineCompact ? (
+        <div className="min-h-[48px] flex items-center justify-between gap-3 py-2.5" title={rowTitle}>
           {headerBlock}
           <div className="shrink-0">{control}</div>
         </div>
       ) : (
         <div
-          className="flex flex-col gap-2 py-3.5 @[480px]:flex-row @[480px]:items-start @[480px]:justify-between @[480px]:gap-6"
+          className="flex flex-col gap-2 py-3 @[480px]:flex-row @[480px]:items-start @[480px]:justify-between @[480px]:gap-6"
           title={rowTitle}
         >
           {headerBlock}

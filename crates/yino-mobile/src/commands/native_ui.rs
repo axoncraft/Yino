@@ -11,10 +11,10 @@ pub struct NativeActionSheetItem {
     /// 主标题。
     pub label: String,
     /// 可选副标题。
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
     /// 可选分组标题。
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
     /// 是否显示选中对勾。
     #[serde(default)]
@@ -29,8 +29,11 @@ pub struct NativeActionSheetItem {
     #[serde(default)]
     pub disabled: bool,
     /// 宫格布局下的图标语义键（如 `install` / `read` / `preview` / `open_external` / `share` / `download` / `refresh` / `trash`）。
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// 宫格卡片右上角的短角标文案（如运行中数量）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
 }
 
 /// 原生底部操作单配置。
@@ -40,16 +43,16 @@ pub struct NativeActionSheetSpec {
     /// 操作单标题。
     pub title: String,
     /// 可选副标题。
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
     /// 取消按钮文案。
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_label: Option<String>,
     /// 布局形态：`list`（默认列表）或 `grid`（4 列圆角卡片宫格）。
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
     /// 宫格头部左侧的短类型角标（如 `APK`、`PDF`）。
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<String>,
     /// 操作条目。
     pub items: Vec<NativeActionSheetItem>,

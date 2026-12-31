@@ -103,18 +103,15 @@ export const MobileDeviceFactsPanel: React.FC<MobileDeviceFactsPanelProps> = ({ 
   };
 
   return (
-    <Panel clip className="p-4 space-y-3">
+    <div className="rounded-[14px] bg-surface hairline border-border-hairline p-3.5 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <Text size="sm" strong>
-          这台设备
+        <Text tone="secondary" size="xs">
+          主机端用它认出这台机器
         </Text>
         <Text tone="tertiary" size="micro">
-          下次配对时上报
+          下次配对上报
         </Text>
       </div>
-      <Text tone="secondary" size="xs" className="block">
-        主机端用它认出这台机器；设备型号由硬件决定，不可编辑。
-      </Text>
       {!hostOnline && (
         <Text tone="tertiary" size="xs" className="block">
           主机当前不可达，设备信息仍会保存在本机，下次配对时上报。
@@ -157,6 +154,7 @@ export const MobileDeviceFactsPanel: React.FC<MobileDeviceFactsPanelProps> = ({ 
       <FormField label="设备名称">
         <Input
           value={nameDraft}
+          className="h-10 rounded-[10px] bg-surface-sunken/60 border-border-hairline"
           onChange={(event) => setNameDraft(event.target.value)}
           onClear={() => setNameDraft('')}
           placeholder={facts?.name ?? '未采集到系统设备名'}
@@ -166,7 +164,7 @@ export const MobileDeviceFactsPanel: React.FC<MobileDeviceFactsPanelProps> = ({ 
         />
         <div className="flex items-center justify-between gap-2">
           <Text tone="tertiary" size="micro" className="flex-1 min-w-0">
-            决定主机端 Key 的标签；留空保存会清除本机覆盖。
+            决定主机端 Key 标签，留空则清除覆盖
           </Text>
           <Text tone={nameError !== null ? 'danger' : 'tertiary'} size="micro">
             {countFactChars(nameDraft.trim())}/{MAX_DEVICE_FACT_CHARS}
@@ -181,6 +179,7 @@ export const MobileDeviceFactsPanel: React.FC<MobileDeviceFactsPanelProps> = ({ 
       <FormField label="设备标签">
         <Input
           value={tagDraft}
+          className="h-10 rounded-[10px] bg-surface-sunken/60 border-border-hairline"
           onChange={(event) => setTagDraft(event.target.value)}
           onClear={() => setTagDraft('')}
           placeholder={facts?.tag ?? '未设置，按型号派生'}
@@ -190,7 +189,7 @@ export const MobileDeviceFactsPanel: React.FC<MobileDeviceFactsPanelProps> = ({ 
         />
         <div className="flex items-center justify-between gap-2">
           <Text tone="tertiary" size="micro" className="flex-1 min-w-0">
-            只用于主机密钥列表区分设备；留空则跟随型号派生。
+            用于主机密钥列表区分设备，留空则跟随型号
           </Text>
           <Text tone={tagError !== null ? 'danger' : 'tertiary'} size="micro">
             {countFactChars(tagDraft.trim())}/{MAX_DEVICE_FACT_CHARS}
@@ -202,15 +201,15 @@ export const MobileDeviceFactsPanel: React.FC<MobileDeviceFactsPanelProps> = ({ 
           </Text>
         )}
       </FormField>
-      <div className="flex items-center justify-between gap-2">
-        <Text tone="tertiary" size="micro" className="flex-1 min-w-0">
+      <div className="flex items-center justify-between gap-2 pt-0.5">
+        <Text tone="tertiary" size="micro" className="flex-1 min-w-0 truncate">
           型号：{facts?.model ?? '未采集'}
         </Text>
         <div className="flex shrink-0 gap-2">
           <Button
             variant="ghost"
             size="md"
-            className="min-h-[44px]"
+            className="min-h-[44px] rounded-[12px]"
             disabled={!dirty || saving}
             onClick={reset}
           >
@@ -219,15 +218,15 @@ export const MobileDeviceFactsPanel: React.FC<MobileDeviceFactsPanelProps> = ({ 
           <Button
             variant="primary"
             size="md"
-            className="min-h-[44px]"
+            className="min-h-[44px] rounded-[12px]"
             disabled={!dirty || saving || nameError !== null || tagError !== null}
             aria-busy={saving}
             onClick={() => void save()}
           >
-            {saving ? '正在保存…' : '保存设备信息'}
+            {saving ? '保存中…' : '保存'}
           </Button>
         </div>
       </div>
-    </Panel>
+    </div>
   );
 };

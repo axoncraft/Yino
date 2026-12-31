@@ -108,10 +108,17 @@ export const Modal: React.FC<ModalProps> = ({
   const nested = nestedOverride ?? depth > 0;
   const state = lifecycle.state;
 
+  const isCompactMobile =
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.layoutClass === 'compact' &&
+    placement !== 'upper';
+
   const positionClasses =
     placement === 'upper'
       ? 'items-start justify-center px-4 pt-[max(10vh,var(--safe-top,0px))] pb-[max(1rem,var(--effective-safe-bottom,0px))] sm:px-6 sm:pt-[max(12vh,var(--safe-top,0px))] sm:pb-[max(1.5rem,var(--effective-safe-bottom,0px))]'
-      : 'items-center justify-center px-4 pt-[max(1rem,var(--safe-top,0px))] pb-[max(1rem,var(--effective-safe-bottom,0px))] sm:px-6 sm:pt-[max(1.5rem,var(--safe-top,0px))] sm:pb-[max(1.5rem,var(--effective-safe-bottom,0px))]';
+      : isCompactMobile
+        ? 'items-end justify-center px-0 pt-[max(2rem,var(--safe-top,0px))] pb-0'
+        : 'items-center justify-center px-4 pt-[max(1rem,var(--safe-top,0px))] pb-[max(1rem,var(--effective-safe-bottom,0px))] sm:px-6 sm:pt-[max(1.5rem,var(--safe-top,0px))] sm:pb-[max(1.5rem,var(--effective-safe-bottom,0px))]';
 
   const modalNode = (
     <ModalDepthContext.Provider value={depth + 1}>
@@ -126,6 +133,7 @@ export const Modal: React.FC<ModalProps> = ({
       {!nested && (
         <div
           data-state={state}
+        data-sheet={isCompactMobile ? 'true' : undefined}
           className="modal-static-backdrop overlay-scrim-in absolute inset-0"
           onClick={onClose}
           aria-hidden="true"
@@ -137,6 +145,7 @@ export const Modal: React.FC<ModalProps> = ({
         aria-modal="true"
         aria-label={title}
         data-state={state}
+        data-sheet={isCompactMobile ? 'true' : undefined}
         /* 面板自身可聚焦：里面一个可聚焦元素都没有时，焦点仍有落点而不是留在背后那一层。 */
         tabIndex={-1}
         /*
@@ -149,14 +158,34 @@ export const Modal: React.FC<ModalProps> = ({
          * 整块内容被顶出面板、底栏下方留出空白（内容越多偏得越远）。
          * `clip` 让面板彻底不是滚动容器，浏览器再也没有可滚动的对象。
          */
-        className={`modal-spring-surface overlay-panel-in relative flex flex-col overflow-clip bg-surface rounded-lg shadow-modal hairline border-border-hairline max-h-full min-h-0 ${panelClassName}`}
+        style={
+          isCompactMobile
+            ? { paddingBottom: 'var(--effective-safe-bottom, var(--safe-bottom, 0px))' }
+            : undefined
+        }
+        className={`modal-spring-surface overlay-panel-in relative flex flex-col overflow-clip bg-surface shadow-modal hairline border-border-hairline max-h-full min-h-0 ${
+          isCompactMobile ? 'rounded-t-[20px] rounded-b-none w-full max-w-none' : `rounded-lg ${panelClassName}`
+        }`}
       >
+        {isCompactMobile && variant === 'bar' && (
+          <div aria-hidden="true" className="shrink-0 pt-2 pb-0.5 flex justify-center">
+            <span className="h-1 w-9 rounded-full bg-border-strong" />
+          </div>
+        )}
         {variant === 'bar' && (
-          <div className="shrink-0 px-5 py-3 flex items-center justify-between gap-4 hairline-b border-border-hairline">
+          <div
+            className={`shrink-0 flex items-center justify-between gap-4 hairline-b border-border-hairline ${
+              isCompactMobile ? 'px-4 py-2.5' : 'px-5 py-3'
+            }`}
+          >
             <h2 className="text-body font-semibold text-text-primary">{title}</h2>
             <div className="shrink-0 flex items-center gap-1.5">
               {actions}
-              <IconButton label="关闭" onClick={onClose} className="ml-0.5">
+              <IconButton
+                label="关闭"
+                onClick={onClose}
+                className={isCompactMobile ? 'min-w-[40px] min-h-[40px]' : 'ml-0.5'}
+              >
                 <CloseIcon size={14} />
               </IconButton>
             </div>
@@ -243,47 +272,96 @@ export const Dialog: React.FC<DialogProps> = ({
   children,
 }) => {
   const hasFooter = primary !== undefined || secondary !== undefined || hint !== undefined;
+  const isCompactMobile =
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.layoutClass === 'compact' &&
+    placement !== 'upper';
   return (
     <Modal open={open} onClose={onClose} title={title} placement={placement} panelClassName={DIALOG_SIZE[size]}>
       <div className="w-full min-h-0 flex flex-col">
-        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">{children}</div>
-        {hasFooter && (
-          <div className="shrink-0 flex items-center gap-2 px-5 py-3 bg-surface-sunken/30 hairline-t border-border-hairline">
-            {hint !== undefined && (
-              <span className="flex-1 min-w-0 truncate text-xs text-text-tertiary" title={hint}>
-                {hint}
-              </span>
-            )}
-            <div className="ml-auto shrink-0 flex items-center gap-2">
-              {secondary !== undefined && (
-                <Button
-                  variant={secondary.danger === true ? 'danger' : 'outline'}
-                  size="md"
-                  disabled={secondary.disabled === true || secondary.busy === true}
-                  onClick={secondary.onClick}
-                >
-                  {secondary.icon}
-                  {secondary.busy === true && secondary.busyLabel !== undefined
-                    ? secondary.busyLabel
-                    : secondary.label}
-                </Button>
+        <div
+          className={`flex-1 min-h-0 overflow-y-auto space-y-3.5 ${
+            isCompactMobile ? 'px-4 py-3.5' : 'px-5 py-4'
+          }`}
+        >
+          {children}
+        </div>
+        {hasFooter &&
+          (isCompactMobile ? (
+            <div className="shrink-0 flex flex-col gap-2 px-4 py-3 bg-surface hairline-t border-border-hairline">
+              {hint !== undefined && (
+                <span className="text-xs text-text-tertiary truncate" title={hint}>
+                  {hint}
+                </span>
               )}
-              {primary !== undefined && (
-                <Button
-                  variant="primary"
-                  size="md"
-                  disabled={primary.disabled === true || primary.busy === true}
-                  onClick={primary.onClick}
-                >
-                  {primary.icon}
-                  {primary.busy === true && primary.busyLabel !== undefined
-                    ? primary.busyLabel
-                    : primary.label}
-                </Button>
-              )}
+              <div className="flex items-center gap-2.5 w-full">
+                {secondary !== undefined && (
+                  <Button
+                    variant={secondary.danger === true ? 'danger' : 'outline'}
+                    size="md"
+                    className="flex-1 min-h-[44px] rounded-[12px]"
+                    disabled={secondary.disabled === true || secondary.busy === true}
+                    onClick={secondary.onClick}
+                  >
+                    {secondary.icon}
+                    {secondary.busy === true && secondary.busyLabel !== undefined
+                      ? secondary.busyLabel
+                      : secondary.label}
+                  </Button>
+                )}
+                {primary !== undefined && (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    className="flex-1 min-h-[44px] rounded-[12px]"
+                    disabled={primary.disabled === true || primary.busy === true}
+                    onClick={primary.onClick}
+                  >
+                    {primary.icon}
+                    {primary.busy === true && primary.busyLabel !== undefined
+                      ? primary.busyLabel
+                      : primary.label}
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          ) : (
+            <div className="shrink-0 flex items-center gap-2 px-5 py-3 bg-surface-sunken/30 hairline-t border-border-hairline">
+              {hint !== undefined && (
+                <span className="flex-1 min-w-0 truncate text-xs text-text-tertiary" title={hint}>
+                  {hint}
+                </span>
+              )}
+              <div className="ml-auto shrink-0 flex items-center gap-2">
+                {secondary !== undefined && (
+                  <Button
+                    variant={secondary.danger === true ? 'danger' : 'outline'}
+                    size="md"
+                    disabled={secondary.disabled === true || secondary.busy === true}
+                    onClick={secondary.onClick}
+                  >
+                    {secondary.icon}
+                    {secondary.busy === true && secondary.busyLabel !== undefined
+                      ? secondary.busyLabel
+                      : secondary.label}
+                  </Button>
+                )}
+                {primary !== undefined && (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    disabled={primary.disabled === true || primary.busy === true}
+                    onClick={primary.onClick}
+                  >
+                    {primary.icon}
+                    {primary.busy === true && primary.busyLabel !== undefined
+                      ? primary.busyLabel
+                      : primary.label}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
       </div>
     </Modal>
   );

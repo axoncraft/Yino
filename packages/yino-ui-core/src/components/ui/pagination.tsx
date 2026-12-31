@@ -57,7 +57,7 @@ export const Pagination: React.FC<PaginationProps> = ({
 }) => {
 	const limit = reachable ?? pageCount;
 	return (
-		<div className="@container shrink-0 px-3.5 py-2.5 flex items-center gap-3 flex-wrap bg-surface-sunken hairline-t border-border-hairline">
+		<div className="@container shrink-0 px-3.5 py-2.5 flex items-center gap-3 flex-wrap bg-transparent @[480px]:bg-surface-sunken hairline-t border-border-hairline">
 			<Text tone="tertiary" size="meta" className="min-w-0 truncate @[480px]:hidden" mono>
 				{compactSummary ?? summary}
 			</Text>
@@ -66,7 +66,7 @@ export const Pagination: React.FC<PaginationProps> = ({
 			</Text>
 			<div className="hidden flex-1 min-w-0 @[480px]:block" />
 			{pageSizeOptions !== undefined && onPageSizeChange !== undefined && (
-				<span className="inline-flex items-center gap-1.5">
+				<span className="hidden @[480px]:inline-flex items-center gap-1.5">
 					<Text tone="tertiary" size="meta">
 						每页
 					</Text>
@@ -85,6 +85,7 @@ export const Pagination: React.FC<PaginationProps> = ({
 				<Button
 					variant="outline"
 					size="sm"
+					className="min-h-[38px] @[480px]:min-h-0"
 					disabled={page <= 1 || busy}
 					onClick={() => onPageChange(page - 1)}
 				>

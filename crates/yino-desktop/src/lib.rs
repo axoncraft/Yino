@@ -169,6 +169,7 @@ use conversation::{
     conversation_submit, conversation_unsubscribe, conversation_watch,
     conversation_watch_notifications, conversation_watch_turns,
 };
+use desktop_preferences::desktop_set_presentation_mode;
 use desktop_preferences::{
     desktop_preferences, desktop_remember_view, desktop_reset_island_position,
     desktop_set_composer_model, desktop_set_composer_reasoning_effort,
@@ -592,6 +593,7 @@ pub fn run() {
             desktop_set_notifications,
             desktop_set_sidebar_collapsed,
             desktop_set_theme,
+            desktop_set_presentation_mode,
             desktop_set_composer_model,
             desktop_set_composer_reasoning_effort,
             desktop_set_island_preferences,

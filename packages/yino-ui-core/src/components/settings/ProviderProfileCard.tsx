@@ -3,6 +3,7 @@ import {
   AlertCircleIcon,
   ApiIcon,
   CheckIcon,
+  ChevronRightIcon,
   CloseIcon,
   EditIcon,
   KeyIcon,
@@ -13,7 +14,7 @@ import type { ModelInput, ModelItem, ProviderInput, ProviderItem } from '../../t
 import * as ipc from '../../ipc';
 import { normalizeThinkingOffWire } from '../../thinkingOffWire';
 import { Button, Input, Switch } from '../ui/controls';
-import { ConfirmDialog, Select } from '../ui/overlays';
+import { ConfirmDialog, Modal, Select } from '../ui/overlays';
 import {
   Banner,
   Chip,
@@ -109,6 +110,8 @@ interface ProviderProfileCardProps {
   onChanged: () => void;
   /** 关闭新建卡片。 */
   onCancelCreate: () => void;
+  /** 移动端紧凑模式：清单行 + 底部表单编辑。 */
+  compact?: boolean;
 }
 
 export const ProviderProfileCard: React.FC<ProviderProfileCardProps> = ({
@@ -120,6 +123,7 @@ export const ProviderProfileCard: React.FC<ProviderProfileCardProps> = ({
   onToggle,
   onChanged,
   onCancelCreate,
+  compact = false,
 }) => {
   const [draft, setDraft] = useState<ProviderInput>(EMPTY_PROVIDER);
   const [draftModels, setDraftModels] = useState<ModelInput[]>([]);
@@ -190,6 +194,247 @@ export const ProviderProfileCard: React.FC<ProviderProfileCardProps> = ({
 
   const isCreate = provider === null;
   const name = isCreate ? '新建供应商' : provider.name;
+  const closeEditor = () => (isCreate ? onCancelCreate() : onToggle());
+
+  const formBody = (
+    <div className={compact ? 'space-y-4' : '@container px-3 py-3 space-y-4 hairline-t border-border-hairline bg-surface'}>
+      {error !== null && (
+        <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={error} />
+      )}
+
+      <div className={compact ? 'space-y-3' : 'grid grid-cols-1 @[480px]:grid-cols-2 gap-3'}>
+        <FormField label="供应商标识">
+          <Input
+            value={draft.name}
+            placeholder="唯一名称"
+            className={compact ? 'h-10 rounded-[10px]' : undefined}
+            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+          />
+        </FormField>
+        {compact ? (
+          <div className="min-h-[48px] flex items-center justify-between gap-3 hairline-y border-border-hairline">
+            <Text tone="secondary" size="xs">协议</Text>
+            <Select
+              label="协议"
+              variant="inline"
+              value={draft.protocol}
+              options={protocolOptions(protocols)}
+              onChange={(value) => setDraft({ ...draft, protocol: value })}
+            />
+          </div>
+        ) : (
+          <FormField label="协议">
+            <Select
+              label="协议"
+              value={draft.protocol}
+              options={protocolOptions(protocols)}
+              onChange={(value) => setDraft({ ...draft, protocol: value })}
+            />
+          </FormField>
+        )}
+        <FormField label="接口地址" className={compact ? undefined : 'col-span-1 @[480px]:col-span-2'}>
+          <Input
+            value={draft.base_url}
+            placeholder="https://example.com/v1"
+            className={compact ? 'h-10 rounded-[10px]' : undefined}
+            onChange={(event) => setDraft({ ...draft, base_url: event.target.value })}
+          />
+        </FormField>
+        <FormField label="密钥环境变量名">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={draft.api_key_env ?? ''}
+              placeholder="例如 PROVIDER_API_KEY"
+              onChange={(event) => setDraft({ ...draft, api_key_env: event.target.value })}
+              className={compact ? 'flex-1 min-w-[140px] h-10 rounded-[10px]' : 'flex-1 min-w-[160px]'}
+            />
+            <Button
+              variant={compact ? 'ghost' : 'outline'}
+              size="sm"
+              className={compact ? 'min-h-[40px] text-text-link' : undefined}
+              disabled={(draft.api_key_env ?? '').trim().length === 0}
+              onClick={() => setSecretOpen(true)}
+            >
+              <KeyIcon size={13} />
+              配置密钥
+            </Button>
+          </div>
+        </FormField>
+        {compact ? (
+          <div className="min-h-[48px] flex items-center justify-between gap-3 hairline-b border-border-hairline">
+            <Text tone="secondary" size="xs">传输链路</Text>
+            <Select
+              label="传输链路"
+              variant="inline"
+              value={draft.wire_transport}
+              options={transportOptions(wireTransports)}
+              onChange={(value) => setDraft({ ...draft, wire_transport: value })}
+            />
+          </div>
+        ) : (
+          <FormField label="传输链路">
+            <Select
+              label="传输链路"
+              value={draft.wire_transport}
+              options={transportOptions(wireTransports)}
+              onChange={(value) => setDraft({ ...draft, wire_transport: value })}
+            />
+          </FormField>
+        )}
+        <FormField label="调度优先级">
+          <Input
+            inputMode="numeric"
+            value={String(draft.priority)}
+            className={compact ? 'h-10 rounded-[10px]' : undefined}
+            onChange={(event) =>
+              setDraft({ ...draft, priority: Number(event.target.value) || 0 })
+            }
+          />
+        </FormField>
+        <FormField label="调度权重">
+          <Input
+            inputMode="numeric"
+            value={String(draft.weight)}
+            className={compact ? 'h-10 rounded-[10px]' : undefined}
+            onChange={(event) => setDraft({ ...draft, weight: Number(event.target.value) || 0 })}
+          />
+        </FormField>
+        <div className={compact ? undefined : 'col-span-1 @[480px]:col-span-2'}>
+          <ToggleField
+            label="参与运行时模型路由"
+            description="关闭后该供应商仍保留在配置里，但不参与调度"
+            control={
+              <Switch
+                label="启用供应商"
+                checked={draft.enabled}
+                onChange={(next) => setDraft({ ...draft, enabled: next })}
+              />
+            }
+          />
+        </div>
+      </div>
+
+      <ModelListEditor
+        compact={compact}
+        models={draftModels}
+        providerName={draft.name}
+        baseUrl={draft.base_url}
+        protocol={draft.protocol}
+        apiKeyEnv={draft.api_key_env}
+        disabled={busy}
+        onChange={setDraftModels}
+      />
+
+      {!compact && (
+        <div className="flex items-center gap-2">
+          {!isCreate && (
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmRemove(true)}>
+              <TrashIcon size={13} className="text-danger" />
+              <span className="text-danger">移除供应商</span>
+            </Button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="outline" size="sm" disabled={busy} onClick={closeEditor}>
+              <CloseIcon size={13} />
+              取消
+            </Button>
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => void save()}>
+              <CheckIcon size={13} />
+              {busy ? '保存中' : '保存'}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={confirmRemove}
+        onClose={() => setConfirmRemove(false)}
+        onConfirm={() => void remove()}
+        title={`移除供应商 ${name}？`}
+        description="移除后该供应商及其名下模型会一并从配置中删除，此操作不可撤销。"
+        tone="danger"
+        icon={<TrashIcon size={16} />}
+        confirmLabel="确认移除"
+        busyLabel="移除中"
+        cancelLabel="取消"
+        busy={busy}
+      />
+      <SecretDialog
+        open={secretOpen}
+        envKey={draft.api_key_env ?? ''}
+        onClose={() => setSecretOpen(false)}
+        onChanged={onChanged}
+      />
+    </>
+  );
+
+  if (compact) {
+    return (
+      <>
+        {!isCreate && (
+          <button
+            type="button"
+            onClick={onToggle}
+            className="w-full min-h-[58px] px-3.5 py-2.5 flex items-center gap-3 text-left active:bg-hover transition-colors duration-100"
+          >
+            <ApiIcon size={16} className="shrink-0 text-text-secondary" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Text size="sm" strong truncate className="min-w-0">
+                  {name}
+                </Text>
+                <Chip>{provider.protocol}</Chip>
+                {!provider.enabled && <Chip tone="warning">已停用</Chip>}
+              </div>
+              <Text tone="tertiary" size="xs" truncate className="block mt-0.5">
+                {provider.base_url} · {models.length} 个模型
+              </Text>
+            </div>
+            <ChevronRightIcon size={15} className="shrink-0 text-text-tertiary" />
+          </button>
+        )}
+        {open && (
+          <Modal
+            open={open}
+            onClose={closeEditor}
+            title={isCreate ? '添加供应商' : provider.name}
+            variant="bar"
+          >
+            <div className="w-full min-h-0 flex flex-col">
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5">{formBody}</div>
+              <div className="shrink-0 px-4 py-3 hairline-t border-border-hairline bg-surface flex items-center gap-2.5">
+                {!isCreate && (
+                  <Button
+                    variant="danger"
+                    size="md"
+                    className="min-h-[44px] rounded-[12px]"
+                    disabled={busy}
+                    onClick={() => setConfirmRemove(true)}
+                  >
+                    移除
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  size="md"
+                  className="flex-1 min-h-[44px] rounded-[12px]"
+                  disabled={busy}
+                  onClick={() => void save()}
+                >
+                  {busy ? '保存中…' : '保存'}
+                </Button>
+              </div>
+            </div>
+          </Modal>
+        )}
+        {dialogs}
+      </>
+    );
+  }
 
   return (
     <Panel clip>
@@ -228,154 +473,8 @@ export const ProviderProfileCard: React.FC<ProviderProfileCardProps> = ({
       </ListRow>
 
       {/* 展开后的编辑区 */}
-      {open && (
-        <div className="@container px-3 py-3 space-y-4 hairline-t border-border-hairline bg-surface">
-          {error !== null && (
-            <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={error} />
-          )}
-
-          <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-3">
-            <FormField label="供应商标识">
-              <Input
-                value={draft.name}
-                placeholder="唯一名称"
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-              />
-            </FormField>
-            <FormField label="协议">
-              <Select
-                label="协议"
-                value={draft.protocol}
-                options={protocolOptions(protocols)}
-                onChange={(value) => setDraft({ ...draft, protocol: value })}
-              />
-            </FormField>
-            <FormField label="接口地址" className="col-span-1 @[480px]:col-span-2">
-              <Input
-                value={draft.base_url}
-                placeholder="https://example.com/v1"
-                onChange={(event) => setDraft({ ...draft, base_url: event.target.value })}
-              />
-            </FormField>
-            <FormField label="密钥环境变量名">
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  value={draft.api_key_env ?? ''}
-                  placeholder="例如 PROVIDER_API_KEY"
-                  onChange={(event) => setDraft({ ...draft, api_key_env: event.target.value })}
-                  className="flex-1 min-w-[160px]"
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={(draft.api_key_env ?? '').trim().length === 0}
-                  onClick={() => setSecretOpen(true)}
-                >
-                  <KeyIcon size={13} />
-                  配置密钥
-                </Button>
-              </div>
-            </FormField>
-            <FormField label="传输链路">
-              <Select
-                label="传输链路"
-                value={draft.wire_transport}
-                options={transportOptions(wireTransports)}
-                onChange={(value) => setDraft({ ...draft, wire_transport: value })}
-              />
-            </FormField>
-            <FormField label="调度优先级">
-              <Input
-                inputMode="numeric"
-                value={String(draft.priority)}
-                onChange={(event) =>
-                  setDraft({ ...draft, priority: Number(event.target.value) || 0 })
-                }
-              />
-            </FormField>
-            <FormField label="调度权重">
-              <Input
-                inputMode="numeric"
-                value={String(draft.weight)}
-                onChange={(event) => setDraft({ ...draft, weight: Number(event.target.value) || 0 })}
-              />
-            </FormField>
-            <div className="col-span-1 @[480px]:col-span-2">
-              <ToggleField
-                label="参与运行时模型路由"
-                description="关闭后该供应商仍保留在配置里，但不参与调度"
-                control={
-                  <Switch
-                    label="启用供应商"
-                    checked={draft.enabled}
-                    onChange={(next) => setDraft({ ...draft, enabled: next })}
-                  />
-                }
-              />
-            </div>
-          </div>
-
-          <ModelListEditor
-            models={draftModels}
-            providerName={draft.name}
-            baseUrl={draft.base_url}
-            protocol={draft.protocol}
-            apiKeyEnv={draft.api_key_env}
-            disabled={busy}
-            onChange={setDraftModels}
-          />
-
-          <div className="flex items-center gap-2">
-            {!isCreate && (
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmRemove(true)}>
-                <TrashIcon size={13} className="text-danger" />
-                <span className="text-danger">移除供应商</span>
-              </Button>
-            )}
-            <div className="ml-auto flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => (isCreate ? onCancelCreate() : onToggle())}
-              >
-                <CloseIcon size={13} />
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={busy}
-                onClick={() => void save()}
-              >
-                <CheckIcon size={13} />
-                {busy ? '保存中' : '保存'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <ConfirmDialog
-        open={confirmRemove}
-        onClose={() => setConfirmRemove(false)}
-        onConfirm={() => void remove()}
-        title={`移除供应商 ${name}？`}
-        description="移除后该供应商及其名下模型会一并从配置中删除，此操作不可撤销。"
-        tone="danger"
-        icon={<TrashIcon size={16} />}
-        confirmLabel="确认移除"
-        busyLabel="移除中"
-        cancelLabel="取消"
-        busy={busy}
-      />
-
-      <SecretDialog
-        open={secretOpen}
-        envKey={draft.api_key_env ?? ''}
-        onClose={() => setSecretOpen(false)}
-        onChanged={onChanged}
-      />
+      {open && formBody}
+      {dialogs}
     </Panel>
   );
 };
@@ -391,6 +490,8 @@ interface ModelsSettingsProps {
   wireTransports: string[];
   /** 写入成功后的刷新回调。 */
   onChanged: () => void;
+  /** 移动端紧凑模式：单一分组清单 + 底部表单编辑。 */
+  compact?: boolean;
 }
 
 export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
@@ -399,6 +500,7 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
   protocols,
   wireTransports,
   onChanged,
+  compact = false,
 }) => {
   const [openName, setOpenName] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -410,21 +512,23 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
     <div className="space-y-2">
       <SettingsHeaderAction>
         <Button
-          variant="outline"
+          variant={compact ? 'ghost' : 'outline'}
           size="sm"
+          className={compact ? 'text-text-link min-h-[36px]' : undefined}
           disabled={creating}
           onClick={() => {
             setOpenName(null);
             setCreating(true);
           }}
         >
-          <PlusIcon size={13} />
-          添加供应商
+          <PlusIcon size={14} />
+          {compact ? '添加' : '添加供应商'}
         </Button>
       </SettingsHeaderAction>
 
       {creating && (
         <ProviderProfileCard
+          compact={compact}
           provider={null}
           models={[]}
           open
@@ -441,6 +545,25 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
           title="尚未配置供应商"
           description="添加一个供应商后即可填写接口地址并获取可用模型"
         />
+      ) : compact ? (
+        <div className="rounded-[14px] bg-surface hairline border-border-hairline divide-hairline divide-border-hairline overflow-clip">
+          {providers.map((provider) => (
+            <ProviderProfileCard
+              key={provider.name}
+              compact
+              provider={provider}
+              models={modelsOf(provider.name)}
+              open={openName === provider.name}
+              protocols={protocols}
+              wireTransports={wireTransports}
+              onToggle={() =>
+                setOpenName((current) => (current === provider.name ? null : provider.name))
+              }
+              onChanged={onChanged}
+              onCancelCreate={() => undefined}
+            />
+          ))}
+        </div>
       ) : (
         providers.map((provider) => (
           <ProviderProfileCard

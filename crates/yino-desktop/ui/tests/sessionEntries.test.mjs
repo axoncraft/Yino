@@ -45,4 +45,38 @@ test('桌面端共用 sessionEntries 规划：0 类隐藏、1 类直显、>=2 �
   assert.equal(formatEntryBadgeCount(120), '99+');
   assert.equal(entryAriaLabel('目标', 1, 2), '目标（1 个运行中，共 2 个）');
   assert.equal(moreAriaLabel(3, 3), '更多会话入口（3 类，3 个运行中）');
+
+  const everydayFinished = resolveTopBarSessionEntries(
+    true,
+    {
+      goalCount: 2,
+      goalRunningCount: 0,
+      subagentCount: 3,
+      subagentRunningCount: 0,
+      jobCount: 1,
+      jobRunningCount: 0,
+    },
+    'everyday',
+  );
+  assert.equal(everydayFinished.mode, 'single');
+  assert.equal(everydayFinished.singleEntry?.key, 'goals');
+  assert.equal(everydayFinished.singleEntry?.label, '任务进度');
+
+  const everydayRunning = resolveTopBarSessionEntries(
+    true,
+    {
+      goalCount: 1,
+      goalRunningCount: 0,
+      subagentCount: 2,
+      subagentRunningCount: 1,
+      jobCount: 1,
+      jobRunningCount: 1,
+    },
+    'everyday',
+  );
+  assert.equal(everydayRunning.mode, 'more');
+  assert.deepEqual(
+    everydayRunning.entries.map((entry) => entry.label),
+    ['后台处理中', '并行协作', '任务进度'],
+  );
 });

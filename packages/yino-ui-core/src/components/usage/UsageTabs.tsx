@@ -57,7 +57,7 @@ export const UsageTabStrip = <T extends string>({
     <div
       className={
         mobile
-          ? 'sticky top-0 z-10 -mx-3.5 px-3.5 pt-1.5 pb-2 mb-2 bg-surface-sunken/95 backdrop-blur-xs hairline-b border-border-hairline'
+          ? 'sticky top-0 z-10 -mx-3.5 px-3.5 pt-1 pb-2 mb-2 bg-sidebar/95 backdrop-blur-xs'
           : 'sticky top-0 z-10 -mx-6 -mt-4 px-6 pt-2.5 pb-2.5 mb-3 bg-surface-sunken/95 backdrop-blur-xs hairline-b border-border-hairline'
       }
     >

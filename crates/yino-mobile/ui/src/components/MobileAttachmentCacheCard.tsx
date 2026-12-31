@@ -11,7 +11,7 @@ import {
 } from '@yino/ui-core/ipcMobileNative';
 import { notifyAttachmentCacheCleared } from '@yino/ui-core/components/conversation/attachmentDownloads';
 import { Button } from '@yino/ui-core/components/ui/controls';
-import { Panel, Text } from '@yino/ui-core/components/ui/surfaces';
+import { Text } from '@yino/ui-core/components/ui/surfaces';
 import { TrashIcon } from '@yino/ui-core/icons';
 import { triggerHaptic } from '../layout/nativeBridge';
 
@@ -77,34 +77,34 @@ export const MobileAttachmentCacheCard: React.FC = () => {
   const totalBytes = stats?.totalBytes ?? 0;
 
   return (
-    <Panel clip className="p-4 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+    <div className="space-y-1.5">
+      <div className="rounded-[14px] bg-surface hairline border-border-hairline px-3.5 py-3 flex items-center justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
-          <Text size="sm" strong className="block">
+          <Text size="sm" className="block">
             已下载附件
           </Text>
-          <Text tone="secondary" size="xs" className="block tabular-nums">
+          <Text tone="tertiary" size="xs" className="block tabular-nums">
             {loading
               ? '正在统计占用…'
               : count > 0
-                ? `共 ${count} 个文件 · 占用 ${formatBytes(totalBytes)}`
-                : '暂无本地已下载附件'}
+                ? `${count} 个文件 · ${formatBytes(totalBytes)}`
+                : '暂无本地附件'}
           </Text>
         </div>
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="shrink-0 min-h-[40px] mobile-pressable"
+          className="shrink-0 min-h-[40px] text-danger mobile-pressable"
           disabled={clearing || loading || count === 0}
           onClick={() => void handleClear()}
         >
           <TrashIcon size={14} />
-          {clearing ? '清理中…' : '一键清理'}
+          {clearing ? '清理中…' : '清理'}
         </Button>
       </div>
-      <Text tone="tertiary" size="micro" className="block">
-        清理后对话里的附件卡片将恢复为「下载」状态，不会删除已主动导出到系统 Download/Yino 的副本。
+      <Text tone="tertiary" size="micro" className="block px-2">
+        清理后对话里的附件恢复为「下载」状态，不会删除已导出到系统 Download/Yino 的副本。
       </Text>
-    </Panel>
+    </div>
   );
 };

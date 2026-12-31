@@ -16,7 +16,7 @@ import { CardDetailDialog, CardList, EntityCard } from '../ui/cards';
  * 高亮不必等到重启。打开技能目录由设置分区标题行的入口统一承担，卡片内不重复放置按钮。
  */
 
-export const SkillsSettings: React.FC = () => {
+export const SkillsSettings: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [query, setQuery] = useState('');
   const [detail, setDetail] = useState<SkillItem | null>(null);
@@ -74,6 +74,7 @@ export const SkillsSettings: React.FC = () => {
       {error !== null && <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={error} />}
 
       <CardList
+        compact={compact}
         query={query}
         onQueryChange={setQuery}
         placeholder="搜索技能名称或说明"
@@ -87,6 +88,7 @@ export const SkillsSettings: React.FC = () => {
         {visible.map((skill) => (
           <EntityCard
             key={skill.id}
+            compact={compact}
             title={skill.name}
             badges={skill.name === skill.id ? undefined : <Chip>{skill.id}</Chip>}
             description={skill.description.length > 0 ? skill.description : '该技能未填写说明。'}

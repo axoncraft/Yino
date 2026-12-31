@@ -21,12 +21,13 @@ pub struct AutostartStatusDto {
     pub reason: Option<String>,
 }
 
-/// 解析自启动启动命令目标（优先稳定 launcher）。
+/// 解析自启动启动命令目标（优先无窗桌面 launcher）。
 fn resolve_launch_target() -> Result<(String, bool), String> {
-    if let Ok(launcher) = crate::connection::relaunch::resolve_launcher()
+    if let Ok((launcher, needs_desktop_arg)) =
+        crate::connection::relaunch::resolve_desktop_launcher()
         && launcher.is_file()
     {
-        return Ok((launcher.to_string_lossy().to_string(), true));
+        return Ok((launcher.to_string_lossy().to_string(), needs_desktop_arg));
     }
     let exe = std::env::current_exe().map_err(|error| format!("无法解析可执行路径：{error}"))?;
     Ok((exe.to_string_lossy().to_string(), false))

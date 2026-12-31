@@ -21,6 +21,7 @@ import {
   YinoLogo,
   ChartIcon,
   ChecklistIcon,
+  ChevronRightIcon,
   ClockIcon,
   CloseIcon,
   CopyIcon,
@@ -28,18 +29,20 @@ import {
   EditIcon,
   IconCompose,
   PinIcon,
-  RefreshIcon,
+  QrScanIcon,
   SearchIcon,
-  ServerLinkIcon,
   SettingsIcon,
   SlidersIcon,
 } from '@yino/ui-core/icons';
+import { StateDot, type StateDotState } from '@yino/ui-core/components/ui/surfaces';
 
 export type MobileNavSection = 'chat' | 'automation' | 'goals' | 'memory' | 'usage' | 'settings';
 
 export interface MobileNavDrawerProps {
   profiles: ProfileView[];
   activeProfileId: string | null;
+  /** 网关真实健康状态点。 */
+  healthDot?: StateDotState;
   switchingId: string | null;
   onSwitchProfile: (profileId: string) => void;
   onOpenConnect: () => void;
@@ -66,11 +69,11 @@ export interface MobileNavDrawerProps {
 }
 
 const SECTION_ITEMS: Array<{ id: MobileNavSection; label: string; icon: React.ReactNode }> = [
-  { id: 'chat', label: '新对话', icon: <IconCompose size={15} /> },
-  { id: 'automation', label: '自动化任务', icon: <ClockIcon size={15} /> },
-  { id: 'goals', label: '目标', icon: <ChecklistIcon size={15} /> },
-  { id: 'memory', label: '记忆', icon: <MemoryBookIcon size={15} /> },
-  { id: 'usage', label: '用量', icon: <ChartIcon size={15} /> },
+  { id: 'chat', label: '新对话', icon: <IconCompose size={18} /> },
+  { id: 'automation', label: '自动化任务', icon: <ClockIcon size={18} /> },
+  { id: 'goals', label: '目标看板', icon: <ChecklistIcon size={18} /> },
+  { id: 'memory', label: '长期记忆', icon: <MemoryBookIcon size={18} /> },
+  { id: 'usage', label: '用量统计', icon: <ChartIcon size={18} /> },
 ];
 
 const SettingsUpdateDot: React.FC = () => {
@@ -95,8 +98,9 @@ const SettingsUpdateDot: React.FC = () => {
 };
 
 export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
-  profiles: _profiles,
-  activeProfileId: _activeProfileId,
+  profiles,
+  activeProfileId,
+  healthDot = 'idle',
   switchingId: _switchingId,
   onSwitchProfile: _onSwitchProfile,
   onOpenConnect,
@@ -111,8 +115,8 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
   liveRunningSessionId = null,
   onSelectSession,
   onWorkspacesUpdated,
-  onRefreshWorkspaces,
-  onCreateDraft,
+  onRefreshWorkspaces: _onRefreshWorkspaces,
+  onCreateDraft: _onCreateDraft,
   onCloseDrawer,
 }) => {
   const [actionTarget, setActionTarget] = useState<{ ws: WorkspaceItem; session: SessionItem } | null>(null);
@@ -140,12 +144,69 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
         ? `会话 (${totalVisibleSessions})`
         : `工作区与会话 (${workspaces.length})`;
 
-  const openSessionSheet = useCallback((ws: WorkspaceItem, session: SessionItem): void => {
-    triggerHaptic('long_press');
-    setActionError(null);
-    setRenameText(session.title);
-    setActionTarget({ ws, session });
-  }, []);
+  const openSessionSheet = useCallback(
+    (ws: WorkspaceItem, session: SessionItem): void => {
+      triggerHaptic('long_press');
+      setActionError(null);
+      setRenameText(session.title);
+      if (isMobileNativeHost()) {
+        void mobileShowActionSheet({
+          title: session.title,
+          cancelLabel: '取消',
+          items: [
+            { id: 'pin', label: session.pinned ? '取消置顶' : '置顶会话' },
+            { id: 'rename', label: '重命名' },
+            { id: 'copy_title', label: '复制会话名称' },
+            { id: 'copy_id', label: '复制会话 ID', disabled: !session.id },
+            {
+              id: 'archive',
+              label: session.archived ? '取消归档' : '归档会话',
+              danger: !session.archived,
+            },
+          ],
+        })
+          .then(async (choice) => {
+            if (choice === null) return;
+            if (choice === 'rename') {
+              setActionTarget({ ws, session });
+              return;
+            }
+            if (choice === 'copy_title') {
+              triggerHaptic('confirm');
+              void ipc.clipboardWriteText(session.title).catch(() => undefined);
+              return;
+            }
+            if (choice === 'copy_id') {
+              triggerHaptic('confirm');
+              void ipc.clipboardWriteText(session.id).catch(() => undefined);
+              return;
+            }
+            setBusyAction(true);
+            try {
+              if (choice === 'pin') {
+                const updated = await ipc.setSessionPinned(session.id, !session.pinned);
+                onWorkspacesUpdated(updated);
+              } else if (choice === 'archive') {
+                const nextArchived = !session.archived;
+                const updated = await ipc.setSessionArchived(session.id, nextArchived);
+                onWorkspacesUpdated(updated);
+                if (nextArchived && session.id === selectedSessionId) {
+                  onClearSelection?.();
+                }
+              }
+            } catch (caught: unknown) {
+              setActionError(caught instanceof Error ? caught.message : '操作失败');
+            } finally {
+              setBusyAction(false);
+            }
+          })
+          .catch(() => setActionTarget({ ws, session }));
+        return;
+      }
+      setActionTarget({ ws, session });
+    },
+    [onClearSelection, onWorkspacesUpdated, selectedSessionId],
+  );
 
   const applyCreatedDraft = useCallback(
     (workspaceId: string, updated: WorkspaceItem[]): void => {
@@ -184,13 +245,6 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
       onCloseDrawer?.();
     },
     [onSelectSession, onSelectSection, onCloseDrawer],
-  );
-
-  const handleNewDraftFromList = useCallback(
-    (workspaceId: string): void => {
-      void handleNewDraft(workspaceId);
-    },
-    [handleNewDraft],
   );
 
   const handleRename = async (): Promise<void> => {
@@ -248,14 +302,27 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
     (ws: WorkspaceItem): void => {
       triggerHaptic('long_press');
       if (isMobileNativeHost()) {
-        void mobileShowConfirmDialog({
-          title: `移除工作区「${ws.name}」`,
-          message: '移除只是把它从列表里拿掉，磁盘上的文件和远端会话都会保留；需要时重新添加即可。',
-          confirmLabel: '移除工作区',
+        void mobileShowActionSheet({
+          title: ws.name,
           cancelLabel: '取消',
-          danger: true,
+          items: [
+            { id: 'new_draft', label: '在此工作区新建会话' },
+            { id: 'remove', label: '移除工作区', danger: true },
+          ],
         })
-          .then(async (confirmed) => {
+          .then(async (choice) => {
+            if (choice === 'new_draft') {
+              await handleNewDraft(ws.id);
+              return;
+            }
+            if (choice !== 'remove') return;
+            const confirmed = await mobileShowConfirmDialog({
+              title: `移除工作区「${ws.name}」`,
+              message: '移除只是把它从列表里拿掉，磁盘上的文件和远端会话都会保留；需要时重新添加即可。',
+              confirmLabel: '移除工作区',
+              cancelLabel: '取消',
+              danger: true,
+            }).catch(() => false);
             if (!confirmed) return;
             setBusyAction(true);
             try {
@@ -274,7 +341,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
       setActionError(null);
       setWorkspaceAction(ws);
     },
-    [onClearSelection, onWorkspacesUpdated, selectedSessionId],
+    [handleNewDraft, onClearSelection, onWorkspacesUpdated, selectedSessionId],
   );
 
   const handleRemoveWorkspace = async (): Promise<void> => {
@@ -296,9 +363,14 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
     }
   };
 
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === activeProfileId) ?? null,
+    [profiles, activeProfileId],
+  );
+
   return (
     <div className="h-full flex flex-col bg-sidebar">
-      <div className="px-3.5 py-2.5 hairline-b border-border-hairline flex items-center justify-between gap-2">
+      <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           aria-label="回到新对话首屏"
@@ -309,56 +381,36 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
           }}
           className="flex items-center gap-2 min-w-0 min-h-[44px] pr-2 rounded-lg text-left mobile-pressable"
         >
-          <YinoLogo size={20} className="shrink-0" />
-          <Text size="sm" strong className="truncate">
+          <YinoLogo size={22} className="shrink-0" />
+          <span className="text-[18px] font-semibold tracking-[-0.02em] text-text-primary truncate">
             Yino
-          </Text>
+          </span>
         </button>
-        {onCloseDrawer !== undefined && (
-          <IconButton label="关闭导航抽屉" className="min-w-[44px] min-h-[44px]" onClick={onCloseDrawer}>
-            <CloseIcon size={16} />
+        {onOpenSearch !== undefined && (
+          <IconButton
+            label="搜索对话"
+            className="min-w-[44px] min-h-[44px] mobile-pressable"
+            onClick={() => {
+              triggerHaptic('selection');
+              onCloseDrawer?.();
+              onOpenSearch();
+            }}
+          >
+            <SearchIcon size={19} />
           </IconButton>
         )}
       </div>
-      <div className="px-2.5 pt-2 pb-1 shrink-0 space-y-2">
-        <div className="flex items-center gap-1.5">
-          {onOpenSearch !== undefined && (
-            <button
-              type="button"
-              aria-label="搜索对话"
-              onClick={() => {
-                triggerHaptic('selection');
-                onCloseDrawer?.();
-                onOpenSearch();
-              }}
-              className="flex-1 min-w-0 min-h-[44px] px-3 rounded-full bg-surface hairline border-border-hairline flex items-center gap-2 text-left text-text-placeholder hover:bg-hover transition-colors duration-100 mobile-pressable"
-            >
-              <SearchIcon size={14} className="shrink-0 text-text-tertiary" />
-              <Text tone="tertiary" size="xs" className="truncate">
-                搜索对话…
-              </Text>
-            </button>
-          )}
-          <Button
-            variant="outline"
-            size="md"
-            shape="pill"
-            className="shrink-0 min-h-[44px] mobile-pressable"
-            onClick={onCreateDraft}
-          >
-            <IconCompose size={15} />
-            新会话
-          </Button>
-        </div>
-        {actionError !== null && (
-          <Banner tone="danger" icon={<AlertCircleIcon size={14} />} title={actionError} />
-        )}
-      </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto scroll-visible px-2.5 py-2 space-y-3">
-        <div className="grid grid-cols-4 gap-1.5">
-          {SECTION_ITEMS.filter((item) => item.id !== 'chat').map((item) => {
-            const active = section === item.id;
+      {actionError !== null && (
+        <div className="px-3 pb-1 shrink-0">
+          <Banner tone="danger" icon={<AlertCircleIcon size={14} />} title={actionError} />
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-1 space-y-4">
+        <nav className="space-y-0.5" aria-label="主要功能">
+          {SECTION_ITEMS.map((item) => {
+            const active = section === item.id && item.id !== 'chat';
             return (
               <button
                 key={item.id}
@@ -366,30 +418,31 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                 aria-current={active ? 'page' : undefined}
                 onClick={() => {
                   triggerHaptic('selection');
+                  if (item.id === 'chat') {
+                    onGoHome?.();
+                    onCloseDrawer?.();
+                    return;
+                  }
                   onSelectSection(item.id);
                   onCloseDrawer?.();
                 }}
-                className={`min-h-[48px] px-1 py-1.5 rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors duration-100 mobile-pressable ${
-                  active
-                    ? 'bg-surface shadow-card hairline border-border text-text-primary'
-                    : 'text-text-secondary hover:bg-hover'
+                className={`w-full min-h-[46px] px-3.5 rounded-[12px] flex items-center gap-3 text-left transition-colors duration-100 mobile-pressable ${
+                  active ? 'bg-active text-text-primary' : 'text-text-primary hover:bg-hover'
                 }`}
               >
-                {item.icon}
-                <Text size="micro" strong={active} className="leading-tight truncate max-w-full">
-                  {item.label.replace('任务', '').replace('看板', '').replace('管理', '').replace('统计', '')}
-                </Text>
+                <span className="shrink-0 text-text-secondary inline-flex">{item.icon}</span>
+                <span className="text-[15px] font-medium leading-6 truncate">{item.label}</span>
               </button>
             );
           })}
-        </div>
+        </nav>
 
-        <div className="space-y-1.5">
-          <div className="px-2 flex items-center justify-between gap-1">
-            <Text tone="tertiary" size="micro" className="truncate">
+        <div className="hairline-t border-border-hairline pt-3 space-y-1.5">
+          <div className="px-2.5 flex items-center justify-between gap-2">
+            <Text tone="tertiary" size="xs" className="truncate">
               {sectionTitle}
             </Text>
-            <div className="flex items-center gap-0.5 shrink-0">
+            <div className="flex items-center shrink-0">
               {isMobileNativeHost() ? (
                 <IconButton
                   label="视图选项"
@@ -424,7 +477,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                       .catch(() => undefined);
                   }}
                 >
-                  <SlidersIcon size={13} />
+                  <SlidersIcon size={14} />
                 </IconButton>
               ) : (
                 <ViewOptionsMenu
@@ -433,71 +486,60 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                   onGroupPick={setGroupBy}
                   onArchivedPick={setArchivedFilter}
                   triggerClassName="w-8 h-8"
-                  iconSize={13}
+                  iconSize={14}
                   highlightActive
                   closeOnSelect
                 />
               )}
-              {onRefreshWorkspaces !== undefined && (
-                <IconButton
-                  label="刷新工作区与会话"
-                  className="w-8 h-8"
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    onRefreshWorkspaces();
-                  }}
-                >
-                  <RefreshIcon size={13} />
-                </IconButton>
-              )}
             </div>
           </div>
-          {workspaces.length === 0 && (
-            <div className="px-2 py-2.5 rounded-lg bg-surface hairline border-border-hairline space-y-2">
-              <Text tone="tertiary" size="xs" className="block">
-                暂未获取到远端工作区与会话列表
-              </Text>
-              {onRefreshWorkspaces !== undefined && (
-                <Button variant="outline" size="sm" className="w-full min-h-[44px]" onClick={onRefreshWorkspaces}>
-                  <RefreshIcon size={13} />
-                  立即同步
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
 
-        <MobileSessionList
-          groupBy={groupBy}
-          archivedFilter={archivedFilter}
-          workspaces={filteredWorkspaces}
-          selectedSessionId={selectedSessionId}
-          liveRunningSessionId={liveRunningSessionId}
-          busyAction={busyAction}
-          onSelectSession={handleSelectSessionFromList}
-          onOpenSessionSheet={openSessionSheet}
-          onOpenWorkspaceSheet={openWorkspaceSheet}
-          onNewDraft={handleNewDraftFromList}
-        />
+          <MobileSessionList
+            groupBy={groupBy}
+            archivedFilter={archivedFilter}
+            workspaces={filteredWorkspaces}
+            selectedSessionId={selectedSessionId}
+            liveRunningSessionId={liveRunningSessionId}
+            busyAction={busyAction}
+            onSelectSession={handleSelectSessionFromList}
+            onOpenSessionSheet={openSessionSheet}
+            onOpenWorkspaceSheet={openWorkspaceSheet}
+          />
+        </div>
       </div>
 
-      <div className="h-[56px] px-2.5 hairline-t border-border-hairline flex items-center gap-1.5 shrink-0">
-        <div className="flex-1 min-w-0" />
-        <IconButton
-          label="连接与主机"
-          className="min-w-[44px] min-h-[44px] shrink-0 mobile-pressable"
+      <div className="h-[60px] px-3 hairline-t border-border-hairline flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          aria-label="切换主机"
           onClick={() => {
             triggerHaptic('selection');
             onCloseDrawer?.();
             (onOpenHostSheet ?? onOpenConnect)();
           }}
+          className="flex-1 min-w-0 min-h-[44px] px-2 rounded-[10px] flex items-center gap-2 text-left hover:bg-hover mobile-pressable"
         >
-          <ServerLinkIcon size={16} />
+          <StateDot state={healthDot} />
+          <span className="text-[14px] font-medium text-text-primary truncate min-w-0">
+            {activeProfile?.label ?? '未连接主机'}
+          </span>
+          <ChevronRightIcon size={14} className="shrink-0 text-text-tertiary" />
+        </button>
+        <IconButton
+          label="扫码或添加主机"
+          className="min-w-[44px] min-h-[44px] shrink-0 mobile-pressable"
+          onClick={() => {
+            triggerHaptic('selection');
+            onCloseDrawer?.();
+            onOpenConnect();
+          }}
+        >
+          <QrScanIcon size={18} />
         </IconButton>
         <IconButton
           label="设置"
           className={`relative min-w-[44px] min-h-[44px] shrink-0 mobile-pressable ${
-            section === 'settings' ? 'bg-surface shadow-card hairline border-border text-text-primary' : ''
+            section === 'settings' ? 'bg-active text-text-primary' : ''
           }`}
           onClick={() => {
             triggerHaptic('selection');
@@ -505,7 +547,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
             onCloseDrawer?.();
           }}
         >
-          <SettingsIcon size={16} />
+          <SettingsIcon size={18} />
           <SettingsUpdateDot />
         </IconButton>
       </div>
@@ -603,6 +645,21 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
           <Text tone="secondary" size="xs" className="block">
             移除只是把它从列表里拿掉，磁盘上的文件和远端会话都会保留；需要时重新添加即可。
           </Text>
+          <Button
+            variant="outline"
+            size="md"
+            className="w-full min-h-[48px] mobile-pressable"
+            disabled={busyAction || workspaceAction === null}
+            onClick={() => {
+              if (workspaceAction === null) return;
+              const targetId = workspaceAction.id;
+              setWorkspaceAction(null);
+              void handleNewDraft(targetId);
+            }}
+          >
+            <IconCompose size={14} />
+            在此工作区新建会话
+          </Button>
           <Button
             variant="danger"
             size="md"

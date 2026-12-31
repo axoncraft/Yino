@@ -6,6 +6,7 @@ import { Banner, EmptyState, LoadingState, Panel, Text, ToggleField } from '../u
 import {
   AlertCircleIcon,
   CheckIcon,
+  ChevronRightIcon,
   EditIcon,
   PlusIcon,
   RefreshIcon,
@@ -222,15 +223,135 @@ export const PricingSettings: React.FC<PricingSettingsProps> = ({ compact = fals
   return (
     <div className="space-y-3 min-w-0">
       <SettingsHeaderAction>
-        <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
-          <PlusIcon size={13} />
-          新增定价
+        <Button
+          variant={compact ? 'ghost' : 'primary'}
+          size="sm"
+          className={compact ? 'text-text-link min-h-[36px]' : undefined}
+          onClick={() => setCreating(true)}
+        >
+          <PlusIcon size={14} />
+          {compact ? '新增' : '新增定价'}
         </Button>
       </SettingsHeaderAction>
 
       {error !== null && <Banner tone="danger" icon={<AlertCircleIcon size={14} />} title={error} />}
       {notice !== null && <Banner tone="success" icon={<CheckIcon size={14} />} title={notice} />}
 
+      {compact ? (
+        <div className="space-y-4">
+          <div className="rounded-[14px] bg-surface hairline border-border-hairline px-3.5 divide-hairline divide-border-hairline overflow-clip">
+            <div className="min-h-[52px] py-2.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <Text size="sm" className="block">
+                  models.dev 费率自动同步
+                </Text>
+                <Text tone="tertiary" size="micro" className="block truncate">
+                  {autoSyncStatusText(autoSync, now)}
+                </Text>
+              </div>
+              <Switch
+                checked={autoSync?.enabled === true}
+                disabled={busy !== null || autoSync === null}
+                label="models.dev 费率自动同步"
+                onChange={(next) => void toggleAutoSync(next)}
+              />
+            </div>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void runSync()}
+              className="w-full min-h-[46px] flex items-center justify-between gap-2 text-left active:opacity-70 disabled:opacity-45"
+            >
+              <Text size="sm" className="text-text-link">
+                {busy === 'sync' ? '正在同步…' : '立即同步费率'}
+              </Text>
+              <ChevronRightIcon size={15} className="shrink-0 text-text-tertiary" />
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void runRecalculate()}
+              className="w-full min-h-[46px] flex items-center justify-between gap-2 text-left active:opacity-70 disabled:opacity-45"
+            >
+              <Text size="sm">
+                {busy === 'recalculate' ? '正在重算历史成本…' : '重算历史成本'}
+              </Text>
+              <ChevronRightIcon size={15} className="shrink-0 text-text-tertiary" />
+            </button>
+          </div>
+
+          <Input
+            icon={<SearchIcon size={13} />}
+            value={query}
+            placeholder="搜索模型匹配式"
+            className="h-10 rounded-[12px] bg-surface"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
+            onClear={() => {
+              setQuery('');
+              setPage(1);
+            }}
+          />
+
+          <section className="space-y-1.5">
+            <Text tone="tertiary" size="xs" className="block px-2 font-medium">
+              价格规则 · {filtered.length}
+            </Text>
+            {rules === null ? (
+              <LoadingState label="正在读取价格规则" />
+            ) : filtered.length === 0 ? (
+              <EmptyState
+                title={rules.length === 0 ? '还没有任何价格规则' : '没有匹配的规则'}
+                description={
+                  rules.length === 0
+                    ? '可同步 models.dev 常用费率，或点右上角「新增」'
+                    : '换一个匹配式关键词再试'
+                }
+              />
+            ) : (
+              <div className="rounded-[14px] bg-surface hairline border-border-hairline divide-hairline divide-border-hairline overflow-clip">
+                {visible.map((rule) => (
+                  <button
+                    key={rule.id}
+                    type="button"
+                    onClick={() => setEditing(rule)}
+                    className="w-full min-h-[60px] px-3.5 py-2.5 flex items-center gap-3 text-left active:bg-hover transition-colors duration-100"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <Text size="sm" strong truncate className="block">
+                        {rule.modelPattern}
+                      </Text>
+                      <Text tone="tertiary" size="micro" truncate className="block tabular-nums mt-0.5">
+                        {pricingStyleLabel(rule.pricingStyle, true)} · 入 {formatPriceCellFixed(rule.inputPricePerMMicros)} · 出 {formatPriceCellFixed(rule.outputPricePerMMicros)} · {formatMultiplier(rule.multiplierBasisPoints)}×
+                      </Text>
+                    </div>
+                    <ChevronRightIcon size={15} className="shrink-0 text-text-tertiary" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {filtered.length > 0 && (
+              <Pagination
+                label="价格规则分页"
+                page={current}
+                pageCount={pageCount}
+                pageSize={pageSize}
+                pageSizeOptions={PAGE_SIZES}
+                onPageChange={setPage}
+                onPageSizeChange={(size) => {
+                  setPageSize(size);
+                  setPage(1);
+                }}
+                summary={`第 ${(current - 1) * pageSize + 1} 至 ${(current - 1) * pageSize + visible.length} 条，共 ${filtered.length} 条`}
+                compactSummary={`${(current - 1) * pageSize + 1}-${(current - 1) * pageSize + visible.length} / ${filtered.length}`}
+              />
+            )}
+          </section>
+        </div>
+      ) : (
+      <>
       {/* 自动同步：开关加真实任务状态。 */}
       <Panel className="px-3.5 py-3 space-y-1.5">
         <ToggleField
@@ -521,6 +642,8 @@ export const PricingSettings: React.FC<PricingSettingsProps> = ({ compact = fals
           />
         )}
       </Panel>
+      </>
+      )}
 
       <PricingRuleDialog
         open={creating || editing !== null}
@@ -530,6 +653,15 @@ export const PricingSettings: React.FC<PricingSettingsProps> = ({ compact = fals
         }}
         rule={editing ?? undefined}
         onSubmit={(input) => applyRule(input, editing)}
+        onDelete={
+          editing !== null
+            ? () => {
+                const target = editing;
+                setEditing(null);
+                setRemoving(target);
+              }
+            : undefined
+        }
       />
 
       <ConfirmDialog

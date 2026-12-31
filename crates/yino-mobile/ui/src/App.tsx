@@ -40,6 +40,8 @@ import { MobileOpenLinkSheet } from './components/MobileOpenLinkSheet';
 import { MobileWorkspaceHome } from './components/MobileWorkspaceHome';
 import { useViewportInsets } from './layout/useViewportInsets';
 import { useViewportState } from './layout/windowClass';
+import { BrandSplash } from '@yino/ui-core/components/ui/BrandSplash';
+import { useMobileSplash } from './useMobileSplash';
 
 /** Yino 移动端根视图：屏蔽非正文 Web 右键菜单、同步系统栏极性、拦截返回键。 */
 export const App: React.FC = () => {
@@ -47,6 +49,7 @@ export const App: React.FC = () => {
   const viewportState = useViewportState();
   const viewportInsets = useViewportInsets();
   const windowClass = viewportState.windowClass;
+  const splash = useMobileSplash();
   const [connectViewOpen, setConnectViewOpen] = useState(false);
   const [imageMenu, setImageMenu] = useState<SaveableImageSnapshot | null>(null);
   const [qrPayload, setQrPayload] = useState<string | null>(null);
@@ -321,7 +324,7 @@ export const App: React.FC = () => {
             onOpenConnect={() => setConnectViewOpen(true)}
           />
           {connectViewOpen && (
-            <div className="fixed inset-0 z-50 flex flex-col bg-canvas">
+            <div className="fixed inset-0 z-50 flex flex-col bg-sidebar mobile-detail-enter">
               <MobileConnectPanel
                 onboardingMode={false}
                 onDone={() => {
@@ -351,6 +354,20 @@ export const App: React.FC = () => {
         onApprove={() => resolvePendingLink(true)}
         onCancel={() => resolvePendingLink(false)}
       />
+      {splash.mode !== 'none' && !needsOnboarding && (
+        <BrandSplash
+          variant="mobile"
+          mode={splash.mode}
+          waitingForReady={
+            fact.busy ||
+            (fact.snapshot !== null &&
+              fact.snapshot.profiles.length > 0 &&
+              fact.snapshot.health.dot === 'ongoing')
+          }
+          onWakeBeat={() => triggerHaptic('selection')}
+          onDone={splash.dismiss}
+        />
+      )}
     </div>
   );
 };

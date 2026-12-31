@@ -4,6 +4,10 @@ import * as ipc from '@yino/ui-core/ipc';
 import type { IslandRuntimeSyncState, IslandWakeCallPayload } from '@yino/ui-core/ipcPreferences';
 import { listenSessionActivity } from '@yino/ui-core/sessionEvents';
 import {
+  applyGlobalPresentationMode,
+  hydrateGlobalPresentationMode,
+} from '@yino/ui-core/presentationMode';
+import {
   applyTheme,
   cachedTheme,
   currentThemePreference,
@@ -88,6 +92,7 @@ export function useCompanionBootstrap(params: {
       if (prefResult !== null) {
         const theme = normalizeThemeId(prefResult.theme);
         if (cachedTheme() !== theme || currentThemePreference() !== theme) applyTheme(theme);
+        hydrateGlobalPresentationMode(prefResult.presentationMode);
         if (prefResult.island !== undefined) params.setPrefs(prefResult.island);
         onInitialComposerPrefsRef.current?.(
           prefResult.composerModel ?? null,
@@ -116,6 +121,11 @@ export function useCompanionBootstrap(params: {
     };
 
     register(ipc.listenThemeChanged((theme) => applyTheme(theme)));
+    register(
+      ipc.listenPresentationModeChanged((mode) => {
+        if (!cancelled) applyGlobalPresentationMode(mode);
+      }),
+    );
     register(
       ipc.listenIslandPreferencesChanged((next) => {
         if (!cancelled) params.setPrefs(next);

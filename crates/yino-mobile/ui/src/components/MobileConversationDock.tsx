@@ -4,7 +4,7 @@ import type { SessionSelection } from '@yino/ui-core/conversation/useConversatio
 import type { VoicePhase } from '@yino/ui-core/speech/voiceProtocol';
 import type { VoiceDockControls } from '@yino/ui-core/components/conversation/useVoiceDockBridge';
 import { readImeGlide, subscribeImeGlide } from '@yino/ui-core/components/conversation/imeGlideBus';
-import type { WorkspaceItem } from '@yino/ui-core/types';
+import type { WorkspaceItem, PresentationMode } from '@yino/ui-core/types';
 import {
   CAPABILITY_PENDING_PLACEHOLDER,
   READ_ONLY_PLACEHOLDER,
@@ -16,10 +16,6 @@ import { InputDock, type InputDockProps } from '@yino/ui-core/components/convers
 import { ConversationDockTray } from '@yino/ui-core/components/conversation/ConversationDockTray';
 import type { DockDiffSource } from '@yino/ui-core/conversation/dockCells';
 import type { NotificationCell, PlanProjection } from '@yino/ui-core/conversation/transcript';
-import { dispatchInsertComposerDraft } from '@yino/ui-core/hostBridge';
-import { Button } from '@yino/ui-core/components/ui/controls';
-import { Panel, Text } from '@yino/ui-core/components/ui/surfaces';
-import { triggerHaptic } from '../layout/nativeBridge';
 import { MobileAttachTray } from './MobileAttachTray';
 
 type VoiceTargetProps = NonNullable<InputDockProps['voiceTarget']>;
@@ -27,6 +23,7 @@ type VoiceTargetProps = NonNullable<InputDockProps['voiceTarget']>;
 export interface MobileConversationDockProps {
   shownKey: string | null;
   sessionKey: string | null;
+  presentationMode?: PresentationMode;
   workspace: WorkspaceItem | null;
   selection: SessionSelection | null;
   gate: ReturnType<typeof sessionWriteGate>;
@@ -34,9 +31,6 @@ export interface MobileConversationDockProps {
   stagedAttachments: AttachmentRef[];
   onRemoveStagedAttachment: (path: string) => void;
   onClearStagedAttachments?: () => void;
-  incomingShareText: string | null;
-  incomingShareSource?: 'share' | 'clipboard';
-  onClearIncomingShareText?: () => void;
   dockPlan: PlanProjection | null;
   dockDiff?: DockDiffSource | null;
   onOpenDiff?: (turnId: string, turnNumber: number, fileIndex: number) => void;
@@ -65,7 +59,6 @@ export interface MobileConversationDockProps {
   onCloseAttach?: () => void;
   onPickMedia?: (mode: 'camera' | 'album' | 'file') => void;
   onStartVoice?: () => void;
-  onClipboardText?: (text: string) => void;
   onInputFocus?: () => void;
   ensureVoiceSession: NonNullable<VoiceTargetProps['ensureSession']>;
   onVoiceTurn: NonNullable<VoiceTargetProps['onTurn']>;
@@ -77,34 +70,11 @@ export interface MobileConversationDockProps {
   onHoldHaptic?: (kind: 'selection' | 'long_press' | 'confirm') => void;
 }
 
-interface ShareIntentAction {
-  readonly key: string;
-  readonly label: string;
-  readonly buildPrompt: (raw: string) => string;
-}
-
-const SHARE_INTENT_ACTIONS: readonly ShareIntentAction[] = [
-  {
-    key: 'summarize',
-    label: '提炼要点',
-    buildPrompt: (raw) => `请提炼以下内容的核心要点与待办结论：\n\n${raw}`,
-  },
-  {
-    key: 'debug',
-    label: '排查报错',
-    buildPrompt: (raw) => `请分析以下报错或异常上下文，定位可能根因并给出修复建议：\n\n${raw}`,
-  },
-  {
-    key: 'remember',
-    label: '记入记忆',
-    buildPrompt: (raw) => `请将以下信息整理后记入长期记忆，并简述已沉淀的要点：\n\n${raw}`,
-  },
-];
-
-/** 对话页底部停靠区：暂存附件标签、分享确认条、计划卡、通知卡与贴底输入坞。 */
+/** 对话页底部停靠区：暂存附件标签、计划卡、通知卡与贴底输入坞。 */
 export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
   shownKey,
   sessionKey,
+  presentationMode = 'engineering',
   workspace,
   selection,
   gate,
@@ -112,9 +82,6 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
   stagedAttachments,
   onRemoveStagedAttachment,
   onClearStagedAttachments,
-  incomingShareText,
-  incomingShareSource = 'share',
-  onClearIncomingShareText,
   dockPlan,
   dockDiff = null,
   onOpenDiff,
@@ -143,7 +110,6 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
   onCloseAttach,
   onPickMedia,
   onStartVoice,
-  onClipboardText,
   onInputFocus,
   ensureVoiceSession,
   onVoiceTurn,
@@ -183,78 +149,6 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
         backgroundImage: 'linear-gradient(to top, var(--color-canvas), transparent)',
       }}
     />
-    {incomingShareText !== null && incomingShareText.length > 0 && (
-      <div className="px-3 pb-2">
-        <Panel clip className="p-2.5 space-y-2">
-          <Text size="xs" strong className="block">
-            {incomingShareSource === 'clipboard' ? '已读取剪贴板内容' : '已收到系统分享内容'}
-          </Text>
-          <Text tone="secondary" size="micro" className="block line-clamp-3">
-            {incomingShareText}
-          </Text>
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {SHARE_INTENT_ACTIONS.map((intent) => (
-              <Button
-                key={intent.key}
-                variant="outline"
-                size="sm"
-                className="min-h-[38px] yino-touch-target mobile-pressable"
-                disabled={!gate.ready || gate.readOnly || busy}
-                onClick={() => {
-                  triggerHaptic('confirm');
-                  const text = incomingShareText;
-                  onClearIncomingShareText?.();
-                  onSubmit(intent.buildPrompt(text), [], '');
-                }}
-              >
-                {intent.label}
-              </Button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="min-h-[40px] yino-touch-target"
-              onClick={() => {
-                triggerHaptic('selection');
-                onClearIncomingShareText?.();
-              }}
-            >
-              忽略
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-[40px] yino-touch-target mobile-pressable"
-              disabled={!gate.ready || gate.readOnly || busy}
-              onClick={() => {
-                triggerHaptic('selection');
-                const text = incomingShareText;
-                onClearIncomingShareText?.();
-                dispatchInsertComposerDraft(text);
-              }}
-            >
-              填入输入框
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              className="min-h-[40px] yino-touch-target mobile-pressable"
-              disabled={!gate.ready || gate.readOnly || busy}
-              onClick={() => {
-                triggerHaptic('confirm');
-                const text = incomingShareText;
-                onClearIncomingShareText?.();
-                onSubmit(text, [], '');
-              }}
-            >
-              直接发送
-            </Button>
-          </div>
-        </Panel>
-      </div>
-    )}
     <ConversationDockTray
       sessionKey={shownKey}
       plan={dockPlan}
@@ -288,6 +182,7 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
       voiceStartToken={voiceStartToken}
       voiceStopToken={voiceStopToken}
       compact={false}
+      placeholder={presentationMode === 'everyday' ? '给 Yino 发送消息' : undefined}
       onPickAttachment={onPickAttachment}
       attachOpen={attachOpen}
       onCloseAttach={onCloseAttach}
@@ -334,7 +229,6 @@ export const MobileConversationDock: React.FC<MobileConversationDockProps> = ({
         onAlbum={() => onPickMedia('album')}
         onFile={() => onPickMedia('file')}
         onStartVoice={onStartVoice}
-        onClipboardText={onClipboardText}
       />
     )}
   </div>

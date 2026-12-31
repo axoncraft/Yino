@@ -1,5 +1,5 @@
 import React from 'react';
-import { SearchIcon, SettingsIcon } from '../../icons';
+import { ChevronRightIcon, SearchIcon, SettingsIcon } from '../../icons';
 import { Input } from './controls';
 import { Dialog } from './overlays';
 import { Chip, EmptyState, LoadingState, Text } from './surfaces';
@@ -27,6 +27,8 @@ interface CardListProps {
   emptyTitle: string;
   /** 过滤后为空时的补充说明。 */
   emptyDescription?: string;
+  /** 移动端紧凑模式：单一分组清单而非双列卡片栅格。 */
+  compact?: boolean;
   /** 卡片集合。 */
   children: React.ReactNode;
 }
@@ -39,6 +41,7 @@ export const CardList: React.FC<CardListProps> = ({
   loading = false,
   emptyTitle,
   emptyDescription,
+  compact = false,
   children,
 }) => {
   const count = React.Children.count(children);
@@ -50,11 +53,12 @@ export const CardList: React.FC<CardListProps> = ({
           icon={<SearchIcon size={13} />}
           value={query ?? ''}
           placeholder={placeholder}
+          className={compact ? 'h-10 rounded-[12px] bg-surface' : undefined}
           onChange={(event) => onQueryChange(event.target.value)}
         />
       )}
       {summary !== undefined && (
-        <Text tone="secondary" size="xs" className="block">
+        <Text tone="secondary" size="xs" className={compact ? 'block px-2' : 'block'}>
           {summary}
         </Text>
       )}
@@ -62,6 +66,10 @@ export const CardList: React.FC<CardListProps> = ({
         <LoadingState label="正在读取" />
       ) : empty ? (
         <EmptyState title={emptyTitle} description={emptyDescription} />
+      ) : compact ? (
+        <div className="rounded-[14px] bg-surface hairline border-border-hairline divide-hairline divide-border-hairline overflow-clip">
+          {children}
+        </div>
       ) : (
         <div
           className={
@@ -123,6 +131,8 @@ interface EntityCardProps {
   locatorMono?: boolean;
   /** 页脚动作图标，默认齿轮。 */
   actionIcon?: React.ReactNode;
+  /** 移动端紧凑模式：渲染为单行可点击列表项 + 右箭头。 */
+  compact?: boolean;
 }
 
 /**
@@ -148,8 +158,34 @@ export const EntityCard: React.FC<EntityCardProps> = ({
   leading,
   locatorMono = true,
   actionIcon,
+  compact = false,
 }) => {
   const hasDescription = description !== undefined && description.trim().length > 0;
+  if (compact) {
+    return (
+      <button
+        type="button"
+        onClick={onOpen ?? onInspect}
+        className="w-full min-h-[58px] px-3.5 py-2.5 flex items-center gap-3 text-left active:bg-hover transition-colors duration-100"
+      >
+        {leading !== undefined && (
+          <span className="shrink-0 inline-flex items-center">{leading}</span>
+        )}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="min-w-0 truncate text-sm font-medium text-text-primary">{title}</span>
+            {badges !== undefined && <span className="shrink-0 inline-flex">{badges}</span>}
+          </div>
+          {(hasDescription || (locator !== undefined && locator.length > 0)) && (
+            <Text tone="tertiary" size="xs" truncate className="block mt-0.5">
+              {hasDescription ? description : locator}
+            </Text>
+          )}
+        </div>
+        <ChevronRightIcon size={15} className="shrink-0 text-text-tertiary" />
+      </button>
+    );
+  }
   /** 唯一的「查看配置」入口：页脚两种排法共用同一枚按钮。 */
   const inspectEntry = (
     <button

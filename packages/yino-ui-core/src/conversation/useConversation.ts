@@ -91,6 +91,7 @@ export function useConversation(
   }, []);
   /** 打开失败：能力事实从未到达，退回「正在读取」而不是判成「会话还没有登记」。 */
   const markSessionFactsPending = useCallback(() => {
+    setCapabilityFacts(null);
     setCapabilityTarget(capabilityTargetRef.current);
     setCapabilityLoaded(false);
   }, []);

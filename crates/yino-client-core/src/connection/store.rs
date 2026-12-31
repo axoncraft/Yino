@@ -53,6 +53,8 @@ const WRITE_RETRY_DELAY: Duration = Duration::from_millis(60);
 pub struct ClientLayer {
     /// 界面主题标识；空值就是默认的素宣主题。
     pub theme: Option<String>,
+    /// 界面使用模式（`everyday` 日常办公 / `engineering` 软件工程）；空值默认日常办公。
+    pub presentation_mode: Option<String>,
     /// 是否发送系统通知。
     pub notifications_enabled: bool,
     /// 左侧导航是否折叠；空值表示用户还没有手动表态。
@@ -90,6 +92,7 @@ impl Default for ClientLayer {
     fn default() -> Self {
         Self {
             theme: None,
+            presentation_mode: None,
             notifications_enabled: true,
             sidebar_collapsed: None,
             composer_model: None,
@@ -604,6 +607,28 @@ mod tests {
                 .composer_reasoning_effort
                 .as_deref(),
             Some("xhigh")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn presentation_mode_survives_a_save_and_reload() {
+        let root = temp_root("presentation-mode");
+        let mut document = ClientStateDocument::default();
+        document.client.presentation_mode = Some("engineering".to_owned());
+        save_document_at(&root, &document).expect("状态文件应可写入");
+
+        let text = fs::read_to_string(root.join(V2_FILE_NAME)).expect("应可读回");
+        assert!(
+            text.contains("\"presentationMode\": \"engineering\""),
+            "{text}"
+        );
+
+        let reloaded = load_document_at(&root, None);
+        assert_eq!(
+            reloaded.document.client.presentation_mode.as_deref(),
+            Some("engineering")
         );
 
         let _ = fs::remove_dir_all(&root);

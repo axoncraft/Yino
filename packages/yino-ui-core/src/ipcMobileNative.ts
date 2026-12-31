@@ -27,6 +27,7 @@ export interface NativeActionSheetItem {
   danger?: boolean;
   disabled?: boolean;
   icon?: string;
+  badge?: string;
 }
 
 /** 原生底部操作单配置。 */

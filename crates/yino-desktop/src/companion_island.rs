@@ -42,6 +42,8 @@ pub(crate) const MAIN_WINDOW_LABEL: &str = "main";
 pub const ISLAND_WINDOW_LABEL: &str = "companion-island";
 /// 双窗口主题同步事件。
 pub const THEME_CHANGED_EVENT: &str = "yino://theme-changed";
+/// 双窗口使用模式同步事件。
+pub const PRESENTATION_MODE_CHANGED_EVENT: &str = "yino://presentation-mode-changed";
 /// 双窗口悬浮球偏好同步事件。
 pub const ISLAND_PREFS_EVENT: &str = "yino://island-preferences-changed";
 /// 唤醒词或快捷入口直通悬浮球通话事件（定向发给悬浮球）。
@@ -214,6 +216,13 @@ pub fn sync_theme(theme: &str, is_dark: bool) {
         let _ = window.set_theme(target);
     }
     let _ = app.emit(THEME_CHANGED_EVENT, theme);
+}
+
+/// 向双窗口广播最新使用模式（日常办公 / 软件工程）。
+pub fn sync_presentation_mode(mode: &str) {
+    if let Some(app) = APP.get() {
+        let _ = app.emit(PRESENTATION_MODE_CHANGED_EVENT, mode);
+    }
 }
 
 /// 偏好变更后同步独立浮窗可见性、热键与位置，并向所有窗口广播最新偏好。

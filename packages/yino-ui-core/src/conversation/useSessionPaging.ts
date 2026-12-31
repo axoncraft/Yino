@@ -234,8 +234,8 @@ export function useSessionPaging(options: SessionPagingOptions): SessionPaging {
     async (laneId: string): Promise<void> => {
       // 先丢旧基线：累计读数不能先按上一条会话的数画一帧，再跳到新会话。
       setSessionBaseline(null);
-      // 能力事实同理：上一条会话的可写性不能沿用，否则切会话会短暂放出错误的写入口。
-      onSessionFacts?.(null);
+      // 能力事实同理：上一条会话的可写性不能沿用，标记为「读取中」而非误报未登记。
+      onSessionFactsPending?.();
       // 翻页游标同样属于上一条会话：失败路径不会再走到下面的成功分支，残留的旧游标会被
       // 下一次「加载更早」拿去查新会话，取回该时刻之前的一条前置进正文即形成缺轮。
       olderCursorRef.current = null;

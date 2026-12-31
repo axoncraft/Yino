@@ -115,6 +115,11 @@
   /* 品牌标识色：曜石底板配宣纸骨白线条。 */
   --color-brand-plate: #161614;
   --color-brand-ink: #F3F1EC;
+  /* 品牌开场动画发丝环令牌与 Cradled Y 光学描边。 */
+  --color-splash-ring: rgba(23, 22, 20, 0.16);
+  --color-splash-ring-soft: rgba(23, 22, 20, 0.08);
+  --brand-stroke-width: 40;
+  --brand-dot-radius: 24;
   /* 正文列最大宽度：设计系统 §1.2 默认 840px，支持用户拖拽调节，读作 max-w-chat。 */
   --container-chat: var(--yino-chat-user-width, 840px);
   /* 非对话页的内容定宽：管理页与看板共用一条版心。 */
@@ -263,6 +268,10 @@ html[data-theme='obsidian'] {
 
   --color-brand-plate: #242420;
   --color-brand-ink: #F3F1EC;
+  --color-splash-ring: rgba(243, 241, 236, 0.22);
+  --color-splash-ring-soft: rgba(243, 241, 236, 0.10);
+  --brand-stroke-width: 38.5;
+  --brand-dot-radius: 23;
 
   --shiki-token-string: #6EE7B7;
   --shiki-token-string-expression: #6EE7B7;
@@ -2054,5 +2063,322 @@ html[data-surface='tray-menu'] body {
     width: 100%;
     height: max(100%, var(--touch-target-min, 44px));
     transform: translate(-50%, -50%);
+  }
+}
+
+/* 品牌开场动画（Desktop 01 承托落墨 / Mobile 04 声息初醒）：仅驱动 transform 与 opacity。 */
+.yino-splash-path {
+  stroke: currentColor;
+  stroke-width: var(--brand-stroke-width, 40);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.yino-splash-dot {
+  r: var(--brand-dot-radius, 24);
+  fill: currentColor;
+}
+
+.yino-splash-layer {
+  transition:
+    opacity var(--yino-splash-exit-ms, 280ms) var(--ease-standard),
+    transform var(--yino-splash-exit-ms, 280ms) var(--ease-spring-smooth);
+}
+
+.yino-splash-layer[data-exiting='true'] {
+  opacity: 0;
+  transform: translate3d(0, -8px, 0);
+  pointer-events: none;
+}
+
+@keyframes yino-d1-arm {
+  0% {
+    opacity: 0;
+    transform: translate3d(-16px, -16px, 0) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes yino-d1-dot {
+  0% {
+    opacity: 0;
+    transform: scale(0.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes yino-d1-ripple {
+  0% {
+    opacity: 0.36;
+    transform: scale(0.5);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+@keyframes yino-d1-word {
+  0% {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes yino-d1-line {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes yino-splash-text-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes yino-m4-bar {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.18);
+  }
+  42% {
+    opacity: 0.92;
+    transform: scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(0.24);
+  }
+}
+
+@keyframes yino-m4-orb {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes yino-m4-nod {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  38% {
+    transform: translate3d(0, -6.5px, 0);
+  }
+  72% {
+    transform: translate3d(0, 1.5px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes yino-m4-halo {
+  0% {
+    opacity: 0.34;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.86);
+  }
+}
+
+@keyframes yino-m4-wait {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes yino-m4-ok {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.yino-d1-arm {
+  animation: yino-d1-arm var(--yino-d1-arm-dur, 520ms) var(--ease-spring-smooth)
+    var(--yino-d1-arm-delay, 180ms) both;
+}
+
+.yino-d1-dot {
+  transform-origin: 76.5% 23.4%;
+  animation: yino-d1-dot var(--yino-d1-dot-dur, 380ms) var(--ease-spring-tactile)
+    var(--yino-d1-dot-delay, 520ms) both;
+}
+
+.yino-d1-ripple {
+  animation: yino-d1-ripple var(--yino-d1-rip-dur, 640ms) var(--ease-spring-smooth)
+    var(--yino-d1-rip-delay, 580ms) both;
+}
+
+.yino-d1-word {
+  animation: yino-d1-word var(--yino-d1-word-dur, 360ms) var(--ease-spring-smooth)
+    var(--yino-d1-word-delay, 720ms) both;
+}
+
+.yino-d1-line {
+  transform-origin: center;
+  animation: yino-d1-line var(--yino-d1-line-dur, 340ms) var(--ease-spring-smooth)
+    var(--yino-d1-line-delay, 780ms) both;
+}
+
+.yino-d1-slogan {
+  animation: yino-splash-text-up var(--yino-d1-slogan-dur, 320ms) var(--ease-spring-smooth)
+    var(--yino-d1-slogan-delay, 860ms) both;
+}
+
+.yino-m4-bar-1 {
+  animation: yino-m4-bar var(--yino-m4-bar-dur, 760ms) var(--ease-spring-smooth)
+    var(--yino-m4-bar-delay, 50ms) both;
+}
+
+.yino-m4-bar-2 {
+  animation: yino-m4-bar var(--yino-m4-bar-dur, 760ms) var(--ease-spring-smooth)
+    calc(var(--yino-m4-bar-delay, 50ms) + var(--yino-m4-bar-step, 110ms)) both;
+}
+
+.yino-m4-bar-3 {
+  animation: yino-m4-bar var(--yino-m4-bar-dur, 760ms) var(--ease-spring-smooth)
+    calc(var(--yino-m4-bar-delay, 50ms) + var(--yino-m4-bar-step, 110ms) * 2) both;
+}
+
+.yino-m4-bar-4 {
+  animation: yino-m4-bar var(--yino-m4-bar-dur, 760ms) var(--ease-spring-smooth)
+    calc(var(--yino-m4-bar-delay, 50ms) + var(--yino-m4-bar-step, 110ms) * 3) both;
+}
+
+.yino-m4-orb {
+  animation: yino-m4-orb var(--yino-m4-orb-dur, 720ms) var(--ease-spring-smooth)
+    var(--yino-m4-orb-delay, 520ms) both;
+}
+
+.yino-m4-dot-nod {
+  animation: yino-m4-nod var(--yino-m4-nod-dur, 820ms) var(--ease-spring-tactile)
+    var(--yino-m4-nod-delay, 780ms) both;
+}
+
+.yino-m4-halo-1 {
+  animation: yino-m4-halo var(--yino-m4-halo-dur, 1180ms) var(--ease-spring-smooth)
+    var(--yino-m4-halo-delay, 620ms) both;
+}
+
+.yino-m4-halo-2 {
+  animation: yino-m4-halo var(--yino-m4-halo-dur, 1180ms) var(--ease-spring-smooth)
+    calc(var(--yino-m4-halo-delay, 620ms) + var(--yino-m4-halo-gap, 280ms)) both;
+}
+
+.yino-m4-word {
+  animation: yino-splash-text-up var(--yino-m4-text-dur, 480ms) var(--ease-spring-smooth)
+    var(--yino-m4-word-delay, 1020ms) both;
+}
+
+.yino-m4-slogan {
+  animation: yino-splash-text-up var(--yino-m4-text-dur, 480ms) var(--ease-spring-smooth)
+    var(--yino-m4-slogan-delay, 1180ms) both;
+}
+
+.yino-m4-wait-ring[data-waiting='true'] {
+  animation: yino-m4-wait 1.35s ease-in-out infinite;
+}
+
+.yino-m4-ok-dot[data-ready='true'] {
+  animation: yino-m4-ok 220ms var(--ease-spring-tactile) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yino-d1-arm,
+  .yino-d1-dot,
+  .yino-d1-ripple,
+  .yino-d1-word,
+  .yino-d1-line,
+  .yino-d1-slogan,
+  .yino-m4-bar-1,
+  .yino-m4-bar-2,
+  .yino-m4-bar-3,
+  .yino-m4-bar-4,
+  .yino-m4-orb,
+  .yino-m4-dot-nod,
+  .yino-m4-halo-1,
+  .yino-m4-halo-2,
+  .yino-m4-word,
+  .yino-m4-slogan,
+  .yino-m4-wait-ring[data-waiting='true'],
+  .yino-m4-ok-dot[data-ready='true'] {
+    animation: none;
+  }
+}
+
+/* 移动端底部表单模态入场与退场：仅驱动 transform 与 opacity。 */
+@keyframes mobile-sheet-slide-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.modal-spring-surface[data-sheet='true'] {
+  animation: mobile-sheet-slide-up 200ms var(--ease-spring-smooth) both;
+}
+
+.modal-spring-surface[data-sheet='true'][data-state='closed'] {
+  opacity: 0;
+  transform: translate3d(0, 24px, 0);
+  transition:
+    opacity 150ms var(--ease-standard),
+    transform 180ms var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-spring-surface[data-sheet='true'] {
+    animation: none;
+  }
+  .modal-spring-surface[data-sheet='true'][data-state='closed'] {
+    transition: none;
   }
 }

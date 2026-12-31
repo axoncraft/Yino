@@ -11,6 +11,7 @@ import {
 } from '../../conversation/headerMetricsLayout';
 import { contextUsedRatio, type ContextSnapshotReading } from '../../conversation/contextSnapshot';
 import { contextUsageModel } from '../../conversation/contextUsage';
+import type { PresentationMode } from '../../types';
 import {
   ChecklistIcon,
   ClockIcon,
@@ -70,15 +71,39 @@ export interface ConversationHeaderProps extends HeaderMetricsInput {
   hasPendingQuestion?: boolean;
   /** 是否需要避让右上角窗口控制区（右侧栏收起时为 true，展开后由右侧栏顶条避让）。 */
   avoidWindowControls?: boolean;
+  /** 界面使用模式：日常办公隐藏常规遥测读数，仅在高上下文告警 (>=80%) 时保留提醒。 */
+  presentationMode?: PresentationMode;
+  /** 当前会话标题；仅在日常办公模式下于桌面顶栏左侧展示。 */
+  sessionTitle?: string | null;
 }
+
+const EMPTY_CLUSTERS: ReturnType<typeof headerClusters> = [];
 
 export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   trailing,
   hasPendingQuestion = false,
   avoidWindowControls = true,
+  presentationMode = 'engineering',
+  sessionTitle = null,
   ...metrics
 }) => {
-  const clusters = headerClusters(metrics);
+  const everydayTitle =
+    presentationMode === 'everyday' && sessionTitle != null && sessionTitle.trim().length > 0
+      ? sessionTitle.trim()
+      : null;
+  const ratio = contextUsedRatio(metrics.contextSnapshot);
+  const clusters = useMemo(() => {
+    if (presentationMode === 'everyday') {
+      if (ratio === null || ratio < 0.8) return EMPTY_CLUSTERS;
+      return headerClusters(metrics)
+        .map((cluster) => ({
+          ...cluster,
+          segments: cluster.segments.filter((segment) => segment.kind === 'context'),
+        }))
+        .filter((cluster) => cluster.segments.length > 0);
+    }
+    return headerClusters(metrics);
+  }, [presentationMode, ratio, metrics.contextSnapshot, metrics.sessionCumulative, metrics.model, metrics.reasoningEffort, metrics.inSession, metrics.firstTokenAvgMs, metrics.generationTpsX10, metrics.lspActiveCount]);
   const allSegments = useMemo(
     () => clusters.flatMap((cluster) => cluster.segments),
     [clusters],
@@ -105,8 +130,9 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  // 为待答复标签与右侧留白拖拽热区预留最小空间。
-  const reservedWidth = (hasPendingQuestion ? 76 : 0) + 16;
+  // 为标题、待答复标签与右侧留白拖拽热区预留最小空间。
+  const reservedWidth =
+    (everydayTitle !== null ? 180 : 0) + (hasPendingQuestion ? 76 : 0) + 16;
   const availableWidth = trackWidth > 0 ? Math.max(0, trackWidth - reservedWidth) : 0;
 
   const layout = useMemo(
@@ -129,6 +155,16 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
         data-tauri-drag-region
         className="flex-1 min-w-0 flex items-center gap-2.5 overflow-hidden whitespace-nowrap"
       >
+        {everydayTitle !== null && (
+          <h1
+            data-tauri-drag-region
+            data-everyday-session-title=""
+            title={everydayTitle}
+            className="min-w-0 truncate text-body leading-5 font-medium tracking-[-0.01em] text-text-primary select-none"
+          >
+            {everydayTitle}
+          </h1>
+        )}
         {hasPendingQuestion && (
           <span
             className="shrink-0 inline-flex items-center gap-1 rounded-xs px-1.5 py-0.5 bg-gold-soft text-xs text-gold-ink confirm-pop"

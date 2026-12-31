@@ -31,6 +31,8 @@ interface ModelListEditorProps {
   apiKeyEnv?: string;
   /** 是否禁用编辑。 */
   disabled?: boolean;
+  /** 移动端紧凑模式：去嵌套卡片、行内步进器与原生选择器。 */
+  compact?: boolean;
   /** 草稿变化。 */
   onChange: (models: ModelInput[]) => void;
 }
@@ -42,6 +44,7 @@ export const ModelListEditor: React.FC<ModelListEditorProps> = ({
   protocol,
   apiKeyEnv,
   disabled = false,
+  compact = false,
   onChange,
 }) => {
   const [fetching, setFetching] = useState(false);
@@ -76,70 +79,79 @@ export const ModelListEditor: React.FC<ModelListEditorProps> = ({
     setAnswer(null);
   };
 
-  return (
-    <section className="space-y-2" aria-label="模型清单">
-      <SectionHeading
-        title="模型"
-        description={`该供应商名下已配置 ${models.length} 条模型`}
-        action={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={disabled || fetching || baseUrl.trim().length === 0}
-            title={baseUrl.trim().length === 0 ? '请先填写接口地址' : undefined}
-            onClick={() => void fetchModels()}
-          >
-            {fetching ? '获取中' : '获取模型'}
-          </Button>
-        }
+  const listContent =
+    models.length === 0 ? (
+      <EmptyState
+        title="尚未配置模型"
+        description="可先获取上游模型列表，或手工添加一条"
       />
+    ) : (
+      <div className="divide-hairline divide-border-hairline">
+        {models.map((model, index) => (
+          <div key={`model-${index}`} className="@container px-3 py-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <Text tone="secondary" size="xs" truncate className="min-w-0">
+                {model.name.length > 0 ? `模型 ${index + 1} · ${model.name}` : `模型 ${index + 1}`}
+              </Text>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={disabled}
+                onClick={() => onChange(models.filter((_entry, at) => at !== index))}
+              >
+                <TrashIcon size={13} className="text-danger" />
+                <span className="text-danger">移除</span>
+              </Button>
+            </div>
 
-      {failure !== null && (
-        <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={failure} />
-      )}
-
-      <Panel clip>
-        {models.length === 0 ? (
-          <EmptyState
-            title="尚未配置模型"
-            description="可先获取上游模型列表，或手工添加一条"
-          />
-        ) : (
-          <div className="divide-hairline divide-border-hairline">
-            {models.map((model, index) => (
-              <div key={`model-${index}`} className="@container px-3 py-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Text tone="secondary" size="xs" truncate className="min-w-0">
-                    {model.name.length > 0 ? `模型 ${index + 1} · ${model.name}` : `模型 ${index + 1}`}
-                  </Text>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={disabled}
-                    onClick={() => onChange(models.filter((_entry, at) => at !== index))}
-                  >
-                    <TrashIcon size={13} className="text-danger" />
-                    <span className="text-danger">移除</span>
-                  </Button>
-                </div>
-
-                <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-2">
-                  <FormField label="模型名称">
-                    <Input
-                      value={model.name}
+            <div className={compact ? 'space-y-2.5' : 'grid grid-cols-1 @[480px]:grid-cols-2 gap-2'}>
+              <FormField label="模型名称">
+                <Input
+                  value={model.name}
+                  disabled={disabled}
+                  className={compact ? 'h-10 rounded-[10px]' : undefined}
+                  placeholder="路由键"
+                  onChange={(event) => patch(index, { name: event.target.value })}
+                />
+              </FormField>
+              <FormField label="模型 ID">
+                <Input
+                  value={model.id}
+                  disabled={disabled}
+                  className={compact ? 'h-10 rounded-[10px]' : undefined}
+                  placeholder="上游真实 ID"
+                  onChange={(event) => patch(index, { id: event.target.value })}
+                />
+              </FormField>
+              {compact ? (
+                <>
+                  <div className="min-h-[44px] flex items-center justify-between gap-3">
+                    <Text tone="secondary" size="xs">上下文窗口</Text>
+                    <NumberInput
+                      compact
+                      label="上下文窗口"
+                      value={model.context_window}
+                      min={0}
+                      step={1000}
                       disabled={disabled}
-                      placeholder="路由键"
-                      onChange={(event) => patch(index, { name: event.target.value })}
+                      onChange={(next) => patch(index, { context_window: next })}
                     />
-                  </FormField>
-                  <FormField label="模型 ID">
-                    <Input
-                      value={model.id}
+                  </div>
+                  <div className="min-h-[44px] flex items-center justify-between gap-3">
+                    <Text tone="secondary" size="xs">最大输出 token</Text>
+                    <NumberInput
+                      compact
+                      label="最大输出 token"
+                      value={model.max_output_tokens ?? 0}
+                      min={0}
+                      step={512}
                       disabled={disabled}
-                      placeholder="上游真实 ID"
-                      onChange={(event) => patch(index, { id: event.target.value })}
+                      onChange={(next) => patch(index, { max_output_tokens: next })}
                     />
-                  </FormField>
+                  </div>
+                </>
+              ) : (
+                <>
                   <FormField label="上下文窗口">
                     <NumberInput
                       label="上下文窗口"
@@ -160,81 +172,98 @@ export const ModelListEditor: React.FC<ModelListEditorProps> = ({
                       onChange={(next) => patch(index, { max_output_tokens: next })}
                     />
                   </FormField>
-                </div>
+                </>
+              )}
+            </div>
 
-                <ToggleField
-                  label="支持视觉输入"
-                  control={
-                    <Switch
-                      label={`模型 ${model.name} 支持视觉`}
-                      checked={model.supports_vision}
-                      disabled={disabled}
-                      onChange={(next) => patch(index, { supports_vision: next })}
-                    />
+            <ToggleField
+              label="支持视觉输入"
+              control={
+                <Switch
+                  label={`模型 ${model.name} 支持视觉`}
+                  checked={model.supports_vision}
+                  disabled={disabled}
+                  onChange={(next) => patch(index, { supports_vision: next })}
+                />
+              }
+            />
+
+            <ToggleField
+              label="回传推理内容"
+              description={compact ? undefined : '思考模式网关要求历史助手消息逐条携带推理内容，缺失时补空串；仅 OpenAI Chat Completions 生效'}
+              control={
+                <Switch
+                  label={`模型 ${model.name} 回传推理内容`}
+                  checked={model.requires_reasoning_content_on_assistant_messages}
+                  disabled={disabled}
+                  onChange={(next) =>
+                    patch(index, {
+                      requires_reasoning_content_on_assistant_messages: next,
+                    })
                   }
                 />
+              }
+            />
 
-                <ToggleField
-                  label="回传推理内容"
-                  description="思考模式网关要求历史助手消息逐条携带推理内容，缺失时补空串；仅 OpenAI Chat Completions 生效"
-                  control={
-                    <Switch
-                      label={`模型 ${model.name} 回传推理内容`}
-                      checked={model.requires_reasoning_content_on_assistant_messages}
-                      disabled={disabled}
-                      onChange={(next) =>
-                        patch(index, {
-                          requires_reasoning_content_on_assistant_messages: next,
-                        })
-                      }
-                    />
+            <ToggleField
+              label="关闭思考"
+              description={compact ? undefined : '只有 DeepSeek 和豆包要改，其余保持默认'}
+              control={
+                <Select
+                  label={`模型 ${model.name} 关闭思考`}
+                  variant={compact ? 'inline' : 'box'}
+                  value={model.thinking_off_wire}
+                  disabled={disabled}
+                  className={compact ? 'shrink-0' : 'w-full max-w-[180px] @[480px]:w-[150px] shrink-0'}
+                  options={THINKING_OFF_WIRE_OPTIONS.map((option) => ({
+                    value: option.value,
+                    label: option.label,
+                  }))}
+                  onChange={(next) =>
+                    patch(index, { thinking_off_wire: normalizeThinkingOffWire(next) })
                   }
                 />
+              }
+            />
 
-                <ToggleField
-                  label="关闭思考"
-                  description="只有 DeepSeek 和豆包要改，其余保持默认"
-                  control={
-                    <Select
-                      label={`模型 ${model.name} 关闭思考`}
-                      value={model.thinking_off_wire}
-                      disabled={disabled}
-                      className="w-full max-w-[180px] @[480px]:w-[150px] shrink-0"
-                      options={THINKING_OFF_WIRE_OPTIONS.map((option) => ({
-                        value: option.value,
-                        label: option.label,
-                      }))}
-                      onChange={(next) =>
-                        patch(index, { thinking_off_wire: normalizeThinkingOffWire(next) })
-                      }
-                    />
+            <ToggleField
+              label="Embedding 模型"
+              description={compact ? undefined : '仅用于向量检索，不出现在对话模型选择中'}
+              control={
+                <Switch
+                  label={`模型 ${model.name} 支持 Embedding`}
+                  checked={model.supports_embedding}
+                  disabled={disabled}
+                  onChange={(next) =>
+                    patch(index, {
+                      supports_embedding: next,
+                      embedding_dimension: next
+                        ? model.embedding_dimension > 0
+                          ? model.embedding_dimension
+                          : 1536
+                        : 0,
+                    })
                   }
                 />
+              }
+            />
 
-                <ToggleField
-                  label="Embedding 模型"
-                  description="仅用于向量检索，不出现在对话模型选择中"
-                  control={
-                    <Switch
-                      label={`模型 ${model.name} 支持 Embedding`}
-                      checked={model.supports_embedding}
+            {model.supports_embedding && (
+              <div className={compact ? 'min-h-[44px] flex items-center justify-between gap-3' : undefined}>
+                {compact ? (
+                  <>
+                    <Text tone="secondary" size="xs">Embedding 维度</Text>
+                    <NumberInput
+                      compact
+                      label="Embedding 维度"
+                      value={model.embedding_dimension}
+                      min={1}
+                      step={256}
                       disabled={disabled}
-                      onChange={(next) =>
-                        patch(index, {
-                          supports_embedding: next,
-                          // 打开时给一个常用维度，关闭时归零，配置校验只允许二者同时成立。
-                          embedding_dimension: next
-                            ? model.embedding_dimension > 0
-                              ? model.embedding_dimension
-                              : 1536
-                            : 0,
-                        })
-                      }
+                      onChange={(next) => patch(index, { embedding_dimension: next })}
                     />
-                  }
-                />
-
-                {model.supports_embedding && (
+                  </>
+                ) : (
                   <FormField label="Embedding 维度">
                     <NumberInput
                       label="Embedding 维度"
@@ -247,14 +276,47 @@ export const ModelListEditor: React.FC<ModelListEditorProps> = ({
                   </FormField>
                 )}
               </div>
-            ))}
+            )}
           </div>
-        )}
-      </Panel>
+        ))}
+      </div>
+    );
+
+  return (
+    <section className="space-y-2" aria-label="模型清单">
+      <SectionHeading
+        title="模型"
+        description={`该供应商名下已配置 ${models.length} 条模型`}
+        action={
+          <Button
+            variant={compact ? 'ghost' : 'outline'}
+            size="sm"
+            className={compact ? 'text-text-link' : undefined}
+            disabled={disabled || fetching || baseUrl.trim().length === 0}
+            title={baseUrl.trim().length === 0 ? '请先填写接口地址' : undefined}
+            onClick={() => void fetchModels()}
+          >
+            {fetching ? '获取中' : '获取模型'}
+          </Button>
+        }
+      />
+
+      {failure !== null && (
+        <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={failure} />
+      )}
+
+      {compact ? (
+        <div className="rounded-[12px] bg-surface-sunken/50 divide-hairline divide-border-hairline overflow-clip">
+          {listContent}
+        </div>
+      ) : (
+        <Panel clip>{listContent}</Panel>
+      )}
 
       <Button
         variant="outline"
         size="sm"
+        className={compact ? 'w-full min-h-[42px] rounded-[10px]' : undefined}
         disabled={disabled}
         onClick={() => onChange([...models, { ...EMPTY_MODEL, provider: providerName }])}
       >

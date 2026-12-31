@@ -7,6 +7,7 @@ import { reflectionNoticeText } from '@yino/ui-core/conversation/reflectionNotic
 import { useConversationObservations } from '@yino/ui-core/conversation/useConversationObservations';
 import { coverFace, showsHero, type StageFrame } from '@yino/ui-core/conversation/stage';
 import { ConversationHeader } from '@yino/ui-core/components/conversation/ConversationHeader';
+import { useSessionPresentationMode } from '@yino/ui-core/presentationMode';
 import { SessionOriginBar } from '@yino/ui-core/components/conversation/SessionOriginBar';
 import { CAPABILITY_PENDING_PLACEHOLDER, READ_ONLY_PLACEHOLDER, UNREGISTERED_SESSION_PLACEHOLDER, sessionWriteGate, voiceCapabilityPending, type SessionOriginBarState } from '@yino/ui-core/sessionOpening';
 import { ConversationHeaderActions } from '@yino/ui-core/components/conversation/ConversationHeaderActions';
@@ -106,15 +107,13 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
    * 登记时（定时任务这类独立会话）没有这份事实，传空。
    */
   const snapshotSessionId = selection?.sessionId ?? null;
-  const sessionFacts = React.useMemo(
-    () => {
-      if (snapshotSessionId === null) return null;
-      const session = workspace?.sessions.find((item) => item.id === snapshotSessionId);
-      return session === undefined
-        ? null
-        : { sessionId: session.id, interactionCount: session.interaction_count };
-    },
+  const selectedSession = React.useMemo(
+    () => (snapshotSessionId === null ? undefined : workspace?.sessions.find((item) => item.id === snapshotSessionId)),
     [snapshotSessionId, workspace],
+  );
+  const sessionFacts = React.useMemo(
+    () => (selectedSession === undefined ? null : { sessionId: selectedSession.id, interactionCount: selectedSession.interaction_count }),
+    [selectedSession],
   );
   const conversation = useConversation(target, sessionFacts);
   // 右侧栏按会话持有停靠面：开关、tab 与分栏都在这一份状态里。
@@ -236,13 +235,18 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
    */
   const runningTurnAt = lastRunningTurnIndex(conversation.state.turns);
   const runningTurn = runningTurnAt < 0 ? null : conversation.state.turns[runningTurnAt];
-  /*
-   * 工作状态行在整轮运行期间都在：耗时与中断提示是这一行的职责。正文装载期间同样要它
-   * 在场：那一句「正在加载会话…」是这段时间唯一的可见进展。文案按本轮的阶段事实排出。
-   */
+  const { mode: presentationMode } = useSessionPresentationMode(sessionKey);
+  const everyday = presentationMode === 'everyday';
   const workingLine =
     selection !== null && (conversation.working || conversation.loadingHistory)
-      ? workingLineOf(runningTurn, conversation.queued, conversation.loadingHistory, runningTurnAt + 1)
+      ? workingLineOf(
+          runningTurn,
+          conversation.queued,
+          conversation.loadingHistory,
+          runningTurnAt + 1,
+          !everyday,
+          everyday,
+        )
       : null;
 
   const { settling, slowOpening } = useOpeningStage(conversation.opening, sessionKey);
@@ -406,6 +410,7 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
     onRuntimeFacts,
     model: effectiveModel.label || null,
     reasoningEffort: fixedReasoningEffort ?? explicitReasoningEffort ?? config?.reasoningEffort ?? null,
+    presentationMode,
   });
 
   /*
@@ -436,6 +441,10 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
     ready: conversation.sessionReadyId !== null,
   });
   const cover = coverFace(settling, slowOpening, heroVisible);
+  const headerSessionTitle = useSettledValue(
+    heroVisible ? null : ((selectedSession?.title || selection?.title || '').trim() || (selection !== null ? '未命名会话' : null)),
+    settling,
+  );
   /*
    * 过渡面淡出期间保持上一份内容。
    *
@@ -461,6 +470,8 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
         <main className="flex-1 min-w-0 flex flex-col h-full overflow-clip bg-canvas">
           <ConversationHeader
             {...headerMetrics}
+            presentationMode={presentationMode}
+            sessionTitle={headerSessionTitle}
             hasPendingQuestion={Boolean(conversation.activeQuestion)}
             avoidWindowControls={!rail.layout.expanded}
             trailing={
@@ -468,23 +479,13 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                 subagents={runtimeFacts.subagents}
                 jobs={runtimeFacts.jobs}
                 sessionId={selection?.sessionId ?? null}
+                sessionKey={sessionKey}
+                hasChangedFiles={dockDiff !== null}
                 working={conversation.working}
                 liveJobIds={liveJobIds}
                 onOpenSubagent={openSubagentSession}
                 goals={sessionGoals}
-                onOpenGoal={(goal) => {
-                  onSelectSession(
-                    goalSessionSelection(
-                      {
-                        workspaceId: goal.workspaceId ?? selection?.workspaceId ?? '',
-                        workspacePath: goal.workspacePath ?? '',
-                        sessionId: goal.latestExecution?.sessionId ?? '',
-                        title: goal.title,
-                      },
-                      selection,
-                    ),
-                  );
-                }}
+                onOpenGoal={(goal) => onSelectSession(goalSessionSelection({ workspaceId: goal.workspaceId ?? selection?.workspaceId ?? '', workspacePath: goal.workspacePath ?? '', sessionId: goal.latestExecution?.sessionId ?? '', title: goal.title }, selection))}
                 railExpanded={rail.layout.expanded}
                 onToggleRail={rail.toggleExpanded}
               />
@@ -587,8 +588,8 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
               {/* 输入坞上方三类单元格（计划 / 改动 / 通知）单类直显、多类两级收敛。 */}
               <ConversationDockTray
                 sessionKey={shown.key}
-                plan={dockPlan}
-                diff={dockDiff}
+                plan={cover === 'none' ? dockPlan : null}
+                diff={cover === 'none' ? dockDiff : null}
                 notifications={conversation.state.notifications}
                 onOpenDiff={actions.openChanges}
                 variant="desktop"
@@ -622,6 +623,7 @@ export const ConversationView: React.FC<ConversationViewProps> = ({
                         : undefined
                 }
                 busy={conversation.submitting || creating}
+                placeholder={presentationMode === 'everyday' ? '给 Yino 发送消息' : undefined}
                 hintVisible={hintVisible}
                 model={effectiveModel.label}
                 models={config?.models ?? []}

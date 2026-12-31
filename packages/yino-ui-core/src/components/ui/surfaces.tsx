@@ -147,7 +147,7 @@ export interface ListRowProps {
   children: React.ReactNode;
 }
 
-/** 列表行：悬浮浅灰底，选中带左侧 2px 主色锚点条，是列表交互的唯一视觉规则。 */
+/** 列表行：悬浮浅灰底，选中取柔和底色，不使用游离左侧黑竖条。 */
 export const ListRow: React.FC<ListRowProps> = ({
   selected = false,
   onClick,
@@ -160,12 +160,6 @@ export const ListRow: React.FC<ListRowProps> = ({
       selected ? 'bg-active/80' : ''
     } ${onClick !== undefined ? 'cursor-pointer' : ''} ${className}`}
   >
-    {selected && (
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute left-1 top-2 bottom-2 w-0.5 rounded-full bg-primary"
-      />
-    )}
     {children}
   </div>
 );

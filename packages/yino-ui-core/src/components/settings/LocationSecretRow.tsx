@@ -64,9 +64,15 @@ export const LocationSecretRow: React.FC<LocationSecretRowProps> = ({
           {chipLabel ?? (configured ? '已配置' : '未配置')}
         </Chip>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5">
         {actions}
-        <Button variant="outline" size="sm" disabled={busy || manageDisabled} onClick={onManage}>
+        <Button
+          variant={compact ? 'ghost' : 'outline'}
+          size="sm"
+          className={compact ? 'text-text-link' : undefined}
+          disabled={busy || manageDisabled}
+          onClick={onManage}
+        >
           <KeyIcon size={13} />
           {manageLabel}
         </Button>
@@ -78,6 +84,7 @@ export const LocationSecretRow: React.FC<LocationSecretRowProps> = ({
         value={envDraft}
         placeholder={placeholder}
         disabled={busy}
+        className={compact ? 'h-10 rounded-[10px] bg-surface-sunken/60 border-border-hairline' : undefined}
         onChange={(event) => onEnvDraftChange(event.target.value)}
         onBlur={onCommit}
         onKeyDown={(event) => {

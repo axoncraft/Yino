@@ -35,6 +35,7 @@ import { Banner } from '@yino/ui-core/components/ui/surfaces';
 import { AlertCircleIcon } from '@yino/ui-core/icons';
 import { isMobileNativeHost } from '@yino/ui-core/ipcMobileNative';
 import { useScreenWakeLock } from './useScreenWakeLock';
+import { useSessionPresentationMode } from '@yino/ui-core/presentationMode';
 import { triggerHaptic } from '../layout/nativeBridge';
 import { MobileMetricsBar } from './MobileMetricsBar';
 import { MobileConversationDock } from './MobileConversationDock';
@@ -74,12 +75,8 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
   jobsOpen,
   onCloseJobs,
   onMetaChange,
-  incomingShareText = null,
-  incomingShareSource = 'share',
   incomingShareAttachment = null,
-  onClearIncomingShareText,
   onClearIncomingShareAttachment,
-  onClipboardShareText,
   heroPendingCount = 0,
   onOpenHeroPendingQuestion,
   textSubmitHook,
@@ -104,6 +101,7 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
   const conversation = useConversation(target, sessionFacts);
   const mcp = useConversationMcp(workspace?.path ?? null);
   const sessionKey = selection === null ? null : `${selection.workspaceId}:${selection.sessionId}`;
+  const { mode: presentationMode } = useSessionPresentationMode(sessionKey);
 
   const cronJobId = selection?.destination.startsWith(CRON_DESTINATION_PREFIX)
     ? selection.destination.slice(CRON_DESTINATION_PREFIX.length)
@@ -177,7 +175,14 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
   const runningTurn = runningTurnAt < 0 ? null : conversation.state.turns[runningTurnAt];
   const workingLine =
     selection !== null && (conversation.working || conversation.loadingHistory)
-      ? workingLineOf(runningTurn, conversation.queued, conversation.loadingHistory, runningTurnAt + 1, false)
+      ? workingLineOf(
+          runningTurn,
+          conversation.queued,
+          conversation.loadingHistory,
+          runningTurnAt + 1,
+          false,
+          presentationMode === 'everyday',
+        )
       : null;
 
   const { settling, slowOpening } = useOpeningStage(conversation.opening, sessionKey);
@@ -303,6 +308,7 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
           working: conversationRef.current.working,
           loadingHistory: conversationRef.current.loadingHistory,
           canInterrupt: gateRef.current.canInterrupt,
+          presentationMode,
         }),
       );
     };
@@ -330,6 +336,7 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
     conversation.working,
     conversation.loadingHistory,
     gate.canInterrupt,
+    presentationMode,
   ]);
 
   useEffect(
@@ -378,6 +385,7 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
     onRuntimeFacts,
     settling,
     reloadNonce: runtimeReloadNonce,
+    presentationMode,
   });
   const subagentRoster = useSubagentRoster({
     sessionId: activeSessionId,
@@ -421,6 +429,7 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
             metrics={headerMetrics}
             windowClass={windowClass}
             shortViewport={shortViewport}
+            hideBar={presentationMode === 'everyday'}
             openSheetHook={metricsOpenHook}
           />
 
@@ -478,6 +487,7 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
             <MobileConversationDock
               shownKey={shown.key}
               sessionKey={sessionKey}
+              presentationMode={presentationMode}
               workspace={workspace}
               selection={selection}
               gate={gate}
@@ -485,9 +495,6 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
               stagedAttachments={attachmentsState.stagedAttachments}
               onRemoveStagedAttachment={attachmentsState.removeStagedAttachment}
               onClearStagedAttachments={attachmentsState.clearStagedAttachments}
-              incomingShareText={incomingShareText}
-              incomingShareSource={incomingShareSource}
-              onClearIncomingShareText={onClearIncomingShareText}
               dockPlan={dockPlan}
               dockDiff={dockDiff}
               onOpenDiff={actions.openChanges}
@@ -548,7 +555,6 @@ export const MobileConversationView: React.FC<MobileConversationViewProps> = ({
                 onStartCall?.();
                 startVoice();
               }}
-              onClipboardText={onClipboardShareText}
               ensureVoiceSession={ensureVoiceSession}
               onVoiceTurn={(interactionId, utterance, targetSessionId) => {
                 commitCallLine('user', utterance);

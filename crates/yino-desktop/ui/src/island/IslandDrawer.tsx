@@ -5,6 +5,7 @@ import {
   OpenInAppIcon,
 } from '@yino/ui-core/icons';
 import { PinIcon } from '@yino/ui-core/companionIcons';
+import { useGlobalPresentationMode } from '@yino/ui-core/presentationMode';
 import { BrandOrb, type BrandOrbMood } from '@yino/ui-core/components/ui/BrandOrb';
 import type { ComposerVoice } from '@yino/ui-core/components/conversation/useComposerVoice';
 import type { AnswerItem } from '@yino/ui-core/conversation/questions';
@@ -16,7 +17,6 @@ import type { IslandResizeDirection } from '@yino/ui-core/types';
 import { IslandCallStage } from './IslandCallStage';
 import { IslandResizeHandles } from './IslandResizeHandles';
 import { CompanionActivityView } from './CompanionActivityView';
-import { ClipboardSenseChip } from './ClipboardSenseChip';
 import { CompanionComposer, type CompanionComposerSubmitOptions } from './CompanionComposer';
 import { CompanionMicroChat } from './CompanionMicroChat';
 import { CompanionQuestionBanner } from './CompanionQuestionBanner';
@@ -100,7 +100,6 @@ export interface IslandDrawerProps {
   onDraftPresenceChange: (hasDraft: boolean) => void;
   onPickFiles: () => void;
   onCaptureScreen?: () => void;
-  onStageClipboardImage?: (staged: StagedIslandFile, prompt?: string) => void;
   onPasteFiles: (files: FileList) => void;
   onRemoveFile: (path: string) => void;
   onSubmitPrompt: (text: string, options?: CompanionComposerSubmitOptions) => Promise<boolean>;
@@ -165,7 +164,6 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
   onDraftPresenceChange,
   onPickFiles,
   onCaptureScreen,
-  onStageClipboardImage,
   onPasteFiles,
   onRemoveFile,
   onSubmitPrompt,
@@ -190,6 +188,7 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
 }) => {
   const pending = syncState.pendingQuestion;
   const wakeListening = wakeStatus.state === 'listening';
+  const { mode: presentationMode } = useGlobalPresentationMode();
 
   const microChat = useIslandMicroChat({
     active: tab === 'chat' && activeSessionId.length > 0 && activeWorkspaceId !== null,
@@ -206,9 +205,19 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
   const effectiveWorking = followingMainSession
     ? syncState.working || microChat.working
     : sessionMode === 'session' && microChat.working;
-  const effectiveWorkingPrimary = followingMainSession
+  const rawWorkingPrimary = followingMainSession
     ? (syncState.workingText ?? microChat.workingPrimary ?? '准备中')
     : (microChat.workingPrimary ?? '准备中');
+  const effectiveWorkingPrimary =
+    presentationMode === 'everyday'
+      ? rawWorkingPrimary === '调用工具中'
+        ? '正在处理'
+        : rawWorkingPrimary === '切换渠道中'
+          ? '切换线路中'
+          : rawWorkingPrimary === '连接模型中'
+            ? '正在连接'
+            : rawWorkingPrimary
+      : rawWorkingPrimary;
   const effectiveStartedAtMs = followingMainSession
     ? (syncState.workingStartedAtMs ?? microChat.startedAtMs)
     : microChat.startedAtMs;
@@ -346,18 +355,6 @@ export const IslandDrawer: React.FC<IslandDrawerProps> = ({
         />
       ) : (
         <div className={fillHeight ? 'flex-1 min-h-0 flex flex-col gap-2.5 p-3' : 'p-3 space-y-2.5'}>
-          {onStageClipboardImage && (
-            <ClipboardSenseChip
-              open={tab === 'chat'}
-              onApplyTextIntent={(prompt) => {
-                void onSubmitPrompt(prompt);
-              }}
-              onStageClipboardImage={(staged, prompt) => {
-                onStageClipboardImage(staged, prompt);
-              }}
-            />
-          )}
-
           {/* 会话切换条：自由切会话、跟随主窗或新建对话 */}
           <CompanionSessionBar
             mode={sessionMode}

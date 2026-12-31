@@ -151,7 +151,7 @@ export const UsageKpiStrip: React.FC<{ overview: UsageOverviewReport | null }> =
       {cells.map((cell) => (
         <div
           key={cell.label}
-          className="min-h-[118px] min-w-0 flex flex-col rounded-md bg-surface hairline border-border-hairline px-3 pt-2.5 pb-2"
+          className="min-h-[96px] min-w-0 flex flex-col rounded-[14px] bg-surface hairline border-border-hairline px-3 pt-2.5 pb-2"
         >
           <Text tone="secondary" size="xs" truncate className="block">
             {cell.label}

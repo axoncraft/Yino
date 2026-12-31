@@ -171,6 +171,46 @@ pub fn resolve_launcher_at(install_root: &Path) -> Result<PathBuf, String> {
     ))
 }
 
+/// 桌面伴生无窗启动器的相对路径（Windows 下为 GUI 子系统入口）。
+#[must_use]
+pub fn desktop_launcher_relative_path() -> PathBuf {
+    let name = if cfg!(windows) {
+        "yino-desktop-launcher.exe"
+    } else {
+        "yino-launcher"
+    };
+    PathBuf::from(LAUNCHER_DIR).join(name)
+}
+
+/// 在给定安装根下解析桌面端稳定入口，返回 `(路径, 是否需要追加 desktop 子命令)`。
+///
+/// Windows 优先使用 GUI 子系统的 `yino-desktop-launcher.exe`（启动不闪控制台窗体）；
+/// 旧安装态尚未铺放伴生启动器时自动回退至 `yino-launcher.exe` 并附带 `desktop` 参数。
+///
+/// # Errors
+///
+/// 两个候选入口都不存在、不是普通文件或不可执行。
+pub fn resolve_desktop_launcher_at(install_root: &Path) -> Result<(PathBuf, bool), String> {
+    #[cfg(windows)]
+    {
+        let gui_candidate = install_root.join(desktop_launcher_relative_path());
+        if is_launchable(&gui_candidate) {
+            return Ok((gui_candidate, false));
+        }
+    }
+    let cli_launcher = resolve_launcher_at(install_root)?;
+    Ok((cli_launcher, true))
+}
+
+/// 用当前安装根解析桌面端稳定入口。
+///
+/// # Errors
+///
+/// 同 [`resolve_desktop_launcher_at`]。
+pub fn resolve_desktop_launcher() -> Result<(PathBuf, bool), String> {
+    resolve_desktop_launcher_at(&install_root())
+}
+
 /// 用当前安装根解析 launcher。
 ///
 /// # Errors
@@ -300,9 +340,12 @@ fn launch_desktop(launcher: &Path, mode: RelayMode) -> i32 {
 
 /// 经稳定入口启动桌面端。
 fn spawn_launcher(launcher: &Path) -> Result<(), String> {
-    let mut command = std::process::Command::new(launcher);
+    let (target, needs_desktop_arg) = pick_spawn_target(launcher);
+    let mut command = std::process::Command::new(target);
+    if needs_desktop_arg {
+        command.arg(DESKTOP_SUBCOMMAND);
+    }
     command
-        .arg(DESKTOP_SUBCOMMAND)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -311,6 +354,26 @@ fn spawn_launcher(launcher: &Path) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("拉起桌面端失败：{error}"))
+}
+
+fn pick_spawn_target(launcher: &Path) -> (PathBuf, bool) {
+    #[cfg(windows)]
+    {
+        let is_gui = launcher
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("yino-desktop-launcher.exe"));
+        if is_gui {
+            return (launcher.to_path_buf(), false);
+        }
+        if let Some(dir) = launcher.parent() {
+            let sibling = dir.join("yino-desktop-launcher.exe");
+            if is_launchable(&sibling) {
+                return (sibling, false);
+            }
+        }
+    }
+    (launcher.to_path_buf(), true)
 }
 
 /// 从状态文件读本次想切到的档案 id；读不到时给空串（记录里仍然是事实）。

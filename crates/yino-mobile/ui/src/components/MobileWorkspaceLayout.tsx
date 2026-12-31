@@ -96,10 +96,6 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
   onDismissLocalNotice,
   onOpenSessionById,
   onCreateDraft,
-  incomingShareText,
-  incomingShareSource = 'share',
-  onStageShareText,
-  onClearIncomingShareText,
   incomingShareAttachment,
   onClearIncomingShareAttachment,
 }) => {
@@ -107,11 +103,12 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
   const goalsRefreshRef = useRef<(() => void) | null>(null);
   const memoryRefreshRef = useRef<(() => void) | null>(null);
   const drawerDragHandleRef = useRef<MobileDrawerDragHandle | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
   const shortViewport = viewportState?.shortViewport === true;
   const health = snapshot?.health;
 
-  const handleDrawerDragOffset = useCallback((offsetX: number | null) => {
-    drawerDragHandleRef.current?.applyDragOffset(offsetX);
+  const handleDrawerDragProgress = useCallback((progress: number | null) => {
+    drawerDragHandleRef.current?.applyDragProgress(progress);
   }, []);
 
   const { swipeHandlers } = useDrawerSwipe({
@@ -120,7 +117,7 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
     navMode,
     gestureLeft,
     onSetDrawerOpen,
-    onDragOffset: handleDrawerDragOffset,
+    onDragProgress: handleDrawerDragProgress,
   });
 
   const handleSelectIslandSession = useCallback(
@@ -182,6 +179,7 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
     () => ({
       profiles: snapshot?.profiles ?? EMPTY_PROFILES,
       activeProfileId: snapshot?.activeId ?? null,
+      healthDot: health?.dot ?? 'idle',
       switchingId,
       onSwitchProfile,
       onOpenConnect,
@@ -202,6 +200,7 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
     [
       snapshot?.profiles,
       snapshot?.activeId,
+      health?.dot,
       switchingId,
       onSwitchProfile,
       onOpenConnect,
@@ -255,35 +254,73 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
     <div
       {...swipeHandlers}
       className="flex-1 min-h-0 flex bg-sidebar relative overflow-clip"
-      style={{
-        paddingTop: 'var(--safe-top)',
-        paddingBottom: 'var(--effective-safe-bottom, var(--safe-bottom))',
-        paddingLeft: 'var(--safe-left)',
-        paddingRight: 'var(--safe-right)',
-      }}
     >
+      {windowClass !== 'expanded' && (
+        <MobileDrawerOverlay
+          open={drawerOpen}
+          stageRef={stageRef}
+          dragHandleRef={drawerDragHandleRef}
+          onClose={handleCloseDrawer}
+          drawerProps={drawerProps}
+        />
+      )}
+
       {windowClass === 'expanded' && !sidebarCollapsed && (
-        <aside className="w-[280px] shrink-0 h-full bg-sidebar hairline-r border-border-hairline">
+        <aside
+          className="w-[280px] shrink-0 h-full bg-sidebar hairline-r border-border-hairline"
+          style={{
+            paddingTop: 'var(--safe-top)',
+            paddingBottom: 'var(--effective-safe-bottom, var(--safe-bottom))',
+            paddingLeft: 'var(--safe-left)',
+          }}
+        >
           <MobileNavDrawer {...drawerProps} />
         </aside>
       )}
 
       {(windowClass === 'medium' || (windowClass === 'expanded' && sidebarCollapsed)) && (
-        <MobileMediumRail
-          section={section}
-          statusDot={headerDot}
-          onToggleDrawer={
-            windowClass === 'expanded' ? onToggleSidebar : () => onSetDrawerOpen((open) => !open)
-          }
-          onGoHome={handleGoHome}
-          onOpenSearch={() => onSetSearchOpen(true)}
-          onOpenHostSheet={handleOpenHostSheet}
-          onOpenConnect={onOpenConnect}
-          onSelectSection={onSelectSection}
-        />
+        <div
+          className="shrink-0 h-full flex"
+          style={{
+            paddingTop: 'var(--safe-top)',
+            paddingBottom: 'var(--effective-safe-bottom, var(--safe-bottom))',
+            paddingLeft: 'var(--safe-left)',
+          }}
+        >
+          <MobileMediumRail
+            section={section}
+            statusDot={headerDot}
+            onToggleDrawer={
+              windowClass === 'expanded' ? onToggleSidebar : () => onSetDrawerOpen((open) => !open)
+            }
+            onGoHome={handleGoHome}
+            onOpenSearch={() => onSetSearchOpen(true)}
+            onOpenHostSheet={handleOpenHostSheet}
+            onOpenConnect={onOpenConnect}
+            onSelectSection={onSelectSection}
+          />
+        </div>
       )}
 
-      <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-canvas">
+      <main
+        ref={stageRef}
+        data-drawer-open={windowClass !== 'expanded' && drawerOpen ? 'true' : 'false'}
+        style={{
+          paddingTop: 'var(--safe-top)',
+          paddingBottom: 'var(--effective-safe-bottom, var(--safe-bottom))',
+          paddingLeft: windowClass === 'compact' ? 'var(--safe-left)' : undefined,
+          paddingRight: 'var(--safe-right)',
+        }}
+        className="mobile-stage-shell relative z-20 flex-1 min-w-0 min-h-0 flex flex-col bg-canvas"
+      >
+        {windowClass !== 'expanded' && drawerOpen && (
+          <button
+            type="button"
+            aria-label="收起导航抽屉"
+            onClick={handleCloseDrawer}
+            className="absolute inset-0 z-50 bg-transparent cursor-pointer"
+          />
+        )}
         {!(section === 'settings' && settingsDetailOpen) && (
         <MobileTopBar
           windowClass={windowClass}
@@ -306,8 +343,12 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
             !(windowClass === 'expanded' && !sidebarCollapsed && !chatMeta.inSessionDetail)
           }
           showSessionBadges={section === 'chat' && isConnected}
-          showRefresh={!isConnected || section === 'goals' || section === 'memory'}
+          isHome={section === 'chat' && !chatMeta.inSessionDetail}
+          showRefresh={!isConnected}
           inSessionDetail={section === 'chat' && isConnected && chatMeta.inSessionDetail}
+          sessionKey={
+            selection === null ? null : `${selection.workspaceId}:${selection.sessionId}`
+          }
           goalCount={chatMeta.goalCount}
           goalRunningCount={chatMeta.goalRunningCount}
           subagentCount={chatMeta.subagentCount}
@@ -329,7 +370,6 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
               memoryRefreshRef.current?.();
             }
           }}
-          onReloadSession={() => sessionReloadRef.current?.()}
         />
         )}
 
@@ -414,11 +454,7 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
             jobsOpen={jobsOpen}
             onCloseJobs={() => onSetJobsOpen(false)}
             onChatMetaChange={onChatMetaChange}
-            incomingShareText={incomingShareText}
-            incomingShareSource={incomingShareSource}
             incomingShareAttachment={incomingShareAttachment}
-            onStageShareText={onStageShareText}
-            onClearIncomingShareText={onClearIncomingShareText}
             onClearIncomingShareAttachment={onClearIncomingShareAttachment}
             heroPendingCount={heroPending.totalCount}
             onOpenHeroPendingQuestion={
@@ -445,15 +481,6 @@ export const MobileWorkspaceLayout: React.FC<MobileWorkspaceLayoutProps> = ({
           />
         )}
       </main>
-
-      {windowClass !== 'expanded' && (
-        <MobileDrawerOverlay
-          open={drawerOpen}
-          dragHandleRef={drawerDragHandleRef}
-          onClose={handleCloseDrawer}
-          drawerProps={drawerProps}
-        />
-      )}
 
       <MobileIncomingCall
         open={incomingCall}

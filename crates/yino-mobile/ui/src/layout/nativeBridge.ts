@@ -42,7 +42,8 @@ function insetsEqual(a: NativeInsetsPayload | null, b: NativeInsetsPayload | nul
     a.gestureRight === b.gestureRight &&
     a.navMode === b.navMode &&
     a.rootWidth === b.rootWidth &&
-    a.rootHeight === b.rootHeight
+    a.rootHeight === b.rootHeight &&
+    (a.cornerRadius ?? 0) === (b.cornerRadius ?? 0)
   );
 }
 

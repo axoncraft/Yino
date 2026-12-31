@@ -11,8 +11,6 @@
 import React from 'react';
 import { SettingsIcon } from '@yino/ui-core/icons';
 import type { McpHeaderReading } from '@yino/ui-core/conversation/mcpReading';
-import { Text } from '@yino/ui-core/components/ui/surfaces';
-import { ROW_ICON_COLUMN, ROW_STATE } from './SidebarRows';
 import { ConnectionCapsule } from './ConnectionCapsule';
 import { UpdateHint } from './UpdateHint';
 
@@ -33,26 +31,26 @@ export const SidebarFooter: React.FC<SidebarFooterProps> = ({
   onOpenSettings,
   onOpenConnection,
 }) => (
-  <div className="shrink-0 px-3 py-2 space-y-1">
-    <ConnectionCapsule
-      onManage={onOpenConnection}
-      mcpReading={mcpReading}
-      skillCount={skillCount}
-    />
-    <div className="flex items-center gap-2">
+  <div className="shrink-0 px-2.5 py-2.5 space-y-2 hairline-t border-border-hairline">
+    <UpdateHint />
+    <div className="flex items-center gap-1 rounded-[10px] bg-surface hairline border-border shadow-card p-1">
+      <div className="flex-1 min-w-0">
+        <ConnectionCapsule
+          onManage={onOpenConnection}
+          mcpReading={mcpReading}
+          skillCount={skillCount}
+        />
+      </div>
+      <span aria-hidden="true" className="shrink-0 w-hairline h-5 bg-border-hairline" />
       <button
         type="button"
         onClick={onOpenSettings}
-        className={`${ROW_STATE} hover:bg-hover flex-1 min-w-0 h-8 text-left`}
+        aria-label="设置"
+        title="设置"
+        className="shrink-0 w-8 h-8 rounded-[8px] flex items-center justify-center text-text-secondary hover:bg-hover hover:text-text-primary active:bg-active transition-colors duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
       >
-        <span className={`${ROW_ICON_COLUMN} text-text-tertiary`}>
-          <SettingsIcon size={14} />
-        </span>
-        <Text size="body" className="leading-5" truncate>
-          设置
-        </Text>
+        <SettingsIcon size={15} />
       </button>
-      <UpdateHint />
     </div>
   </div>
 );

@@ -19,6 +19,10 @@ tempfile.workspace = true
 name = "yino-launcher"
 path = "src/main.rs"
 
+[[bin]]
+name = "yino-desktop-launcher"
+path = "src/bin/yino-desktop-launcher.rs"
+
 [lints]
 # 桌面入口释放控制台需要调用 Windows FreeConsole；unsafe 仅限该单一 FFI 调用。
 [lints.rust]

@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ConnectionSnapshot } from '@yino/ui-core/connectionTypes';
+import { useGlobalPresentationMode } from '@yino/ui-core/presentationMode';
 import type { SettingsSection, ThemeId } from '@yino/ui-core/types';
 import { SETTINGS_SECTION_GROUPS, SETTINGS_SECTIONS } from '@yino/ui-core/components/settings/settingsSections';
 import { ChevronRightIcon } from '@yino/ui-core/icons';
-import { HairlineStack, ListRow, Text } from '@yino/ui-core/components/ui/surfaces';
+import { ListRow, Text } from '@yino/ui-core/components/ui/surfaces';
 import type { MobileWindowClass } from '../layout/windowClass';
 import { triggerHaptic } from '../layout/nativeBridge';
 import { MobileSettingsDetail } from './MobileSettingsDetail';
@@ -59,6 +60,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   onDetailOpenChange,
 }) => {
   const [activeSection, setActiveSection] = useState<SettingsSection | null>(initialSection);
+  const { mode: presentationMode } = useGlobalPresentationMode();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
 
@@ -99,8 +101,8 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       ref={hostRef}
       className={
         splitMode
-          ? 'flex-1 min-h-0 flex flex-row bg-surface-sunken overflow-clip'
-          : 'flex-1 min-h-0 flex flex-col bg-surface-sunken overflow-clip'
+          ? 'flex-1 min-h-0 flex flex-row bg-sidebar overflow-clip'
+          : 'flex-1 min-h-0 flex flex-col bg-sidebar overflow-clip'
       }
     >
       {showList && (
@@ -108,17 +110,17 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
           aria-label="设置分区"
           className={
             splitMode
-              ? 'w-[232px] shrink-0 h-full overflow-y-auto px-3 py-3.5 hairline-r border-border-hairline bg-surface-sunken'
-              : 'flex-1 min-h-0 overflow-y-auto px-3.5 py-4 bg-surface-sunken'
+              ? 'w-[232px] shrink-0 h-full overflow-y-auto px-3 py-3.5 hairline-r border-border-hairline bg-sidebar'
+              : 'flex-1 min-h-0 overflow-y-auto px-3.5 py-3 bg-sidebar'
           }
         >
           <div className="space-y-4">
             {SECTION_GROUPS.map((group) => (
               <section key={group.title} className="space-y-1.5">
-                <Text tone="tertiary" size="micro" className="block px-1 font-medium">
+                <Text tone="tertiary" size="xs" className="block px-2 font-medium">
                   {group.title}
                 </Text>
-                <HairlineStack className="bg-surface rounded-lg overflow-clip">
+                <div className="rounded-[14px] bg-surface hairline border-border-hairline divide-hairline divide-border-hairline overflow-clip">
                   {group.ids.map((id) => {
                     const spec = SETTINGS_SECTIONS.find((item) => item.id === id);
                     if (spec === undefined) return null;
@@ -132,7 +134,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                           triggerHaptic('selection');
                           setActiveSection(spec.id);
                         }}
-                        className={`${splitMode ? 'min-h-[44px]' : 'min-h-[54px]'} px-3 py-2 gap-3 mobile-pressable`}
+                        className={`${splitMode ? 'min-h-[44px]' : 'min-h-[52px]'} px-3.5 py-2.5 gap-3 border-b-0 mobile-pressable`}
                       >
                         <Icon size={16} className="shrink-0 text-text-secondary" />
                         <div className="min-w-0 flex-1">
@@ -141,8 +143,10 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                           </Text>
                         </div>
                         {!splitMode && spec.id === 'system' && (
-                          <Text tone="tertiary" size="xs" className="shrink-0 max-w-[100px] truncate">
-                            {theme === 'system' ? '跟随系统' : theme === 'paper' ? '素宣' : '曜石'}
+                          <Text tone="tertiary" size="xs" className="shrink-0 max-w-[140px] truncate">
+                            {`${theme === 'system' ? '跟随系统' : theme === 'paper' ? '素宣' : '曜石'} · ${
+                              presentationMode === 'everyday' ? '日常办公' : '软件工程'
+                            }`}
                           </Text>
                         )}
                         {!splitMode && spec.id === 'connection' && (
@@ -154,7 +158,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                       </ListRow>
                     );
                   })}
-                </HairlineStack>
+                </div>
               </section>
             ))}
           </div>

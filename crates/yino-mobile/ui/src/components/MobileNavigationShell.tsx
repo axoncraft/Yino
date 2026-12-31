@@ -145,124 +145,113 @@ export const MobileMediumRail: React.FC<MobileMediumRailProps> = ({
 );
 
 export interface MobileDrawerDragHandle {
-  /** 纯合成层更新跟手位移（-290..0，null 表示恢复到 CSS 类控制的静息态）。 */
-  applyDragOffset: (offsetX: number | null) => void;
+  /** 纯合成层更新跟手进度（0..1，null 表示恢复到 CSS 类控制的静息态）。 */
+  applyDragProgress: (progress: number | null) => void;
 }
 
 export interface MobileDrawerOverlayProps {
   open: boolean;
-  /** 供边缘跟手手势零重渲染驱动抽屉位移与遮罩透明度的命令式句柄。 */
+  /** 主舞台 DOM 引用：拖动时同步推右并按物理圆角缩放主舞台。 */
+  stageRef?: React.RefObject<HTMLElement | null>;
+  /** 供边缘跟手手势零重渲染驱动抽屉视差与主舞台位移的命令式句柄。 */
   dragHandleRef?: React.MutableRefObject<MobileDrawerDragHandle | null>;
   onClose: () => void;
   drawerProps: MobileNavDrawerProps;
 }
 
-const DRAWER_WIDTH_PX = 290;
-
-/** 小屏与中屏滑出式导航抽屉与遮罩（手势跟手纯 DOM 合成层驱动，零 React 重渲染）。 */
+/** 豆包式推右缩放底抽屉：位于主舞台后方（z-10），手势跟手纯 DOM 合成层驱动，零 React 重渲染。 */
 export const MobileDrawerOverlay: React.FC<MobileDrawerOverlayProps> = ({
   open,
+  stageRef,
   dragHandleRef,
   onClose,
   drawerProps,
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const backdropRef = useRef<HTMLDivElement | null>(null);
   const drawerAsideRef = useRef<HTMLElement | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
   useFocusTrap(drawerAsideRef, open);
 
-  useLayoutEffect(() => {
-    if (backdropRef.current !== null) {
-      backdropRef.current.style.transition = '';
-      backdropRef.current.style.opacity = '';
+  const clearInlineStyles = (): void => {
+    const panel = drawerAsideRef.current;
+    if (panel !== null) {
+      panel.style.transition = '';
+      panel.style.transform = '';
+      panel.style.opacity = '';
     }
+    const stage = stageRef?.current ?? null;
+    if (stage !== null) {
+      stage.style.transition = '';
+      stage.style.transform = '';
+      delete stage.dataset.drawerDragging;
+    }
+  };
+
+  useLayoutEffect(() => {
+    clearInlineStyles();
     if (drawerAsideRef.current !== null) {
-      drawerAsideRef.current.style.transition = '';
-      drawerAsideRef.current.style.transform = '';
+      drawerAsideRef.current.inert = !open;
+      drawerAsideRef.current.setAttribute('aria-hidden', open ? 'false' : 'true');
     }
   }, [open]);
 
   useEffect(() => {
     if (dragHandleRef === undefined) return undefined;
     dragHandleRef.current = {
-      applyDragOffset(offsetX: number | null): void {
-        const container = containerRef.current;
-        const backdrop = backdropRef.current;
+      applyDragProgress(progress: number | null): void {
         const panel = drawerAsideRef.current;
-        if (offsetX !== null) {
-          const clamped = Math.max(-DRAWER_WIDTH_PX, Math.min(0, offsetX));
-          const opacity = Math.max(0, Math.min(1, (DRAWER_WIDTH_PX + clamped) / DRAWER_WIDTH_PX));
-          if (container !== null) {
-            container.classList.remove('pointer-events-none');
-            container.inert = false;
-            container.setAttribute('aria-hidden', 'false');
-          }
-          if (backdrop !== null) {
-            backdrop.style.transition = 'none';
-            backdrop.style.opacity = String(opacity);
-          }
+        const stage = stageRef?.current ?? null;
+        if (progress !== null) {
+          const p = Math.max(0, Math.min(1, progress));
+          const shiftPx = typeof window !== 'undefined' ? Math.min(window.innerWidth * 0.82, 312) : 312;
           if (panel !== null) {
+            panel.inert = false;
+            panel.setAttribute('aria-hidden', 'false');
             panel.style.transition = 'none';
-            panel.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
+            panel.style.opacity = String(0.35 + 0.65 * p);
+            panel.style.transform = `translate3d(${((p - 1) * 28).toFixed(1)}px, 0, 0)`;
+          }
+          if (stage !== null) {
+            stage.dataset.drawerDragging = 'true';
+            stage.style.transition = 'none';
+            stage.style.transform = `translate3d(${(p * shiftPx).toFixed(1)}px, 0, 0) scale(${(1 - 0.08 * p).toFixed(4)})`;
           }
           return;
         }
-        if (backdrop !== null) {
-          backdrop.style.transition = '';
-          backdrop.style.opacity = '';
-        }
-        if (panel !== null) {
-          panel.style.transition = '';
-          panel.style.transform = '';
-        }
-        if (container !== null && !openRef.current) {
-          container.classList.add('pointer-events-none');
-          container.inert = true;
-          container.setAttribute('aria-hidden', 'true');
+        clearInlineStyles();
+        if (panel !== null && !openRef.current) {
+          panel.inert = true;
+          panel.setAttribute('aria-hidden', 'true');
         }
       },
     };
     return () => {
       dragHandleRef.current = null;
     };
-  }, [dragHandleRef]);
+  }, [dragHandleRef, stageRef]);
 
   return (
-    <div
-      ref={containerRef}
+    <aside
+      ref={drawerAsideRef}
+      data-yino-drawer="true"
+      data-open={open ? 'true' : 'false'}
+      role={open ? 'dialog' : undefined}
+      aria-modal={open ? true : undefined}
       aria-hidden={!open}
       inert={!open}
-      style={{ height: 'var(--app-viewport-height, 100dvh)', contain: 'layout paint style' }}
-      className={`fixed inset-x-0 top-0 z-40 flex ${open ? '' : 'pointer-events-none'}`}
+      aria-label="工作区与导航"
+      tabIndex={-1}
+      style={{
+        paddingTop: 'var(--safe-top)',
+        paddingBottom: 'var(--effective-safe-bottom, var(--safe-bottom))',
+        paddingLeft: 'var(--safe-left)',
+      }}
+      className={`mobile-drawer-layer absolute inset-y-0 left-0 z-10 w-[min(82vw,312px)] bg-sidebar focus:outline-none ${
+        open ? '' : 'pointer-events-none'
+      }`}
     >
-      <div
-        ref={backdropRef}
-        className={`mobile-backdrop fixed inset-x-0 top-0 bg-scrim ${open ? 'opacity-100' : 'opacity-0'}`}
-        style={{ height: 'var(--app-viewport-height, 100dvh)' }}
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      <aside
-        ref={drawerAsideRef}
-        data-yino-drawer="true"
-        role={open ? 'dialog' : undefined}
-        aria-modal={open ? true : undefined}
-        aria-label="工作区与导航"
-        tabIndex={-1}
-        style={{
-          paddingTop: 'var(--safe-top)',
-          paddingBottom: 'var(--effective-safe-bottom, var(--safe-bottom))',
-          paddingLeft: 'var(--safe-left)',
-        }}
-        className={`mobile-drawer-panel relative z-10 w-[290px] max-w-[85vw] h-full bg-sidebar shadow-panel focus:outline-none ${
-          open ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        <MobileNavDrawer {...drawerProps} onCloseDrawer={onClose} />
-      </aside>
-    </div>
+      <MobileNavDrawer {...drawerProps} onCloseDrawer={onClose} />
+    </aside>
   );
 };
 

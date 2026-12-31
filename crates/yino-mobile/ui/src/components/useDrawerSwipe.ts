@@ -15,11 +15,14 @@ export interface UseDrawerSwipeOptions {
   gestureLeft: number;
   onSetDrawerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   /**
-   * 实时把跟手偏移（-290..0，null 表示收手复位）直接写入抽屉 DOM 合成层，
+   * 实时把跟手进度（0..1，null 表示收手复位）直接写入抽屉与主舞台 DOM 合成层，
    * 避免手势拖动每像素触发整个 MobileWorkspaceLayout 重渲染。
    */
-  onDragOffset?: (offsetX: number | null) => void;
+  onDragProgress?: (progress: number | null) => void;
 }
+
+const getDrawerShiftPx = (): number =>
+  typeof window !== 'undefined' ? Math.min(window.innerWidth * 0.82, 312) : 312;
 
 function findTouchById(list: React.TouchList, id: number): React.Touch | undefined {
   for (let i = 0; i < list.length; i += 1) {
@@ -38,7 +41,7 @@ export function useDrawerSwipe({
   navMode,
   gestureLeft,
   onSetDrawerOpen,
-  onDragOffset,
+  onDragProgress,
 }: UseDrawerSwipeOptions) {
   const swipeStartRef = useRef<{
     id: number;
@@ -46,20 +49,20 @@ export function useDrawerSwipe({
     y: number;
     lock: 'pending' | 'horizontal' | 'vertical';
   } | null>(null);
-  const onDragOffsetRef = useRef(onDragOffset);
-  onDragOffsetRef.current = onDragOffset;
+  const onDragProgressRef = useRef(onDragProgress);
+  onDragProgressRef.current = onDragProgress;
 
   useEffect(() => {
     if (windowClass === 'expanded') {
       swipeStartRef.current = null;
-      onDragOffsetRef.current?.(null);
+      onDragProgressRef.current?.(null);
     }
   }, [windowClass]);
 
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>): void => {
     if (event.touches.length !== 1) {
       swipeStartRef.current = null;
-      onDragOffsetRef.current?.(null);
+      onDragProgressRef.current?.(null);
       return;
     }
     const touch = event.touches[0];
@@ -109,7 +112,7 @@ export function useDrawerSwipe({
     if (state === null) return;
     if (event.touches.length > 1) {
       swipeStartRef.current = null;
-      onDragOffsetRef.current?.(null);
+      onDragProgressRef.current?.(null);
       return;
     }
     const touch = findTouchById(event.touches, state.id);
@@ -120,21 +123,21 @@ export function useDrawerSwipe({
       const next = classifyDrawerDrag(dx, dy, drawerOpen);
       if (next === 'vertical') {
         swipeStartRef.current = null;
-        onDragOffsetRef.current?.(null);
+        onDragProgressRef.current?.(null);
         return;
       }
       if (next === 'pending') return;
       state.lock = 'horizontal';
     }
-    const base = drawerOpen ? 0 : -290;
-    const nextOffset = Math.max(-290, Math.min(0, base + dx));
-    onDragOffsetRef.current?.(nextOffset);
+    const shiftPx = Math.max(1, getDrawerShiftPx());
+    const nextProgress = Math.max(0, Math.min(1, (drawerOpen ? 1 : 0) + dx / shiftPx));
+    onDragProgressRef.current?.(nextProgress);
   };
 
   const handleTouchEnd = (event: React.TouchEvent<HTMLDivElement>): void => {
     const start = swipeStartRef.current;
     if (start === null) {
-      onDragOffsetRef.current?.(null);
+      onDragProgressRef.current?.(null);
       return;
     }
     const touch = findTouchById(event.changedTouches, start.id);
@@ -159,12 +162,12 @@ export function useDrawerSwipe({
       onSetDrawerOpen(false);
       return;
     }
-    onDragOffsetRef.current?.(null);
+    onDragProgressRef.current?.(null);
   };
 
   const handleTouchCancel = (): void => {
     swipeStartRef.current = null;
-    onDragOffsetRef.current?.(null);
+    onDragProgressRef.current?.(null);
   };
 
   return {

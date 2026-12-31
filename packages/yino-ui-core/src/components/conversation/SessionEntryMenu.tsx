@@ -6,8 +6,12 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   MoreIcon,
+  PanelRightIcon,
   TerminalIcon,
 } from '../../icons';
+import { useSessionPresentationMode } from '../../presentationMode';
+import type { PresentationMode } from '../../types';
+import { SegmentedControl } from '../ui/controls';
 import {
   entryAriaLabel,
   formatEntryBadgeCount,
@@ -57,10 +61,13 @@ export interface SessionEntryMenuProps {
   subagents: SubagentRow[];
   jobs: JobRow[];
   sessionId: string | null;
+  sessionKey?: string | null;
   working: boolean;
   liveJobIds?: ReadonlySet<string> | null;
   onOpenGoal: (goal: GoalCardView) => void;
   onOpenSubagent: (row: SubagentRow) => void;
+  railExpanded?: boolean;
+  onToggleRail?: () => void;
 }
 
 /**
@@ -75,11 +82,20 @@ export const SessionEntryMenu: React.FC<SessionEntryMenuProps> = React.memo(({
   subagents,
   jobs,
   sessionId,
+  sessionKey = null,
   working,
   liveJobIds,
   onOpenGoal,
   onOpenSubagent,
+  railExpanded = true,
+  onToggleRail,
 }) => {
+  const {
+    mode: presentationMode,
+    isOverridden,
+    setOverride,
+    clearOverride,
+  } = useSessionPresentationMode(sessionKey);
   const [dropdownOpen, setDropdownOpen] = React.useState(false);
   const [activeView, setActiveView] = React.useState<SessionEntryKey | null>(null);
   const [stopped, setStopped] = React.useState<Record<string, string>>({});
@@ -120,23 +136,29 @@ export const SessionEntryMenu: React.FC<SessionEntryMenuProps> = React.memo(({
 
   const plan = React.useMemo(
     () =>
-      resolveTopBarSessionEntries(true, {
-        goalCount: goals.length,
-        goalRunningCount,
-        subagentCount: ordered.length,
-        subagentRunningCount: runningCount,
-        jobCount: activeJobs.length,
-        jobRunningCount: activeJobs.length,
-      }),
-    [goals.length, goalRunningCount, ordered.length, runningCount, activeJobs.length],
+      resolveTopBarSessionEntries(
+        true,
+        {
+          goalCount: goals.length,
+          goalRunningCount,
+          subagentCount: ordered.length,
+          subagentRunningCount: runningCount,
+          jobCount: activeJobs.length,
+          jobRunningCount: activeJobs.length,
+        },
+        presentationMode,
+      ),
+    [goals.length, goalRunningCount, ordered.length, runningCount, activeJobs.length, presentationMode],
   );
 
+  // 会话详情态下常驻唯一「···」入口（承载模式切换与资源面板）；空会话若可切资源面板也保持一级菜单。
+  const hasRootMenu = sessionId !== null || onToggleRail !== undefined;
   const effectiveView: SessionEntryKey | null =
-    plan.mode === 'single' ? (plan.singleEntry?.key ?? null) : activeView;
+    hasRootMenu ? activeView : plan.mode === 'single' ? (plan.singleEntry?.key ?? null) : activeView;
 
   // 若下钻视图对应的分类在运行中变空，自动退回一级清单。
   React.useEffect(() => {
-    if (plan.mode === 'more' && activeView !== null) {
+    if (activeView !== null) {
       const stillPresent = plan.entries.some((entry) => entry.key === activeView);
       if (!stillPresent) setActiveView(null);
     }
@@ -187,17 +209,19 @@ export const SessionEntryMenu: React.FC<SessionEntryMenuProps> = React.memo(({
     [armed, sessionId],
   );
 
-  if (plan.mode === 'none') return null;
+  if (!hasRootMenu && plan.mode === 'none') return null;
 
-  const singleEntry = plan.mode === 'single' ? plan.singleEntry : null;
+  const singleEntry = !hasRootMenu && plan.mode === 'single' ? plan.singleEntry : null;
   const triggerLabel =
     singleEntry !== null
       ? entryAriaLabel(singleEntry.label, singleEntry.runningCount, singleEntry.totalCount)
-      : moreAriaLabel(plan.totalRunningCount, plan.entries.length);
+      : hasRootMenu
+        ? '会话菜单'
+        : moreAriaLabel(plan.totalRunningCount, plan.entries.length);
 
   const menuClassName =
     effectiveView === null
-      ? 'w-[228px] p-1 flex flex-col gap-0.5'
+      ? 'w-[244px] p-1.5 flex flex-col gap-1'
       : `p-1 flex flex-col gap-px ${VIEW_WIDTH[effectiveView]}`;
 
   const activeSummary =
@@ -206,7 +230,7 @@ export const SessionEntryMenu: React.FC<SessionEntryMenuProps> = React.memo(({
       : (plan.entries.find((entry) => entry.key === effectiveView) ?? null);
 
   const handlePanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (plan.mode !== 'more' || activeView === null) return;
+    if (activeView === null) return;
     if (event.key === 'ArrowLeft' || event.key === 'Backspace') {
       const target = event.target as HTMLElement | null;
       if (target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -250,7 +274,57 @@ export const SessionEntryMenu: React.FC<SessionEntryMenuProps> = React.memo(({
     >
       {({ close }) => (
         <div className="flex flex-col gap-px" onKeyDown={handlePanelKeyDown}>
-          {effectiveView === null &&
+          {effectiveView === null && sessionId !== null && (
+            <div className="px-1.5 pt-1 pb-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-meta text-text-tertiary">显示模式</span>
+                {isOverridden && (
+                  <button
+                    type="button"
+                    onClick={() => clearOverride()}
+                    className="text-micro text-text-tertiary hover:text-text-primary transition-colors duration-100"
+                  >
+                    恢复默认
+                  </button>
+                )}
+              </div>
+              <SegmentedControl<PresentationMode>
+                label="当前会话显示模式"
+                value={presentationMode}
+                onChange={(next) => setOverride(next)}
+                options={[
+                  { value: 'everyday', label: '日常办公' },
+                  { value: 'engineering', label: '软件工程' },
+                ]}
+              />
+            </div>
+          )}
+
+          {effectiveView === null && sessionId !== null && plan.entries.length > 0 && (
+            <div className="hairline-t border-border-hairline pt-1 flex flex-col gap-0.5">
+              {plan.entries.map((entry) => (
+                <button
+                  key={entry.key}
+                  type="button"
+                  role="menuitem"
+                  aria-label={entryAriaLabel(entry.label, entry.runningCount, entry.totalCount)}
+                  onClick={() => setActiveView(entry.key)}
+                  className="w-full h-9 px-2.5 inline-flex items-center gap-2 rounded-sm text-left text-row text-text-primary transition-colors duration-100 hover:bg-hover"
+                >
+                  <span className="shrink-0 text-text-secondary">{ENTRY_ICON[entry.key]}</span>
+                  <span className="flex-1 min-w-0 truncate">{entry.label}</span>
+                  <span className="shrink-0 text-meta tabular-nums text-text-tertiary">
+                    {entry.runningCount > 0
+                      ? `${entry.runningCount}/${entry.totalCount}`
+                      : entry.totalCount}
+                  </span>
+                  <ChevronRightIcon size={14} className="shrink-0 text-text-tertiary" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {effectiveView === null && sessionId === null &&
             plan.entries.map((entry) => (
               <button
                 key={entry.key}
@@ -271,7 +345,32 @@ export const SessionEntryMenu: React.FC<SessionEntryMenuProps> = React.memo(({
               </button>
             ))}
 
-          {effectiveView !== null && plan.mode === 'more' && (
+          {effectiveView === null && onToggleRail !== undefined && (
+            <div
+              className={
+                sessionId !== null || plan.entries.length > 0
+                  ? 'hairline-t border-border-hairline pt-1'
+                  : undefined
+              }
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  onToggleRail();
+                }}
+                className="w-full h-9 px-2.5 inline-flex items-center gap-2 rounded-sm text-left text-row text-text-primary transition-colors duration-100 hover:bg-hover"
+              >
+                <PanelRightIcon size={15} className="shrink-0 text-text-secondary" />
+                <span className="flex-1 min-w-0 truncate">
+                  {railExpanded ? '收起资源面板' : '资源面板'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {effectiveView !== null && (sessionId !== null || plan.mode === 'more') && (
             <div className="flex items-center gap-1 px-1 pb-1 mb-0.5 hairline-b border-border-hairline">
               <button
                 type="button"

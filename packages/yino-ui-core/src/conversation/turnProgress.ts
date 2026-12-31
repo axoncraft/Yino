@@ -1,5 +1,7 @@
+import { everydayFriendlyToolAction, isEverydayHousekeepingTool } from './everydayProcess';
 import { lastRunningTurnIndex, workingStatusPrimary } from './transcript/derive';
 import type { TurnState } from './transcript/state';
+import type { PresentationMode } from '../types';
 
 /*
  * 会话实时运行进展投影与非响应式轻总线（专为桌面灵动岛服务）。
@@ -188,6 +190,7 @@ export function deriveTurnProgress(params: {
   canInterrupt: boolean;
   model?: string | null;
   reasoningEffort?: string | null;
+  presentationMode?: PresentationMode;
 }): TurnProgressSnapshot {
   const {
     sessionId,
@@ -197,7 +200,9 @@ export function deriveTurnProgress(params: {
     canInterrupt,
     model = null,
     reasoningEffort = null,
+    presentationMode = 'engineering',
   } = params;
+  const everyday = presentationMode === 'everyday';
   if (sessionId === null) {
     return {
       sessionId: null,
@@ -264,16 +269,36 @@ export function deriveTurnProgress(params: {
         stageKind = 'attention';
         stage = '等待确认中';
         toolLabel = null;
+        detail = cleanSnippet(activeTool.intent || '', 48, false);
+      } else if (everyday && isEverydayHousekeepingTool(activeTool.toolKind, activeTool.toolName)) {
+        stageKind = 'thinking';
+        stage = '正在整理思路';
+        toolLabel = null;
+        detail = null;
+      } else if (everyday) {
+        stageKind = 'tool';
+        stage = '正在处理';
+        toolLabel = cleanSnippet(
+          everydayFriendlyToolAction(
+            activeTool.toolKind,
+            activeTool.toolName,
+            activeTool.intent,
+            activeTool.arguments,
+          ),
+          24,
+          false,
+        );
+        detail = toolLabel;
       } else {
         stageKind = 'tool';
         stage = friendlyToolStage(activeTool.toolName);
         toolLabel = formatToolBadge(activeTool);
+        detail = cleanSnippet(activeTool.intent || activeTool.command || activeTool.summary || '', 88, false);
       }
-      detail = cleanSnippet(activeTool.intent || activeTool.command || activeTool.summary || '', 88, false);
     } else if (activeReasoning !== null) {
       stageKind = 'thinking';
       stage = '正在思考';
-      detail = cleanSnippet(activeReasoning.text, 88, true);
+      detail = everyday ? null : cleanSnippet(activeReasoning.text, 88, true);
     } else if (streamingAssistant !== null) {
       stageKind = 'replying';
       stage = '正在回复';
@@ -286,7 +311,7 @@ export function deriveTurnProgress(params: {
         runningTurn.activityPhase !== null ? classifyActivityPhase(runningTurn.activityPhase) : null;
       if (classified !== null) {
         stageKind = classified.kind;
-        stage = classified.label;
+        stage = everyday && classified.kind === 'failover' ? '正在切换线路' : classified.label;
         stageDetail = classified.detail;
       } else if (runningTurn.status === 'pending') {
         stageKind = 'connecting';
@@ -308,7 +333,8 @@ export function deriveTurnProgress(params: {
     runningTurn,
     loadingHistory,
     runningIndex >= 0 ? runningIndex + 1 : 0,
-    true,
+    !everyday,
+    everyday,
   );
 
   return {

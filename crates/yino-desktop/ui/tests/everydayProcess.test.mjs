@@ -1,0 +1,339 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { EverydayProcessGroup } from '../../../../packages/yino-ui-core/src/components/conversation/EverydayProcessGroup.tsx';
+import { ConversationHeader } from '../../../../packages/yino-ui-core/src/components/conversation/ConversationHeader.tsx';
+import { TranscriptCellView } from '../../../../packages/yino-ui-core/src/components/conversation/Transcript.tsx';
+import {
+  everydayFriendlyFoldedSummary,
+  isEverydayHiddenCell,
+  projectEverydayProcessGroup,
+} from '../../../../packages/yino-ui-core/src/conversation/everydayProcess.ts';
+import {
+  applyGlobalPresentationMode,
+  getGlobalPresentationMode,
+  isSessionPresentationOverridden,
+  resetPresentationModeStoreForTest,
+  resolveSessionPresentationMode,
+  setSessionPresentationMode,
+  subscribeSessionPresentationMode,
+} from '../../../../packages/yino-ui-core/src/presentationMode.ts';
+import { resolveDockCellsPlan } from '../../../../packages/yino-ui-core/src/conversation/dockCells.ts';
+import { workingStatusPrimary } from '../../../../packages/yino-ui-core/src/conversation/transcript/derive.ts';
+import { deriveTurnProgress } from '../../../../packages/yino-ui-core/src/conversation/turnProgress.ts';
+
+test('presentationMode 全局默认日常办公，单会话临时覆盖优先于全局默认', () => {
+  resetPresentationModeStoreForTest('everyday');
+  assert.equal(getGlobalPresentationMode(), 'everyday');
+  assert.equal(resolveSessionPresentationMode('ws:s1'), 'everyday');
+  assert.equal(isSessionPresentationOverridden('ws:s1'), false);
+
+  setSessionPresentationMode('ws:s1', 'engineering');
+  assert.equal(resolveSessionPresentationMode('ws:s1'), 'engineering');
+  assert.equal(resolveSessionPresentationMode('ws:s2'), 'everyday');
+  assert.equal(isSessionPresentationOverridden('ws:s1'), true);
+  assert.equal(isSessionPresentationOverridden('ws:s2'), false);
+
+  // 切回与全局一致的值时自动清除覆盖标记。
+  setSessionPresentationMode('ws:s1', 'everyday');
+  assert.equal(isSessionPresentationOverridden('ws:s1'), false);
+
+  // 显式清除覆盖。
+  setSessionPresentationMode('ws:s1', 'engineering');
+  setSessionPresentationMode('ws:s1', null);
+  assert.equal(resolveSessionPresentationMode('ws:s1'), 'everyday');
+  assert.equal(isSessionPresentationOverridden('ws:s1'), false);
+
+  applyGlobalPresentationMode('engineering');
+  assert.equal(resolveSessionPresentationMode('ws:s2'), 'engineering');
+  resetPresentationModeStoreForTest('everyday');
+});
+
+test('isEverydayHiddenCell 过滤内部便签、历史轮转、汇总与截断提示', () => {
+  assert.equal(isEverydayHiddenCell({ id: 'h1', role: 'history', title: '轮转', summary: '', status: 'done' }), true);
+  assert.equal(isEverydayHiddenCell({ id: 's1', role: 'summary', durationMs: 1000, usage: null }), true);
+  assert.equal(isEverydayHiddenCell({ id: 'n1:truncated', role: 'notice', title: '提示', summary: '截断', tone: 'default' }), true);
+  assert.equal(isEverydayHiddenCell({ id: 'n2', role: 'notice', title: '上下文轮转 · 窗口 #5', summary: '归档', tone: 'default' }), true);
+  assert.equal(isEverydayHiddenCell({
+    id: 't1', role: 'tool', toolKind: 'notes', toolName: 'notes_write_file', intent: 'checkpoint.md',
+    command: '', arguments: '{}', status: 'completed', summary: '', output: '', durationMs: 10,
+    startedAtMs: null, exitCode: 0,
+  }), true);
+  assert.equal(isEverydayHiddenCell({
+    id: 't2', role: 'tool', toolKind: 'builtin', toolName: 'get_context_remaining', intent: '剩余上下文',
+    command: '', arguments: '{}', status: 'completed', summary: '', output: '', durationMs: 5,
+    startedAtMs: null, exitCode: 0,
+  }), true);
+  assert.equal(isEverydayHiddenCell({
+    id: 't3', role: 'tool', toolKind: 'read_file', toolName: 'read_file', intent: '读取 README.md',
+    command: '', arguments: '{"path":"e:/repo/README.md"}', status: 'completed', summary: '', output: '', durationMs: 10,
+    startedAtMs: null, exitCode: 0,
+  }), false);
+});
+
+test('projectEverydayProcessGroup 聚合重复步骤、去路径、软化自愈失败并隐藏英文思考碎片', () => {
+  const cells = [
+    { id: 'r1', role: 'reasoning', text: 'Let me check the file first.', done: true, durationMs: 500 },
+    {
+      id: 't1', role: 'tool', toolKind: 'search', toolName: 'search', intent: 'search foo',
+      command: '', arguments: '{}', status: 'completed', summary: '', output: '', durationMs: 400,
+      startedAtMs: null, exitCode: 0,
+    },
+    {
+      id: 't2', role: 'tool', toolKind: 'search', toolName: 'search', intent: 'search bar',
+      command: '', arguments: '{}', status: 'completed', summary: '', output: '', durationMs: 400,
+      startedAtMs: null, exitCode: 0,
+    },
+    {
+      id: 't3', role: 'tool', toolKind: 'read_file', toolName: 'read_file', intent: 'read',
+      command: '', arguments: '{"path":"workspace/project/report.md"}', status: 'completed', summary: '', output: '', durationMs: 200,
+      startedAtMs: null, exitCode: 0,
+    },
+    {
+      id: 't4', role: 'tool', toolKind: 'shell', toolName: 'shell', intent: '确认APK构建完成与哈希',
+      command: '', arguments: '{}', status: 'failed', summary: '', output: '', durationMs: 800,
+      startedAtMs: null, exitCode: 1,
+    },
+  ];
+
+  const okProjection = projectEverydayProcessGroup(cells, true);
+  assert.equal(okProjection.visible, true);
+  assert.equal(okProjection.running, false);
+  assert.equal(okProjection.stepCount, 4);
+  assert.equal(okProjection.steps.length, 3);
+  assert.equal(okProjection.steps[0].label, '检索了相关内容');
+  assert.equal(okProjection.steps[0].count, 2);
+  assert.equal(okProjection.steps[1].label, '查阅了 report.md');
+  assert.equal(okProjection.steps[2].label, '确认APK构建完成与哈希');
+  assert.equal(okProjection.steps[2].tone, 'muted');
+  assert.equal(okProjection.steps[2].note, '已自动重试');
+
+  const failProjection = projectEverydayProcessGroup(cells, false);
+  assert.equal(failProjection.steps[2].tone, 'danger');
+  assert.equal(failProjection.steps[2].note, '未完成');
+});
+
+test('everydayFriendlyFoldedSummary 将工程摘要转为日常中文表述', () => {
+  assert.equal(
+    everydayFriendlyFoldedSummary('执行了命令，已读取文件，已写入文件'),
+    '完成了本地操作，查阅了文件，更新了文件',
+  );
+  assert.equal(everydayFriendlyFoldedSummary('过程'), '已完成处理');
+  assert.equal(everydayFriendlyFoldedSummary(''), '已完成处理');
+});
+
+test('per-session listener isolation: 临时切换会话 A 不唤醒会话 B 订阅者', () => {
+  resetPresentationModeStoreForTest('everyday');
+  let hitsA = 0;
+  let hitsB = 0;
+  const offA = subscribeSessionPresentationMode('ws:a', () => { hitsA += 1; });
+  const offB = subscribeSessionPresentationMode('ws:b', () => { hitsB += 1; });
+
+  setSessionPresentationMode('ws:a', 'engineering');
+  assert.equal(hitsA, 1);
+  assert.equal(hitsB, 0);
+
+  setSessionPresentationMode('ws:a', null);
+  assert.equal(hitsA, 2);
+  assert.equal(hitsB, 0);
+
+  offA();
+  offB();
+});
+
+test('isEverydayHiddenCell 隐藏预算、轮转与服务端收口提示，保留真实故障与中断提示', () => {
+  assert.equal(isEverydayHiddenCell({ id: 'ev:budget', role: 'notice', title: 'Token 预算', summary: 's', tone: 'info' }), true);
+  assert.equal(isEverydayHiddenCell({ id: 'ev:rollover', role: 'notice', title: '上下文轮转', summary: 's', tone: 'info' }), true);
+  assert.equal(isEverydayHiddenCell({ id: 'turn-server-settled:t1', role: 'notice', title: '已由服务端收口', summary: 's', tone: 'info' }), true);
+  assert.equal(isEverydayHiddenCell({ id: 'submit-failed:t1', role: 'notice', title: '发送失败', summary: 's', tone: 'danger' }), false);
+  assert.equal(isEverydayHiddenCell({ id: 'turn-uncertain:t1', role: 'notice', title: '结果不确定', summary: 's', tone: 'danger' }), false);
+  assert.equal(isEverydayHiddenCell({ id: 'turn-interrupted:t1', role: 'notice', title: '已中断', summary: 's', tone: 'info' }), false);
+});
+
+test('resolveDockCellsPlan 在日常办公模式下把 diff 单元显示为「文件」并隐藏增删行统计', () => {
+  const plan = resolveDockCellsPlan({
+    plan: { title: '计划', steps: [{ step: '步骤一', status: 'in_progress' }] },
+    diff: {
+      turnId: 't1',
+      turnNumber: 1,
+      files: [{ path: 'src/a.ts', movePath: null, changeType: 'update', added: 12, removed: 4, diff: '' }],
+    },
+    notifications: [],
+    presentationMode: 'everyday',
+  });
+  assert.equal(plan.mode, 'grouped');
+  const diffEntry = plan.entries.find((e) => e.key === 'diff');
+  assert.equal(diffEntry?.label, '文件');
+  assert.equal(diffEntry?.meta, '1 个文件');
+  assert.equal(plan.summaryText.includes('文件 1 个'), true);
+  assert.equal(plan.summaryText.includes('+12'), false);
+});
+
+test('workingStatusPrimary 与 deriveTurnProgress 在日常办公模式下屏蔽内部工具、路由与命令行', () => {
+  const housekeepingTurn = {
+    id: 't1',
+    status: 'streaming',
+    folded: false,
+    providerRoute: 'deepseek/deepseek-v4.1-flash',
+    activity: 'deepseek/deepseek-v4.1-flash 生成中',
+    activityPhase: '生成中',
+    startedAtMs: 1000,
+    elapsedMs: 1500,
+    providerFrameAtMs: 2000,
+    changes: null,
+    cells: [
+      {
+        id: 'c1', role: 'tool', toolKind: 'notes', toolName: 'notes_write_file',
+        intent: 'checkpoint.md', command: '', arguments: '{}', status: 'running',
+        summary: '', output: '', durationMs: null, startedAtMs: 1000, exitCode: null,
+      },
+    ],
+  };
+  assert.equal(workingStatusPrimary(housekeepingTurn, false, 3, true, true), '正在整理思路…');
+
+  const waitingTurn = {
+    ...housekeepingTurn,
+    activityPhase: null,
+    elapsedMs: 29_000,
+    cells: [],
+  };
+  assert.equal(workingStatusPrimary(waitingTurn, false, 3, true, true), '正在等待响应…');
+
+  const stalledTurn = {
+    ...housekeepingTurn,
+    activityPhase: '已连接',
+    startedAtMs: 1_000,
+    elapsedMs: 40_000,
+    providerFrameAtMs: 1_000,
+    cells: [],
+  };
+  assert.equal(workingStatusPrimary(stalledTurn, false, 3, true, true), '响应较慢…');
+
+  const orbHousekeeping = deriveTurnProgress({
+    sessionId: 's1',
+    turns: [housekeepingTurn],
+    working: true,
+    loadingHistory: false,
+    canInterrupt: true,
+    presentationMode: 'everyday',
+  });
+  assert.equal(orbHousekeeping.stageKind, 'thinking');
+  assert.equal(orbHousekeeping.stage, '正在整理思路');
+  assert.equal(orbHousekeeping.detail, null);
+
+  const shellTurn = {
+    ...housekeepingTurn,
+    cells: [
+      {
+        id: 'c2', role: 'tool', toolKind: 'shell', toolName: 'shell',
+        intent: '', command: 'rm -rf /secret/path', arguments: '{}', status: 'running',
+        summary: '', output: '', durationMs: null, startedAtMs: 1000, exitCode: null,
+      },
+    ],
+  };
+  const orbShell = deriveTurnProgress({
+    sessionId: 's1',
+    turns: [shellTurn],
+    working: true,
+    loadingHistory: false,
+    canInterrupt: true,
+    presentationMode: 'everyday',
+  });
+  assert.equal(orbShell.stage, '正在处理');
+  assert.equal(orbShell.detail?.includes('rm -rf'), false);
+});
+
+test('EverydayProcessGroup 运行中仅渲染 1 个转圈图标，不与 DisclosureRow 重复', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, {
+      turnSettledOk: true,
+      cells: [
+        {
+          id: 't-run',
+          role: 'tool',
+          toolKind: 'shell',
+          toolName: 'shell',
+          intent: '正在补查主题撞车',
+          command: '',
+          arguments: '{}',
+          status: 'running',
+          summary: '',
+          output: '',
+          durationMs: 1200,
+          startedAtMs: 1000,
+          exitCode: null,
+        },
+      ],
+    }),
+  );
+  const spinnerMatches = html.match(/state-spinner/g) ?? [];
+  assert.equal(spinnerMatches.length, 1);
+  assert.match(html, /进行中/);
+});
+
+test('TranscriptCellView 在日常办公与软件工程模式下均隐藏过程中的 plan 单元', () => {
+  const planCell = {
+    id: 'plan:1',
+    role: 'plan',
+    title: '任务计划',
+    steps: [
+      { step: '第一步', status: 'in_progress' },
+      { step: '第二步', status: 'pending' },
+    ],
+  };
+  assert.equal(
+    renderToStaticMarkup(
+      React.createElement(TranscriptCellView, { cell: planCell, everyday: true }),
+    ),
+    '',
+  );
+  assert.equal(
+    renderToStaticMarkup(
+      React.createElement(TranscriptCellView, { cell: planCell, everyday: false }),
+    ),
+    '',
+  );
+});
+
+test('ConversationHeader 仅在日常办公模式且非首屏时显示会话标题', () => {
+  const baseProps = {
+    working: false,
+    animationTick: 0,
+    model: 'deepseek-v4.1-flash',
+    reasoningEffort: null,
+    inSession: true,
+    contextSnapshot: null,
+    sessionCumulative: null,
+    firstTokenAvgMs: null,
+    generationTpsX10: null,
+    lspActiveCount: 0,
+  };
+  const everydayHtml = renderToStaticMarkup(
+    React.createElement(ConversationHeader, {
+      ...baseProps,
+      presentationMode: 'everyday',
+      sessionTitle: '彩虹色的花故事绘本',
+    }),
+  );
+  assert.match(everydayHtml, /data-everyday-session-title/);
+  assert.match(everydayHtml, /彩虹色的花故事绘本/);
+
+  const engineeringHtml = renderToStaticMarkup(
+    React.createElement(ConversationHeader, {
+      ...baseProps,
+      presentationMode: 'engineering',
+      sessionTitle: '彩虹色的花故事绘本',
+    }),
+  );
+  assert.doesNotMatch(engineeringHtml, /data-everyday-session-title/);
+
+  const heroHtml = renderToStaticMarkup(
+    React.createElement(ConversationHeader, {
+      ...baseProps,
+      presentationMode: 'everyday',
+      sessionTitle: null,
+    }),
+  );
+  assert.doesNotMatch(heroHtml, /data-everyday-session-title/);
+});

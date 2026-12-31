@@ -3,6 +3,7 @@ import { ArrowUpIcon, ChevronDownIcon, SpinnerIcon } from '../../icons';
 import type { TurnState } from '../../conversation/transcript';
 import { Text } from '../ui/surfaces';
 import { MessageRail } from './MessageRail';
+import { useSessionPresentationMode } from '../../presentationMode';
 import { TurnBlock } from './TranscriptTurn';
 import { DividerMetaRow } from './DividerMetaRow';
 import { turnWindow, visibleStreamTurns } from './turnWindow';
@@ -191,6 +192,7 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
    * 回调必须是稳定引用：它作为 ref 落在每一轮的块上，每轮换一次新的函数就等于
    * 每轮重挂一次 ref，长会话下这本身就是一笔可观的分配。
    */
+  const { mode: presentationMode } = useSessionPresentationMode(sessionKey);
   const registerAnchor = React.useCallback((turnId: string, node: HTMLElement | null) => {
     if (node === null) {
       anchors.current.delete(turnId);
@@ -538,6 +540,7 @@ export const ConversationStream: React.FC<ConversationStreamProps> = ({
               <TurnBlock
                 turn={turn}
                 turnNumber={index + 1}
+                presentationMode={presentationMode}
                 hiddenCells={turnHidden}
                 onAnchor={registerAnchor}
                 onOpenChange={openChange}

@@ -289,19 +289,33 @@ export const LocationSettings: React.FC<LocationSettingsProps> = ({
             />
           </div>
 
-          <div className="py-3">
-            <FormField label="地图服务">
-              <div className={compact ? 'w-full' : 'w-64'}>
+          <div className={compact ? 'py-2' : 'py-3'}>
+            {compact ? (
+              <div className="min-h-[48px] flex items-center justify-between gap-3">
+                <Text size="sm">地图服务</Text>
                 <Select
                   label="地图服务"
+                  variant="inline"
                   value={provider}
                   disabled={busy}
                   options={PROVIDER_OPTIONS}
-                  className="w-full"
                   onChange={(next) => void applyConfig({ 'location.provider': next })}
                 />
               </div>
-            </FormField>
+            ) : (
+              <FormField label="地图服务">
+                <div className="w-64">
+                  <Select
+                    label="地图服务"
+                    value={provider}
+                    disabled={busy}
+                    options={PROVIDER_OPTIONS}
+                    className="w-full"
+                    onChange={(next) => void applyConfig({ 'location.provider': next })}
+                  />
+                </div>
+              </FormField>
+            )}
           </div>
 
           <div className="py-3 last:pb-0 space-y-4">
@@ -403,14 +417,14 @@ export const LocationSettings: React.FC<LocationSettingsProps> = ({
                 {formatLocationTime(status?.daemonUpdatedAtMs)}
               </Text>
               <Button
-                variant="outline"
+                variant={compact ? 'ghost' : 'outline'}
                 size="sm"
                 aria-label="刷新网关位置"
                 disabled={refreshingDaemon || !status?.apiKeyConfigured}
                 onClick={() => void refreshDaemon()}
               >
-                <RefreshIcon size={13} />
-                {refreshingDaemon ? '刷新中' : '刷新'}
+                {!compact && <RefreshIcon size={13} />}
+                {refreshingDaemon ? '更新中' : compact ? '更新' : '刷新'}
               </Button>
             </div>
           </div>
@@ -430,14 +444,14 @@ export const LocationSettings: React.FC<LocationSettingsProps> = ({
                 {formatLocationTime(visibleClientUpdatedAt)}
               </Text>
               <Button
-                variant="outline"
+                variant={compact ? 'ghost' : 'outline'}
                 size="sm"
                 aria-label="刷新本机位置"
                 disabled={refreshingClient || !status?.apiKeyConfigured}
                 onClick={() => void refreshClient()}
               >
-                <RefreshIcon size={13} />
-                {refreshingClient ? '刷新中' : '刷新'}
+                {!compact && <RefreshIcon size={13} />}
+                {refreshingClient ? '更新中' : compact ? '更新' : '刷新'}
               </Button>
             </div>
           </div>

@@ -31,11 +31,11 @@ export const UpdateHint: React.FC = () => {
   return (
     <Button
       variant={hint.tone}
-      size="md"
+      size="sm"
       aria-label={hint.detail}
       title={hint.detail}
       onClick={openUpdateDialog}
-      className="shrink-0 tabular-nums"
+      className="w-full justify-center tabular-nums"
     >
       {hint.spinning ? (
         <SpinnerIcon size={13} className="state-spinner" />

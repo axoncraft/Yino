@@ -241,16 +241,17 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChanged, compact
     <div className="space-y-4">
       <SettingsHeaderAction>
         <Button
-          variant="outline"
+          variant={compact ? 'ghost' : 'outline'}
           size="sm"
+          className={compact ? 'text-text-link min-h-[36px]' : undefined}
           disabled={creating}
           onClick={() => {
             setOpenName(null);
             setCreating(true);
           }}
         >
-          <PlusIcon size={13} />
-          添加供应商
+          <PlusIcon size={14} />
+          {compact ? '添加' : '添加供应商'}
         </Button>
       </SettingsHeaderAction>
 
@@ -267,55 +268,89 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChanged, compact
         />
       )}
 
-      <VoiceInputSettings compact={compact} refreshKey={revision} />
-
-      <Panel
-        className={
-          compact
-            ? 'px-3.5 py-3 flex flex-col gap-2.5'
-            : 'px-3.5 py-3 flex items-center justify-between gap-4'
-        }
-      >
-        <div className="min-w-0 space-y-0.5">
-          <Text size="sm" strong className="block whitespace-nowrap">
-            前台模型
+      {compact ? (
+        <section className="space-y-1.5">
+          <Text tone="tertiary" size="xs" className="block px-2 font-medium">
+            语音配置
           </Text>
-          {!compact && (
-            <Text size="xs" tone="secondary" className="block">
-              {frontSelection.staleCurrent
-                ? '当前值不在可用清单里（供应商已停用或模型已删除）'
-                : '负责语音快答，留空则用默认模型'}
-            </Text>
-          )}
-          {compact && frontSelection.staleCurrent && (
-            <Text size="xs" tone="danger" className="block">
-              当前值不在可用清单里（供应商已停用或模型已删除）
-            </Text>
-          )}
-        </div>
-        <Select
-          label="前台模型"
-          value={frontValue}
-          options={frontSelection.options}
-          disabled={frontBusy}
-          className={compact ? 'w-full' : 'w-64 shrink-0'}
-          onChange={(next) => void handleFrontModelChange(next)}
-        />
-      </Panel>
+          <div className="rounded-[14px] bg-surface hairline border-border-hairline divide-hairline divide-border-hairline overflow-clip">
+            <VoiceInputSettings compact embedded refreshKey={revision} />
+            <div className="min-h-[52px] px-3.5 py-2 flex items-center justify-between gap-3">
+              <div className="min-w-0 space-y-0.5">
+                <Text size="sm" className="block whitespace-nowrap">
+                  前台模型
+                </Text>
+                {frontSelection.staleCurrent && (
+                  <Text size="xs" tone="danger" className="block">
+                    当前值不可用，请重选
+                  </Text>
+                )}
+              </div>
+              <Select
+                label="前台模型"
+                variant="inline"
+                value={frontValue}
+                options={frontSelection.options}
+                disabled={frontBusy}
+                onChange={(next) => void handleFrontModelChange(next)}
+              />
+            </div>
+            <VoiceRecognitionSettings
+              asrCorrection={config.asrCorrection ?? true}
+              uplinkDenoise={config.uplinkDenoise ?? false}
+              endSilenceMs={config.endSilenceMs ?? DEFAULT_END_SILENCE_MS}
+              hotWords={config.hotWords ?? []}
+              busy={recognitionBusy}
+              compact
+              embedded
+              onSavePatch={handleRecognitionPatch}
+            />
+          </div>
+        </section>
+      ) : (
+        <>
+          <VoiceInputSettings compact={false} refreshKey={revision} />
+          <Panel className="px-3.5 py-3 flex items-center justify-between gap-4">
+            <div className="min-w-0 space-y-0.5">
+              <Text size="sm" strong className="block whitespace-nowrap">
+                前台模型
+              </Text>
+              <Text size="xs" tone="secondary" className="block">
+                {frontSelection.staleCurrent
+                  ? '当前值不在可用清单里（供应商已停用或模型已删除）'
+                  : '负责语音快答，留空则用默认模型'}
+              </Text>
+            </div>
+            <Select
+              label="前台模型"
+              value={frontValue}
+              options={frontSelection.options}
+              disabled={frontBusy}
+              className="w-64 shrink-0"
+              onChange={(next) => void handleFrontModelChange(next)}
+            />
+          </Panel>
+          <VoiceRecognitionSettings
+            asrCorrection={config.asrCorrection ?? true}
+            uplinkDenoise={config.uplinkDenoise ?? false}
+            endSilenceMs={config.endSilenceMs ?? DEFAULT_END_SILENCE_MS}
+            hotWords={config.hotWords ?? []}
+            busy={recognitionBusy}
+            compact={false}
+            onSavePatch={handleRecognitionPatch}
+          />
+        </>
+      )}
 
-      <VoiceRecognitionSettings
-        asrCorrection={config.asrCorrection ?? true}
-        uplinkDenoise={config.uplinkDenoise ?? false}
-        endSilenceMs={config.endSilenceMs ?? DEFAULT_END_SILENCE_MS}
-        hotWords={config.hotWords ?? []}
-        busy={recognitionBusy}
-        compact={compact}
-        onSavePatch={handleRecognitionPatch}
-      />
-
-      <div className="space-y-2">
+      <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
+        {compact && (
+          <Text tone="tertiary" size="xs" className="block px-2 font-medium">
+            语音供应商
+          </Text>
+        )}
         {creating && (
           <VoiceChannelProfileCard
+            compact={compact}
             channel={null}
             models={[]}
             otherChannelNames={config.channels.map((item) => item.name)}
@@ -332,8 +367,37 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChanged, compact
         {config.channels.length === 0 && !creating ? (
           <EmptyState
             title="尚未配置语音供应商"
-            description="点击右上角「添加供应商」配置 ASR 与 TTS 产品"
+            description="点击右上角「添加」配置 ASR 与 TTS 产品"
           />
+        ) : compact ? (
+          <div className="rounded-[14px] bg-surface hairline border-border-hairline divide-hairline divide-border-hairline overflow-clip">
+            {config.channels.map((channel) => {
+              const owned = modelsOf(channel.name);
+              return (
+                <VoiceChannelProfileCard
+                  key={channel.name}
+                  compact
+                  channel={channel}
+                  models={owned}
+                  otherChannelNames={config.channels
+                    .filter((item) => item.name !== channel.name)
+                    .map((item) => item.name)}
+                  otherModelNames={config.models
+                    .filter((item) => item.channel !== channel.name)
+                    .map((item) => item.name)}
+                  open={openName === channel.name}
+                  protocols={config.protocols}
+                  roles={config.roles}
+                  onToggle={() => {
+                    setCreating(false);
+                    setOpenName((current) => (current === channel.name ? null : channel.name));
+                  }}
+                  onChanged={handleChanged}
+                  onCancelCreate={() => undefined}
+                />
+              );
+            })}
+          </div>
         ) : (
           config.channels.map((channel) => {
             const owned = modelsOf(channel.name);

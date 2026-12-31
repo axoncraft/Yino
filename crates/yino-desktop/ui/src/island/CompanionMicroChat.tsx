@@ -3,17 +3,21 @@ import { AttachmentTile } from '@yino/ui-core/components/conversation/Attachment
 import { ImageLightbox } from '@yino/ui-core/components/conversation/ImageLightbox';
 import { Markdown } from '@yino/ui-core/components/conversation/Markdown';
 import { UserText } from '@yino/ui-core/components/conversation/UserText';
+import { parseSystemUserMessage } from '@yino/ui-core/conversation/systemUserMessage';
 import {
   ConversationActionsProvider,
   type ConversationActions,
 } from '@yino/ui-core/components/conversation/actions';
 import { Button } from '@yino/ui-core/components/ui/controls';
 import {
+  BellIcon,
   BrainIcon,
   CheckIcon,
   ChevronDownIcon,
+  ClockIcon,
   CopyIcon,
   OpenInAppIcon,
+  TerminalIcon,
 } from '@yino/ui-core/icons';
 import * as ipc from '@yino/ui-core/ipc';
 import type { MicroChatTurn } from './microChatModel';
@@ -165,10 +169,12 @@ export const CompanionMicroChat: React.FC<CompanionMicroChatProps> = ({
   const handleSaveMemory = async (turn: MicroChatTurn): Promise<void> => {
     const summary = turn.assistantText.replace(/\s+/g, ' ').trim().slice(0, 120);
     if (summary.length === 0) return;
+    const systemEvent =
+      turn.userAttachments.length === 0 ? parseSystemUserMessage(turn.userText) : null;
     try {
       await ipc.memoryWrite({
         memoryKind: 'knowledge',
-        title: sessionTitle || turn.userText.slice(0, 32) || '悬浮球快问笔记',
+        title: sessionTitle || systemEvent?.title || turn.userText.slice(0, 32) || '悬浮球快问笔记',
         summary,
         evidence: turn.assistantText.slice(0, 800),
         body: turn.assistantText,
@@ -201,10 +207,28 @@ export const CompanionMicroChat: React.FC<CompanionMicroChatProps> = ({
 
             {turns.map((turn, index) => {
               const isLatest = index === turns.length - 1;
+              const systemEvent =
+                turn.userAttachments.length === 0 ? parseSystemUserMessage(turn.userText) : null;
               const hasUserBlock = turn.userText.trim().length > 0 || turn.userAttachments.length > 0;
               return (
                 <div key={turn.interactionId} className="space-y-1.5">
-                  {hasUserBlock && (
+                  {systemEvent !== null ? (
+                    <div className="rounded-sm bg-surface-sunken hairline border-border-hairline px-2.5 py-1.5 flex items-center gap-1.5 text-micro text-text-secondary">
+                      <span className="shrink-0 text-text-tertiary">
+                        {systemEvent.kind === 'cron' ? (
+                          <ClockIcon size={12} />
+                        ) : systemEvent.kind === 'job' ? (
+                          <TerminalIcon size={12} />
+                        ) : (
+                          <BellIcon size={12} />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{systemEvent.title}</span>
+                      {systemEvent.statusText && (
+                        <span className="shrink-0 text-text-tertiary">{systemEvent.statusText}</span>
+                      )}
+                    </div>
+                  ) : hasUserBlock && (
                     <div className="flex flex-col items-end gap-1.5">
                       {turn.userAttachments.length > 0 && (
                         <div className="flex flex-wrap justify-end gap-1.5 max-w-[88%]">

@@ -17,6 +17,7 @@ import {
   type SessionRuntimeFacts,
 } from '../../conversation/runtimeFacts';
 import { deriveTurnProgress, publishTurnProgress } from '../../conversation/turnProgress';
+import type { PresentationMode } from '../../types';
 import type { ConversationController, SessionSelection } from '../../conversation/useConversation';
 import type { JobRow, SubagentRow } from '../../conversation/transcript';
 import { useLiveJobIds } from './useLiveJobIds';
@@ -39,6 +40,8 @@ export interface RuntimeFactsOptions {
   model?: string | null;
   /** 当前会话生效或运行中的推理强度（同步给悬浮球输入坞）。 */
   reasoningEffort?: string | null;
+  /** 界面使用模式；同步给悬浮球与移动端浮窗实时进度卡。 */
+  presentationMode?: PresentationMode;
 }
 
 export interface RuntimeFacts {
@@ -61,6 +64,7 @@ export function useRuntimeFactsReport({
   reloadNonce = 0,
   model = null,
   reasoningEffort = null,
+  presentationMode = 'engineering',
 }: RuntimeFactsOptions): RuntimeFacts {
   /*
    * 子代理与主会话同一条路径：直接把它当成一条会话选中，历史索引、分页、过程折叠与
@@ -137,6 +141,7 @@ export function useRuntimeFactsReport({
         canInterrupt: canInterruptTurn,
         model,
         reasoningEffort,
+        presentationMode,
       }),
     );
   }, [
@@ -145,6 +150,7 @@ export function useRuntimeFactsReport({
     conversation.state.turns,
     conversation.working,
     model,
+    presentationMode,
     reasoningEffort,
     selectedSessionId,
     settling,

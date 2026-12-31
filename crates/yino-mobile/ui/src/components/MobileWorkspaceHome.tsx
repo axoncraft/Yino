@@ -360,10 +360,6 @@ export const MobileWorkspaceHome: React.FC<MobileWorkspaceHomeProps> = ({
       onDismissLocalNotice={lifecycle.dismissLocalNotice}
       onOpenSessionById={lifecycle.openSessionById}
       onCreateDraft={handleCreateDraftStable}
-      incomingShareText={lifecycle.incomingShareText}
-      incomingShareSource={lifecycle.incomingShareSource}
-      onStageShareText={lifecycle.stageShareText}
-      onClearIncomingShareText={lifecycle.clearIncomingShareText}
       incomingShareAttachment={lifecycle.incomingShareAttachment}
       onClearIncomingShareAttachment={lifecycle.clearIncomingShareAttachment}
     />

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { TurnState } from '../../conversation/transcript';
+import { systemUserNavLabel } from '../../conversation/systemUserMessage';
 import { Z_CONTENT_RAIL } from './chatChrome';
 
 /*
@@ -47,7 +48,9 @@ export interface MessageRailProps {
  */
 function turnNavLabel(turn: TurnState): string {
   for (const cell of turn.cells) {
-    if (cell.role === 'user' && cell.text.trim().length > 0) return cell.text;
+    if (cell.role === 'user' && cell.text.trim().length > 0) {
+      return systemUserNavLabel(cell.text, cell.channel) ?? cell.text;
+    }
   }
   return '';
 }

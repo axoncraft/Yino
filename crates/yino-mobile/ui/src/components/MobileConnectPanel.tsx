@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircleIcon,
-  YinoLogo,
   CheckIcon,
   ChevronLeftIcon,
+  ChevronRightIcon,
   KeyIcon,
   QrScanIcon,
   ServerLinkIcon,
+  YinoLogo,
 } from '@yino/ui-core/icons';
-import { MobileQrScannerSheet } from './MobileQrScannerSheet';
+import * as ipc from '@yino/ui-core/ipc';
 import { isMobileNativeHost, mobileScanQrCode } from '@yino/ui-core/ipcMobileNative';
 import type { ConnectionTestResult } from '@yino/ui-core/connectionTypes';
 import {
@@ -19,16 +20,11 @@ import {
   skipOnboarding,
   testConnection,
 } from '@yino/ui-core/connectionState';
-import type { SegmentedOption } from '@yino/ui-core/components/ui/controls';
-import { Button, Input, SegmentedControl } from '@yino/ui-core/components/ui/controls';
-import { Banner, FormField, Panel, Text } from '@yino/ui-core/components/ui/surfaces';
+import { Banner, Text } from '@yino/ui-core/components/ui/surfaces';
+import { registerBackHandler, triggerHaptic } from '../layout/nativeBridge';
+import { MobileQrScannerSheet } from './MobileQrScannerSheet';
 
-type ConnectTab = 'direct' | 'pair';
-
-const TAB_OPTIONS: readonly SegmentedOption<ConnectTab>[] = [
-  { value: 'pair', label: '扫码配对' },
-  { value: 'direct', label: '直连地址' },
-];
+type ConnectTab = 'pair' | 'direct';
 
 export interface MobileConnectPanelProps {
   /** 首次无档案独占引导模式（支持跳过）或工作台内新增档案模式（支持返回）。 */
@@ -42,7 +38,7 @@ export interface MobileConnectPanelProps {
 const errorMessage = (caught: unknown, fallback: string): string =>
   caught instanceof Error ? caught.message : fallback;
 
-/** 移动端远端主机建档卡片：支持局域网/域名直连测试与配对链接兑换。 */
+/** 移动端远端主机连接页面：原生安全区顶栏、扫码主卡与 Inset Grouped 无框表单。 */
 export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
   onboardingMode,
   onDone,
@@ -52,10 +48,12 @@ export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
   const [label, setLabel] = useState('');
   const [address, setAddress] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
 
+  const [manualPairOpen, setManualPairOpen] = useState(false);
   const [qrInput, setQrInput] = useState('');
   const [pairLabel, setPairLabel] = useState('');
   const [pairing, setPairing] = useState(false);
@@ -64,38 +62,60 @@ export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (onboardingMode || onCancel === undefined || scannerOpen) return undefined;
+    return registerBackHandler(() => {
+      onCancel();
+      return true;
+    });
+  }, [onCancel, onboardingMode, scannerOpen]);
+
   const canSaveDirect =
     testResult !== null &&
     testResult.conclusion === 'ok' &&
     testResult.wsConclusion === 'ok';
 
-  const handleTest = async (): Promise<void> => {
+  const handleTest = async (): Promise<ConnectionTestResult | null> => {
+    const trimmedAddress = address.trim();
+    if (trimmedAddress.length === 0) return null;
     setError(null);
     setNotice(null);
     setTesting(true);
     try {
       const result = await testConnection({
-        address,
+        address: trimmedAddress,
         apiKey: apiKey.trim().length > 0 ? apiKey : undefined,
       });
       setTestResult(result);
+      return result;
     } catch (caught: unknown) {
       setError(errorMessage(caught, '探测远端主机失败'));
+      return null;
     } finally {
       setTesting(false);
     }
   };
 
   const handleSaveDirect = async (): Promise<void> => {
+    const trimmedAddress = address.trim();
+    if (trimmedAddress.length === 0) return;
     setError(null);
     setNotice(null);
+
+    if (!canSaveDirect) {
+      const result = await handleTest();
+      if (result === null || result.conclusion !== 'ok' || result.wsConclusion !== 'ok') {
+        return;
+      }
+    }
+
     setSaving(true);
     try {
-      await saveProfile(label.trim(), address);
+      await saveProfile(label.trim(), trimmedAddress);
       if (onboardingMode) {
         await completeOnboarding();
       }
-      setNotice('已保存远端主机并完成连接准备。');
+      setNotice('已保存远端主机并完成连接。');
       onDone();
     } catch (caught: unknown) {
       setError(errorMessage(caught, '保存连接档案失败'));
@@ -111,9 +131,6 @@ export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
     setNotice(null);
     setPairing(true);
     try {
-      // 设备三事实与配对上报共用一份来源：名称取系统设备名（可覆盖），标签缺省时由型号
-      // 派生可读小标签，型号是硬件事实；三者互不回填。读取失败不阻断配对，主机端按
-      // 「未上报」处理，事后可从密钥列表的设备字段定位缺口。
       const facts = await mobileDeviceFacts().catch(() => null);
       await pairFromQr(
         payload,
@@ -125,12 +142,25 @@ export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
       if (onboardingMode) {
         await completeOnboarding();
       }
-      setNotice('配对兑换成功，已自动建立远端档案。');
+      setNotice('配对成功，已自动建立远端档案。');
       onDone();
     } catch (caught: unknown) {
       setError(errorMessage(caught, '兑换配对码失败'));
     } finally {
       setPairing(false);
+    }
+  };
+
+  const handlePastePairLink = async (): Promise<void> => {
+    try {
+      const text = await ipc.clipboardReadText();
+      if (text.trim().length > 0) {
+        triggerHaptic('selection');
+        setQrInput(text.trim());
+        setError(null);
+      }
+    } catch {
+      setError('无法读取剪贴板，请手动粘贴。');
     }
   };
 
@@ -146,50 +176,106 @@ export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
 
   return (
     <div
-      className="flex-1 min-h-0 overflow-y-auto scroll-visible"
+      className="flex-1 min-h-0 flex flex-col bg-sidebar overflow-clip"
       style={{
         paddingTop: 'var(--safe-top)',
-        paddingBottom: 'var(--effective-safe-bottom, var(--safe-bottom))',
         paddingLeft: 'var(--safe-left)',
         paddingRight: 'var(--safe-right)',
       }}
     >
-      <div className="min-h-full flex flex-col items-center justify-center px-4 py-6">
-        <div className="w-full max-w-md space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            {!onboardingMode && onCancel !== undefined ? (
-              <Button
-                variant="ghost"
-                size="md"
-                className="min-h-[44px]"
-                onClick={onCancel}
-              >
-                <ChevronLeftIcon size={16} />
-                返回工作台
-              </Button>
-            ) : (
-              <span className="inline-flex items-center gap-2.5">
-                <YinoLogo size={36} />
-                <span className="text-body font-semibold text-text-primary">连接 Yino</span>
-              </span>
-            )}
-          </div>
-
-          <Text tone="secondary" size="meta" className="block">
-            输入地址或扫码配对，随时连接你的电脑工作台。
-          </Text>
-
-          <SegmentedControl
-            label="连接方式"
-            options={TAB_OPTIONS}
-            value={tab}
-            onChange={(next) => {
-              setTab(next);
-              setError(null);
-              setNotice(null);
+      {/* 原生安全区顶栏 */}
+      <header className="shrink-0 h-[52px] px-3 flex items-center justify-between bg-sidebar">
+        {!onboardingMode && onCancel !== undefined ? (
+          <button
+            type="button"
+            aria-label="返回"
+            onClick={() => {
+              triggerHaptic('selection');
+              onCancel();
             }}
-            className="w-full"
-          />
+            className="w-11 h-11 -ml-1.5 inline-flex items-center justify-center rounded-full text-text-primary mobile-pressable"
+          >
+            <ChevronLeftIcon size={20} />
+          </button>
+        ) : (
+          <span className="w-11" aria-hidden="true" />
+        )}
+
+        <h1 className="text-body font-semibold text-text-primary truncate">
+          {onboardingMode ? '' : '添加主机'}
+        </h1>
+
+        {onboardingMode ? (
+          <button
+            type="button"
+            onClick={() => void handleSkip()}
+            className="h-11 px-2.5 inline-flex items-center justify-center text-row text-text-secondary mobile-pressable"
+          >
+            跳过
+          </button>
+        ) : (
+          <span className="w-11" aria-hidden="true" />
+        )}
+      </header>
+
+      <div
+        className="flex-1 min-h-0 overflow-y-auto scroll-visible px-4 pt-2"
+        style={{ paddingBottom: 'calc(var(--effective-safe-bottom, var(--safe-bottom)) + 24px)' }}
+      >
+        <div className="mx-auto w-full max-w-md space-y-4">
+          {onboardingMode && (
+            <div className="flex flex-col items-center text-center pt-4 pb-2 space-y-3">
+              <div className="w-14 h-14 rounded-[16px] bg-surface shadow-card hairline border-border-hairline flex items-center justify-center">
+                <YinoLogo size={34} />
+              </div>
+              <div className="space-y-1">
+                <div className="text-[20px] leading-[28px] font-semibold text-text-primary">
+                  连接你的 Yino
+                </div>
+                <Text tone="secondary" size="meta" className="block">
+                  扫码或直连，随时在手机上使用 Yino
+                </Text>
+              </div>
+            </div>
+          )}
+
+          {/* 原生两段式胶囊切换器 */}
+          <div
+            role="tablist"
+            aria-label="连接方式"
+            className="p-1 rounded-[12px] bg-surface-sunken hairline border-border-hairline grid grid-cols-2 gap-1"
+          >
+            {(
+              [
+                { value: 'pair', label: '扫码配对' },
+                { value: 'direct', label: '直连地址' },
+              ] as const
+            ).map((option) => {
+              const selected = tab === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => {
+                    if (selected) return;
+                    triggerHaptic('selection');
+                    setTab(option.value);
+                    setError(null);
+                    setNotice(null);
+                  }}
+                  className={`h-[38px] rounded-[9px] text-row transition-[transform,opacity] duration-150 mobile-pressable ${
+                    selected
+                      ? 'bg-surface shadow-card font-semibold text-text-primary'
+                      : 'text-text-secondary font-medium'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
 
           {error !== null && (
             <Banner tone="danger" icon={<AlertCircleIcon size={14} />} title={error} />
@@ -199,154 +285,263 @@ export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
             <Banner tone="success" icon={<CheckIcon size={14} />} title={notice} />
           )}
 
-          <Panel clip className="p-4 space-y-3">
-            {tab === 'direct' ? (
-              <>
-                <FormField label="档案名称（可选）">
-                  <Input
-                    value={label}
-                    onChange={(event) => setLabel(event.target.value)}
-                    placeholder="例如：家里主机"
-                    className="min-h-[44px]"
-                  />
-                </FormField>
+          {tab === 'pair' ? (
+            <div className="space-y-3">
+              {/* 主扫码视觉卡片 */}
+              <div className="rounded-[20px] bg-surface hairline border-border-hairline px-5 py-6 flex flex-col items-center text-center">
+                <div className="w-14 h-14 rounded-[16px] bg-surface-sunken flex items-center justify-center text-text-primary">
+                  <QrScanIcon size={26} />
+                </div>
+                <div className="mt-4 space-y-1.5">
+                  <div className="text-body font-semibold text-text-primary">
+                    扫描电脑端配对码
+                  </div>
+                  <Text tone="secondary" size="meta" className="block">
+                    电脑端打开「设置 › 连接」，生成配对二维码后扫一扫即可完成连接
+                  </Text>
+                </div>
+                <button
+                  type="button"
+                  disabled={pairing}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    if (isMobileNativeHost()) {
+                      void mobileScanQrCode()
+                        .then((raw) => {
+                          if (raw !== null && raw.trim().length > 0) {
+                            setTab('pair');
+                            setQrInput(raw);
+                            void handleRedeemPair(raw);
+                          }
+                        })
+                        .catch(() => setScannerOpen(true));
+                      return;
+                    }
+                    setScannerOpen(true);
+                  }}
+                  className="mt-5 w-full h-[48px] rounded-[14px] bg-primary text-primary-foreground text-body font-medium inline-flex items-center justify-center gap-2 mobile-pressable disabled:opacity-50"
+                >
+                  <QrScanIcon size={16} />
+                  <span>{pairing ? '正在配对连接…' : '立即扫码配对'}</span>
+                </button>
+              </div>
 
-                <FormField label="网关地址">
-                  <Input
-                    icon={<ServerLinkIcon size={14} />}
+              {/* 次级折叠卡片：配对链接导入 */}
+              <div className="rounded-[16px] bg-surface hairline border-border-hairline overflow-clip">
+                <button
+                  type="button"
+                  aria-expanded={manualPairOpen}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setManualPairOpen((prev) => !prev);
+                  }}
+                  className="w-full min-h-[52px] px-4 flex items-center justify-between gap-2 text-left mobile-pressable"
+                >
+                  <span className="text-row font-medium text-text-primary">
+                    使用配对链接导入
+                  </span>
+                  <ChevronRightIcon
+                    size={16}
+                    className={`shrink-0 text-text-tertiary transition-transform duration-150 ${
+                      manualPairOpen ? 'rotate-90' : ''
+                    }`}
+                  />
+                </button>
+
+                {manualPairOpen && (
+                  <div className="hairline-t border-border-hairline divide-hairline divide-border-hairline">
+                    <div className="px-4 py-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="mobile-pair-link-input"
+                          className="text-meta font-medium text-text-secondary"
+                        >
+                          配对链接
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => void handlePastePairLink()}
+                          className="h-7 px-2.5 rounded-full bg-surface-sunken hairline border-border-hairline text-micro font-medium text-text-primary mobile-pressable"
+                        >
+                          粘贴
+                        </button>
+                      </div>
+                      <input
+                        id="mobile-pair-link-input"
+                        type="text"
+                        value={qrInput}
+                        onChange={(event) => setQrInput(event.target.value)}
+                        placeholder="yino://pair/v1?payload=..."
+                        className="w-full bg-transparent border-0 outline-none text-row text-text-primary placeholder:text-text-placeholder"
+                      />
+                    </div>
+
+                    <div className="px-4 py-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="mobile-pair-label-input"
+                          className="text-meta font-medium text-text-secondary"
+                        >
+                          档案名称
+                        </label>
+                        <span className="text-micro text-text-tertiary">可选</span>
+                      </div>
+                      <input
+                        id="mobile-pair-label-input"
+                        type="text"
+                        value={pairLabel}
+                        onChange={(event) => setPairLabel(event.target.value)}
+                        placeholder="留空则使用主机名称"
+                        className="w-full bg-transparent border-0 outline-none text-row text-text-primary placeholder:text-text-placeholder"
+                      />
+                    </div>
+
+                    <div className="p-3.5">
+                      <button
+                        type="button"
+                        disabled={pairing || qrInput.trim().length === 0}
+                        onClick={() => void handleRedeemPair()}
+                        className="w-full h-[46px] rounded-[12px] bg-surface-sunken hairline border-border-hairline text-row font-medium text-text-primary mobile-pressable disabled:opacity-45"
+                      >
+                        {pairing ? '正在兑换并连接…' : '兑换配对码并连接'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {/* 原生 Inset Grouped 无框表单卡 */}
+              <div className="rounded-[16px] bg-surface hairline border-border-hairline divide-hairline divide-border-hairline overflow-clip">
+                <div className="px-4 py-3 space-y-1.5">
+                  <label
+                    htmlFor="mobile-direct-address"
+                    className="flex items-center gap-1.5 text-meta font-medium text-text-secondary"
+                  >
+                    <ServerLinkIcon size={13} className="text-text-tertiary" />
+                    <span>网关地址</span>
+                  </label>
+                  <input
+                    id="mobile-direct-address"
+                    type="text"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     value={address}
                     onChange={(event) => {
                       setAddress(event.target.value);
                       setTestResult(null);
                     }}
-                    placeholder="http://192.168.x.x:3143 或 https://yino.example.com"
-                    className="min-h-[44px]"
+                    placeholder="http://192.168.x.x:3143"
+                    className="w-full bg-transparent border-0 outline-none text-row text-text-primary placeholder:text-text-placeholder"
                   />
-                </FormField>
+                </div>
 
-                <FormField label="访问密钥">
-                  <Input
-                    type="password"
-                    icon={<KeyIcon size={14} />}
+                <div className="px-4 py-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="mobile-direct-key"
+                      className="flex items-center gap-1.5 text-meta font-medium text-text-secondary"
+                    >
+                      <KeyIcon size={13} className="text-text-tertiary" />
+                      <span>访问密钥</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((prev) => !prev)}
+                      className="h-6 px-2 text-micro text-text-secondary mobile-pressable"
+                    >
+                      {showKey ? '隐藏' : '显示'}
+                    </button>
+                  </div>
+                  <input
+                    id="mobile-direct-key"
+                    type={showKey ? 'text' : 'password'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     value={apiKey}
                     onChange={(event) => {
                       setApiKey(event.target.value);
                       setTestResult(null);
                     }}
-                    placeholder="输入普通设备 Key 或网关访问密钥"
-                    className="min-h-[44px]"
+                    placeholder="设备 Key 或网关访问密钥"
+                    className="w-full bg-transparent border-0 outline-none text-row text-text-primary placeholder:text-text-placeholder"
                   />
-                </FormField>
+                </div>
 
-                {testResult !== null && (
-                  <div className="space-y-2 pt-1">
-                    <Banner
-                      tone={canSaveDirect ? 'success' : 'danger'}
-                      icon={canSaveDirect ? <CheckIcon size={14} /> : <AlertCircleIcon size={14} />}
-                      title={canSaveDirect ? 'HTTP 与事件流均已连通' : testResult.message}
-                      details={
-                        canSaveDirect
-                          ? [
-                              `延迟：${testResult.latencyMs ?? 0} 毫秒`,
-                              `事件流：${testResult.wsMessage}`,
-                            ]
-                          : [testResult.wsMessage]
-                      }
-                    />
+                <div className="px-4 py-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="mobile-direct-label"
+                      className="text-meta font-medium text-text-secondary"
+                    >
+                      档案名称
+                    </label>
+                    <span className="text-micro text-text-tertiary">可选</span>
                   </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <Button
-                    variant="outline"
-                    size="md"
-                    disabled={testing || address.trim().length === 0}
-                    onClick={() => void handleTest()}
-                    className="min-h-[44px] flex-1"
-                  >
-                    {testing ? '正在探测' : '测试连接'}
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="md"
-                    disabled={saving || !canSaveDirect}
-                    onClick={() => void handleSaveDirect()}
-                    className="min-h-[44px] flex-1"
-                  >
-                    {saving ? '正在保存' : '保存并连接'}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    disabled={pairing}
-                    onClick={() => {
-                      if (isMobileNativeHost()) {
-                        void mobileScanQrCode()
-                          .then((raw) => {
-                            if (raw !== null && raw.trim().length > 0) {
-                              setTab('pair');
-                              setQrInput(raw);
-                              void handleRedeemPair(raw);
-                            }
-                          })
-                          .catch(() => setScannerOpen(true));
-                        return;
-                      }
-                      setScannerOpen(true);
-                    }}
-                    className="min-h-[48px] w-full mobile-pressable"
-                  >
-                    <QrScanIcon size={15} />
-                    摄像头扫码配对
-                  </Button>
-                  <Text tone="tertiary" size="xs" className="block">
-                    打开电脑端「设置 · 连接 · 生成配对二维码」扫一扫即可完成连接。
-                  </Text>
-                </div>
-
-                <div className="flex items-center gap-2 py-0.5">
-                  <span className="h-px flex-1 bg-border-hairline" aria-hidden="true" />
-                  <Text tone="tertiary" size="micro">
-                    或粘贴配对链接
-                  </Text>
-                  <span className="h-px flex-1 bg-border-hairline" aria-hidden="true" />
-                </div>
-
-                <FormField label="配对链接或载荷">
-                  <Input
-                    value={qrInput}
-                    onChange={(event) => setQrInput(event.target.value)}
-                    placeholder="粘贴 yino://pair/v1?payload=... 内容"
-                    className="min-h-[44px]"
+                  <input
+                    id="mobile-direct-label"
+                    type="text"
+                    value={label}
+                    onChange={(event) => setLabel(event.target.value)}
+                    placeholder="例如：家里主机"
+                    className="w-full bg-transparent border-0 outline-none text-row text-text-primary placeholder:text-text-placeholder"
                   />
-                </FormField>
+                </div>
+              </div>
 
-                <FormField label="档案名称（可选）">
-                  <Input
-                    value={pairLabel}
-                    onChange={(event) => setPairLabel(event.target.value)}
-                    placeholder="留空则使用主机名称"
-                    className="min-h-[44px]"
-                  />
-                </FormField>
+              <Text tone="tertiary" size="xs" className="block px-1">
+                支持局域网地址或公网 HTTPS 域名，凭据仅保存在本机。
+              </Text>
 
-                <Button
-                  variant="outline"
-                  size="md"
-                  disabled={pairing || qrInput.trim().length === 0}
-                  onClick={() => void handleRedeemPair()}
-                  className="min-h-[48px] w-full mobile-pressable"
+              {testResult !== null && (
+                <div
+                  className={`rounded-[14px] px-3.5 py-2.5 flex items-start gap-2.5 ${
+                    canSaveDirect
+                      ? 'bg-ok-soft text-ok-ink'
+                      : 'bg-danger-soft text-danger'
+                  }`}
                 >
-                  {pairing ? '正在兑换并探测' : '兑换配对码并建档'}
-                </Button>
-              </>
-            )}
-          </Panel>
+                  <span className="shrink-0 mt-0.5">
+                    {canSaveDirect ? (
+                      <CheckIcon size={15} />
+                    ) : (
+                      <AlertCircleIcon size={15} />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="text-row font-medium tabular-nums">
+                      {canSaveDirect
+                        ? `已连通 · 延迟 ${testResult.latencyMs ?? 0} 毫秒`
+                        : testResult.message}
+                    </div>
+                    <div className="text-xs opacity-90">{testResult.wsMessage}</div>
+                  </div>
+                </div>
+              )}
+
+              {/* 一步式原生底部动作区 */}
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={saving || testing || address.trim().length === 0}
+                  onClick={() => void handleSaveDirect()}
+                  className="w-full h-[48px] rounded-[14px] bg-primary text-primary-foreground text-body font-medium inline-flex items-center justify-center mobile-pressable disabled:opacity-45"
+                >
+                  {saving ? '正在保存…' : testing ? '正在验证连接…' : '保存并连接'}
+                </button>
+                <button
+                  type="button"
+                  disabled={testing || saving || address.trim().length === 0}
+                  onClick={() => void handleTest()}
+                  className="w-full h-[44px] rounded-[14px] bg-surface hairline border-border-hairline text-row font-medium text-text-primary inline-flex items-center justify-center mobile-pressable disabled:opacity-45"
+                >
+                  {testing ? '正在检测…' : '仅测试连接'}
+                </button>
+              </div>
+            </div>
+          )}
 
           <MobileQrScannerSheet
             open={scannerOpen}
@@ -354,22 +549,10 @@ export const MobileConnectPanel: React.FC<MobileConnectPanelProps> = ({
             onDetected={(raw) => {
               setTab('pair');
               setQrInput(raw);
+              setManualPairOpen(true);
               void handleRedeemPair(raw);
             }}
           />
-
-          {onboardingMode && (
-            <div className="text-center pt-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="min-h-[44px]"
-                onClick={() => void handleSkip()}
-              >
-                暂不连接，先进入工作台
-              </Button>
-            </div>
-          )}
         </div>
       </div>
     </div>

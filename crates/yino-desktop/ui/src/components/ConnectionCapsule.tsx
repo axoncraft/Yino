@@ -161,42 +161,39 @@ export const ConnectionCapsule: React.FC<ConnectionCapsuleProps> = ({
             aria-expanded={open}
             aria-label={`连接：${announcement}`}
             title={announcement}
-            className={`${ROW_STATE} w-full h-8 text-left select-none hover:bg-hover active:bg-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus`}
+            className={`${ROW_STATE} w-full min-h-[34px] px-1.5 py-1 rounded-[8px] text-left select-none hover:bg-hover active:bg-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus`}
           >
-            {/*
-              图标列承载「连接」这一语义本身：图形说明这一行是什么，颜色说明它此刻好不好。
-              两者不拆成两枚元素，因此底栏这一行只有一枚状态标记，且它在行首。
-            */}
             <span
               className={`${ROW_ICON_COLUMN} ${healthInk} ${healthSpinning ? 'state-spinner' : ''}`}
             >
               {healthSpinning ? <SpinnerIcon size={14} /> : <ServerLinkIcon size={14} />}
             </span>
-            {/*
-              一行读作一句话：档案名 · MCP 台数 · 技能条数 · 延迟读数，条目之间用同一个圆点
-              分隔，末尾留给展开箭头。读数只给原生提示，不加第二层按钮：整行只有一个动作。
-            */}
-            <span className="flex-1 min-w-0 flex items-center gap-1.5">
-              <Text size="body" truncate className="min-w-0 leading-5">
-                {label}
-              </Text>
-              {auxReadouts.map((item) => (
-                <React.Fragment key={item.kind}>
-                  <ReadoutSeparator />
-                  <Text
-                    size="micro"
-                    tone={item.tone === 'critical' ? 'danger' : 'tertiary'}
-                    title={item.title}
-                    className="shrink-0 tabular-nums"
-                  >
-                    {item.text}
-                  </Text>
-                </React.Fragment>
-              ))}
-              <ReadoutSeparator />
-              <Text size="micro" tone="tertiary" className="shrink-0 tabular-nums">
-                {readout}
-              </Text>
+            <span className="flex-1 min-w-0 flex flex-col justify-center leading-tight">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <Text size="row" strong truncate className="min-w-0 leading-4">
+                  {label}
+                </Text>
+                <Text size="2xs" tone="tertiary" className="shrink-0 tabular-nums leading-4">
+                  {readout}
+                </Text>
+              </span>
+              {auxReadouts.length > 0 && (
+                <span className="flex items-center gap-1 min-w-0 mt-0.5">
+                  {auxReadouts.map((item, idx) => (
+                    <React.Fragment key={item.kind}>
+                      {idx > 0 && <ReadoutSeparator />}
+                      <Text
+                        size="2xs"
+                        tone={item.tone === 'critical' ? 'danger' : 'tertiary'}
+                        title={item.title}
+                        className="shrink-0 tabular-nums leading-3"
+                      >
+                        {item.text}
+                      </Text>
+                    </React.Fragment>
+                  ))}
+                </span>
+              )}
             </span>
             <ChevronDownIcon
               size={12}

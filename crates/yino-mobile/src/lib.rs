@@ -41,7 +41,9 @@ use commands::automation::{
     cron_config, cron_create, cron_history, cron_list, cron_pause, cron_remove, cron_resume,
     cron_run, cron_sessions, cron_update,
 };
-use commands::clipboard::{clipboard_read_text, clipboard_write_text};
+use commands::clipboard::{
+    clipboard_inspect_summary, clipboard_read_text, clipboard_stage_image, clipboard_write_text,
+};
 use commands::connection::{
     connection_complete_onboarding, connection_delete_profile, connection_pair_from_qr,
     connection_rename_profile, connection_retry_probe, connection_save_profile,
@@ -82,6 +84,7 @@ use commands::native_ui::{
     mobile_set_keep_screen_on, mobile_share_file, mobile_share_text, mobile_show_action_sheet,
     mobile_show_confirm_dialog, mobile_show_input_dialog, mobile_show_snackbar, mobile_show_toast,
 };
+use commands::preferences::desktop_set_presentation_mode;
 use commands::preferences::{
     desktop_preferences, desktop_remember_view, desktop_set_composer_model,
     desktop_set_composer_reasoning_effort, desktop_set_notifications,
@@ -201,6 +204,7 @@ pub fn run() {
             open_external_url,
             desktop_preferences,
             desktop_set_theme,
+            desktop_set_presentation_mode,
             desktop_set_notifications,
             desktop_set_sidebar_collapsed,
             desktop_set_composer_model,
@@ -345,6 +349,8 @@ pub fn run() {
             mobile_device_capabilities,
             clipboard_read_text,
             clipboard_write_text,
+            clipboard_inspect_summary,
+            clipboard_stage_image,
             check_update,
             update_download,
             update_cancel,

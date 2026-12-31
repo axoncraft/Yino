@@ -272,6 +272,7 @@ jobs:
           Copy-Item "target/${{ matrix.target }}/release/yino.exe" "dist/$name/"
           New-Item -Force "dist/$name/launcher" -Type Directory | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/yino-launcher.exe" "dist/$name/launcher/"
+          Copy-Item "target/${{ matrix.target }}/release/yino-desktop-launcher.exe" "dist/$name/launcher/"
           Copy-Item "README.md" "dist/$name/" -ErrorAction SilentlyContinue
           New-Item -Force "dist/$name/docs/skills" -Type Directory | Out-Null
           Copy-Item "docs/skills/operate-yino" "dist/$name/docs/skills/" -Recurse -Force
@@ -670,6 +671,7 @@ jobs:
           $binaryPath = "target\x86_64-pc-windows-msvc\release\yino.exe"
           $desktopBinaryPath = "target\x86_64-pc-windows-msvc\release\yino-desktop.exe"
           $launcherPath = "target\x86_64-pc-windows-msvc\release\yino-launcher.exe"
+          $desktopLauncherPath = "target\x86_64-pc-windows-msvc\release\yino-desktop-launcher.exe"
           $manifestPath = "dist\current.json"
           @{ versionId = $version } | ConvertTo-Json -Compress | Set-Content -NoNewline $manifestPath
           $msiPath = "dist/yino-$version-x86_64-pc-windows-msvc.msi"
@@ -681,6 +683,7 @@ jobs:
             -d "BinaryPath=$binaryPath" `
             -d "DesktopBinaryPath=$desktopBinaryPath" `
             -d "LauncherPath=$launcherPath" `
+            -d "DesktopLauncherPath=$desktopLauncherPath" `
             -d "CurrentManifestPath=$manifestPath" `
             -d "IconPath=crates\yino-desktop\icons\icon.ico" `
             -o $msiPath

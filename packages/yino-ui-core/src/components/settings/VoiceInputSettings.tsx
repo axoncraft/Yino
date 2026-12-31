@@ -27,11 +27,14 @@ export interface VoiceInputSettingsProps {
   refreshKey?: number;
   /** 窄屏：收起说明文字，标签与控件上下堆叠，控件占满整行。 */
   compact?: boolean;
+  /** 嵌入到外部统一分组卡片内时省略自身 Panel 外壳。 */
+  embedded?: boolean;
 }
 
 export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
   refreshKey = 0,
   compact = false,
+  embedded = false,
 }) => {
   const [devices, setDevices] = useState<InputDevice[]>([
     { id: SYSTEM_DEFAULT_DEVICE, label: '系统默认麦克风' },
@@ -103,12 +106,12 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
     label: device.label,
   }));
 
-  return (
-    <Panel className="px-3.5 py-3">
-      <div className={compact ? 'flex flex-col gap-2.5' : 'flex items-start justify-between gap-4'}>
+  const content = (
+    <>
+      <div className={compact ? 'flex items-center justify-between gap-2' : 'flex items-start justify-between gap-4'}>
         <div className="min-w-0 space-y-0.5">
           <div className="flex items-center gap-2">
-            <Text size="sm" strong className="whitespace-nowrap">
+            <Text size="sm" strong={!compact} className="whitespace-nowrap">
               输入设备
             </Text>
             <Chip tone={runtime === null ? 'neutral' : runtime.available ? 'ok' : 'danger'}>
@@ -126,9 +129,10 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
             </Text>
           )}
         </div>
-        <div className={compact ? 'flex items-center gap-2' : 'flex shrink-0 items-center gap-2'}>
+        <div className={compact ? 'flex shrink-0 items-center gap-1' : 'flex shrink-0 items-center gap-2'}>
           <Select
             label="输入设备"
+            variant={compact ? 'inline' : 'box'}
             value={deviceId}
             options={options}
             onChange={(next) => {
@@ -136,7 +140,7 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
               setSelectedDeviceId(next);
               setDeviceId(next);
             }}
-            className={compact ? 'flex-1 min-w-0' : 'w-[220px]'}
+            className={compact ? 'max-w-[160px]' : 'w-[220px]'}
           />
           <IconButton
             label={previewing ? '停止试听' : '试听麦克风'}
@@ -161,6 +165,12 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
           </Text>
         </div>
       )}
-    </Panel>
+    </>
   );
+
+  if (embedded) {
+    return <div className="px-3.5 py-2.5 min-h-[52px]">{content}</div>;
+  }
+
+  return <Panel className="px-3.5 py-3">{content}</Panel>;
 };

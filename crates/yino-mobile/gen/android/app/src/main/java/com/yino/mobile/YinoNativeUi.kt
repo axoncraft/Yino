@@ -52,6 +52,7 @@ object YinoNativeUi {
     val navMode: String,
     val rootWidth: Float,
     val rootHeight: Float,
+    val cornerRadius: Float = 0f,
   ) {
     fun toJsonObject(
       seq: Long? = null,
@@ -69,6 +70,7 @@ object YinoNativeUi {
         put("navMode", navMode)
         put("rootWidth", rootWidth.toDouble())
         put("rootHeight", rootHeight.toDouble())
+        put("cornerRadius", cornerRadius.toDouble())
         if (seq != null) {
           put("seq", seq)
         }
@@ -407,6 +409,16 @@ object YinoNativeUi {
       if (clip.itemCount <= 0) return@runOnMainThread ""
       clip.getItemAt(0).coerceToText(context)?.toString() ?: ""
     }
+  }
+
+  @JvmStatic
+  fun inspectClipboardSummaryJson(context: Context): String {
+    return YinoClipboard.inspectClipboardSummaryJson(context)
+  }
+
+  @JvmStatic
+  fun stageClipboardImageJson(context: Context): String {
+    return YinoClipboard.stageClipboardImageJson(context)
   }
 
   const val LOCATION_PERMISSION_REQ_CODE = 4203

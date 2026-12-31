@@ -199,8 +199,46 @@ html[data-layout-class='compact'] .mobile-stage {
   opacity: 0;
 }
 
-.mobile-drawer-panel {
-  transition: transform 240ms var(--ease-spring-smooth);
+.mobile-drawer-layer {
+  opacity: 0;
+  transform: translate3d(-28px, 0, 0);
+  transition:
+    transform 240ms var(--ease-spring-smooth),
+    opacity 200ms var(--ease-standard);
+}
+
+.mobile-drawer-layer[data-open='true'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+/* 豆包式推右缩放主舞台：打开抽屉时按机型物理圆角裁切并向右推移缩放，仅激活态开启 will-change。 */
+.mobile-stage-shell {
+  z-index: 20;
+  transform-origin: left center;
+  transition: transform 260ms var(--ease-spring-smooth);
+}
+
+.mobile-stage-shell[data-drawer-open='true'] {
+  will-change: transform;
+  transform: translate3d(min(82vw, 312px), 0, 0) scale(0.92);
+  border-radius: var(--device-corner-radius, 28px);
+  overflow: hidden;
+  box-shadow: var(--elevation-prominent);
+}
+
+.mobile-stage-shell[data-drawer-dragging='true'] {
+  will-change: transform;
+  border-radius: var(--device-corner-radius, 28px);
+  overflow: hidden;
+  box-shadow: var(--elevation-prominent);
+}
+
+/* 移动端原生分组卡片表面：清爽发丝描边，无桌面模糊投影。 */
+.mobile-shell .surface-precision-panel {
+  background-color: var(--color-surface);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--color-border-hairline);
 }
 
 .mobile-sheet-panel {
@@ -418,6 +456,10 @@ html[data-theme='obsidian'] .call-glow {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .mobile-stage-shell,
+  .mobile-drawer-layer {
+    transition: none;
+  }
   .mobile-island-in,
   .mobile-island-timer,
   .call-glow,

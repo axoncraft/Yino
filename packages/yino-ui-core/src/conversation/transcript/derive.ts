@@ -6,6 +6,7 @@
  */
 
 import { formatDurationMillisCompact } from '../format';
+import { everydayFriendlyToolAction, isEverydayHousekeepingTool } from '../everydayProcess';
 import { mergeStructuredInput } from '../references';
 import { LOCAL_STEER_PREFIX, type AttachmentRef, type ConversationState, type JobRow, type TurnState } from './state';
 
@@ -173,10 +174,68 @@ export function workingStatusPrimary(
   loading = false,
   turnNumber = 0,
   includeRoute = true,
+  everyday = false,
 ): string {
   if (loading) return '正在加载会话…';
+  if (everyday) return everydayTurnPhase(turn);
   const phase = turnPhase(turn, includeRoute);
   return turnNumber > 0 ? `第 ${turnNumber} 轮 · ${phase}` : phase;
+}
+
+/** 日常办公模式下的工作状态文案：不含轮次前缀、供应商路由、工具序号与「首字节」。 */
+function everydayTurnPhase(turn: TurnState | null): string {
+  if (turn === null) return '正在准备…';
+  if (turn.status === 'queued') return '排队等待中…';
+  let runningTool: Extract<TurnState['cells'][number], { role: 'tool' }> | null = null;
+  let reasoning = false;
+  let streaming = false;
+  for (const cell of turn.cells) {
+    if (cell.role === 'tool') {
+      if (runningTool === null && TOOL_IN_FLIGHT.has(cell.status)) runningTool = cell;
+      continue;
+    }
+    if (cell.role === 'reasoning') {
+      if (!cell.done) reasoning = true;
+      continue;
+    }
+    if (cell.role === 'assistant' && cell.streaming) streaming = true;
+  }
+  if (runningTool !== null) {
+    if (isEverydayHousekeepingTool(runningTool.toolKind, runningTool.toolName)) {
+      return '正在整理思路…';
+    }
+    const label = everydayFriendlyToolAction(
+      runningTool.toolKind,
+      runningTool.toolName,
+      runningTool.intent,
+      runningTool.arguments,
+    );
+    return `正在${label.replace(/了(?=\s|$)/, '')}…`;
+  }
+  if (reasoning) return '正在思考…';
+  const activity = turn.activityPhase;
+  if (activity !== null && activity.trim().length > 0) {
+    if (!streaming) {
+      if (
+        (activity === '已连接' || activity === '正在连接') &&
+        turn.providerFrameAtMs !== null &&
+        turn.startedAtMs !== null &&
+        turn.elapsedMs !== null
+      ) {
+        const silentMs = turn.startedAtMs + turn.elapsedMs - turn.providerFrameAtMs;
+        if (silentMs >= PROVIDER_STALL_MS) {
+          return '响应较慢…';
+        }
+      }
+    }
+    if (activity.includes('重试') || activity.includes('切换渠道')) return '正在重连处理…';
+    if (streaming) return '正在回复…';
+  }
+  if (streaming) return '正在回复…';
+  if (turn.elapsedMs !== null && turn.elapsedMs >= WAIT_HINT_MS) {
+    return '正在等待响应…';
+  }
+  return '正在准备…';
 }
 
 /** 一个阶段事实都没有时的中性句：这一段里做的是本轮准备，一个请求都还没发出。 */
@@ -308,9 +367,10 @@ export function workingLineOf(
   loading: boolean,
   turnNumber = 0,
   includeRoute = true,
+  everyday = false,
 ): WorkingLine {
   return {
-    primary: workingStatusPrimary(turn, loading, turnNumber, includeRoute),
+    primary: workingStatusPrimary(turn, loading, turnNumber, includeRoute, everyday),
     elapsedMs: turn?.elapsedMs ?? null,
     queued,
     interruptible: !loading,

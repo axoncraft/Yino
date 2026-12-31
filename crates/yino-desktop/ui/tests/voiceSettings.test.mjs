@@ -407,7 +407,9 @@ test('VoiceRecognitionSettings 默认折叠且标题为「语音识别设置」'
     );
 
     assert.ok(html.includes('语音识别设置'));
-    assert.ok(html.includes('已自动识别项目术语，可按需微调'));
+    if (!compact) {
+      assert.ok(html.includes('已自动识别项目术语，可按需微调'));
+    }
     assert.ok(html.includes('aria-expanded="false"'));
     assert.ok(html.includes('展开'));
     assert.equal(html.includes('识别优化'), false);
@@ -437,14 +439,16 @@ test('VoiceRecognitionSettings 展开后文案口语化、设置项缩进分层�
     assert.ok(html.includes('语音识别设置'));
     assert.ok(html.includes('aria-expanded="true"'));
     assert.ok(html.includes('收起'));
-    assert.ok(html.includes('border-l-2 border-border'));
-    assert.ok(html.includes(compact ? 'ml-1 pl-3' : 'ml-2 pl-4'));
+    if (!compact) {
+      assert.ok(html.includes('border-l-2 border-border'));
+      assert.ok(html.includes('ml-2 pl-4'));
+      assert.ok(html.includes('自动修正同音字和错别字'));
+      assert.ok(html.includes('嘈杂环境建议开启，日常默认已够用'));
+      assert.ok(html.includes('停顿超过此时长自动断句，默认 1100 ms'));
+    }
     assert.ok(html.includes('智能纠错'));
-    assert.ok(html.includes('自动修正同音字和错别字'));
     assert.ok(html.includes('深度降噪'));
-    assert.ok(html.includes('嘈杂环境建议开启，日常默认已够用'));
     assert.ok(html.includes('停顿断句（ms）'));
-    assert.ok(html.includes('停顿超过此时长自动断句，默认 1100 ms'));
     assert.ok(html.includes('自定义热词'));
     assert.ok(html.includes('逗号、顿号或换行分隔，最多 200 个'));
 

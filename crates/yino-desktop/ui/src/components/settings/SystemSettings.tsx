@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Switch } from '@yino/ui-core/components/ui/controls';
+import { Button, SegmentedControl, Switch } from '@yino/ui-core/components/ui/controls';
 import { Banner, Panel, Text, ToggleField } from '@yino/ui-core/components/ui/surfaces';
 import { ThemeCardPicker } from '@yino/ui-core/components/settings/ThemeCardPicker';
 import * as ipc from '@yino/ui-core/ipc';
+import {
+  hydrateGlobalPresentationMode,
+  useGlobalPresentationMode,
+} from '@yino/ui-core/presentationMode';
 import { applyTheme } from '@yino/ui-core/theme';
 import { AlertCircleIcon } from '@yino/ui-core/icons';
 import type {
   IslandCapability,
   IslandPreferences,
+  PresentationMode,
   QuickShortcutPreset,
   ThemeId,
 } from '@yino/ui-core/types';
@@ -32,6 +37,7 @@ export const SystemSettings: React.FC = () => {
   /** 快捷键速查弹窗是否打开。 */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeId | null>(null);
+  const { mode: presentationMode, setMode: setPresentationMode } = useGlobalPresentationMode();
   const [island, setIsland] = useState<IslandPreferences | null>(null);
   const [islandCapability, setIslandCapability] = useState<IslandCapability | null>(null);
   const [autostart, setAutostart] = useState<ipc.AutostartStatus | null>(null);
@@ -47,6 +53,7 @@ export const SystemSettings: React.FC = () => {
         if (cancelled) return;
         setNotifications(value.notificationsEnabled);
         setTheme(value.theme);
+        hydrateGlobalPresentationMode(value.presentationMode);
         if (value.island !== undefined) setIsland(value.island);
         if (value.islandCapability !== undefined) setIslandCapability(value.islandCapability);
       })
@@ -188,6 +195,33 @@ export const SystemSettings: React.FC = () => {
               </Text>
             </div>
             <ThemeCardPicker value={theme} onChange={(next) => void chooseTheme(next)} />
+          </div>
+        </div>
+
+        <div className="px-3.5 py-3 hairline-b border-border-hairline">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0 space-y-0.5">
+              <Text size="sm">使用模式</Text>
+              <Text tone="secondary" size="xs" className="block">
+                {presentationMode === 'everyday'
+                  ? '聚焦对话与结果，隐藏开发日志、路径与技术指标'
+                  : '展示完整工具调用、思考过程、文件路径与运行指标'}
+              </Text>
+            </div>
+            <SegmentedControl<PresentationMode>
+              label="使用模式"
+              value={presentationMode}
+              onChange={(next) => {
+                setError(null);
+                void setPresentationMode(next).catch((failure: unknown) => {
+                  setError(failure instanceof Error ? failure.message : '保存使用模式失败');
+                });
+              }}
+              options={[
+                { value: 'everyday', label: '日常办公' },
+                { value: 'engineering', label: '软件工程' },
+              ]}
+            />
           </div>
         </div>
 

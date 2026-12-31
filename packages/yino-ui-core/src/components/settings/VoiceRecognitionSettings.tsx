@@ -33,6 +33,8 @@ export interface VoiceRecognitionSettingsProps {
   busy?: boolean;
   /** 窄屏单列紧凑布局。 */
   compact?: boolean;
+  /** 嵌入统一分组卡片内时省略 Panel 外壳。 */
+  embedded?: boolean;
   /** 是否默认展开（默认折叠）。 */
   defaultOpen?: boolean;
   /** 原子写回局部语音配置。 */
@@ -51,6 +53,7 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
   hotWords,
   busy = false,
   compact = false,
+  embedded = false,
   defaultOpen = false,
   onSavePatch,
 }) => {
@@ -75,8 +78,8 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
     issueParts.push(`最多 ${MAX_HOT_WORDS} 个，末尾 ${analysis.overflowCount} 个不保存`);
   }
 
-  return (
-    <Panel clip>
+  const body = (
+    <>
       <button
         type="button"
         aria-expanded={open}
@@ -85,12 +88,14 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
         className={`group w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left cursor-pointer ${INTERACTIVE_ROW} focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px]`}
       >
         <span className="min-w-0 space-y-0.5 block">
-          <Text size="sm" strong className="block">
+          <Text size="sm" strong={!compact} className="block">
             语音识别设置
           </Text>
-          <Text size="xs" tone="secondary" className="block">
-            已自动识别项目术语，可按需微调
-          </Text>
+          {!compact && (
+            <Text size="xs" tone="secondary" className="block">
+              已自动识别项目术语，可按需微调
+            </Text>
+          )}
         </span>
         <span className="shrink-0 inline-flex items-center gap-1 text-xs text-text-tertiary transition-colors duration-100 group-hover:text-text-primary">
           <span>{open ? '收起' : '展开'}</span>
@@ -107,13 +112,13 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
           className="disclosure-enter hairline-t border-border-hairline px-3.5 pt-3 pb-3.5"
         >
           <div
-            className={`space-y-3 border-l-2 border-border ${
-              compact ? 'ml-1 pl-3' : 'ml-2 pl-4'
+            className={`space-y-3 ${
+              compact ? '' : 'border-l-2 border-border ml-2 pl-4'
             }`}
           >
             <ToggleField
               label="智能纠错"
-              description="自动修正同音字和错别字"
+              description={compact ? undefined : '自动修正同音字和错别字'}
               control={
                 <Switch
                   label="智能纠错"
@@ -126,7 +131,7 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
 
             <ToggleField
               label="深度降噪"
-              description="嘈杂环境建议开启，日常默认已够用"
+              description={compact ? undefined : '嘈杂环境建议开启，日常默认已够用'}
               control={
                 <Switch
                   label="深度降噪"
@@ -137,22 +142,19 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
               }
             />
 
-            <div
-              className={
-                compact
-                  ? 'flex flex-col gap-2'
-                  : 'flex items-center justify-between gap-4'
-              }
-            >
+            <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 space-y-0.5">
                 <Text size="sm" className="block">
                   停顿断句（ms）
                 </Text>
-                <Text size="xs" tone="secondary" className="block">
-                  停顿超过此时长自动断句，默认 1100 ms
-                </Text>
+                {!compact && (
+                  <Text size="xs" tone="secondary" className="block">
+                    停顿超过此时长自动断句，默认 1100 ms
+                  </Text>
+                )}
               </div>
               <NumberInput
+                compact={compact}
                 label="停顿断句"
                 value={clampedSilence}
                 min={MIN_END_SILENCE_MS}
@@ -160,7 +162,7 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
                 step={100}
                 integer
                 disabled={busy}
-                className={compact ? 'w-full' : 'w-32 shrink-0'}
+                className={compact ? 'w-[126px] shrink-0' : 'w-32 shrink-0'}
                 onChange={(next) => void onSavePatch({ endSilenceMs: normalizeEndSilenceMs(next) })}
               />
             </div>
@@ -171,6 +173,7 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
                   rows={2}
                   value={hotWordsDraft}
                   disabled={busy}
+                  className={compact ? 'rounded-[10px] bg-surface-sunken/60 border-border-hairline' : undefined}
                   placeholder="例如：Yino, Tauri, Cargo"
                   onChange={(event) => setHotWordsDraft(event.target.value)}
                 />
@@ -207,6 +210,9 @@ export const VoiceRecognitionSettings: React.FC<VoiceRecognitionSettingsProps> =
           </div>
         </div>
       )}
-    </Panel>
+    </>
   );
+
+  if (embedded) return body;
+  return <Panel clip>{body}</Panel>;
 };

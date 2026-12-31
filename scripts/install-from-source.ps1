@@ -1,4 +1,4 @@
-# Yino Windows PowerShell 源码安装脚本
+﻿# Yino Windows PowerShell 源码安装脚本
 # 源码安装与发行版共用 $HOME\.yino\bin 版本树，稳定 PATH 入口就是该 bin 目录。
 #
 # 组件安装的唯一入口是 -Components，取值为 backend、desktop、all：
@@ -70,6 +70,7 @@ $launcherDir = Join-Path $installRoot "launcher"
 $versionsDir = Join-Path $installRoot "versions"
 $currentFile = Join-Path $installRoot "current.json"
 $launcherPath = Join-Path $launcherDir "yino-launcher.exe"
+$desktopLauncherPath = Join-Path $launcherDir "yino-desktop-launcher.exe"
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
 $cargoYino = Join-Path $cargoHome "bin\yino.exe"
 $cargoDesktop = Join-Path $cargoHome "bin\yino-desktop.exe"
@@ -126,7 +127,11 @@ function Start-YinoDesktop {
             Write-Host "[yino] 桌面端已在运行（PID $($running[0].Id)），不重复启动。" -ForegroundColor Cyan
             return
         }
-        Start-Process -FilePath $launcherPath -ArgumentList "desktop" -WorkingDirectory $installRoot | Out-Null
+        if (Test-Path -LiteralPath $desktopLauncherPath -PathType Leaf) {
+            Start-Process -FilePath $desktopLauncherPath -WorkingDirectory $installRoot | Out-Null
+        } else {
+            Start-Process -FilePath $launcherPath -ArgumentList "desktop" -WindowStyle Hidden -WorkingDirectory $installRoot | Out-Null
+        }
         $launchDeadline = [DateTime]::UtcNow.AddSeconds(10)
         while ($true) {
             Start-Sleep -Milliseconds 200
@@ -144,6 +149,64 @@ function Start-YinoDesktop {
         }
     } catch {
         Write-Host "[yino] 拉起桌面端失败：$($_.Exception.Message)。请手动运行 yino desktop。" -ForegroundColor Yellow
+    }
+}
+
+function Sync-WindowsDesktopEntrypoints {
+    if (-not $plan.InstallDesktop) { return }
+    if (-not (Test-Path -LiteralPath $desktopLauncherPath -PathType Leaf)) { return }
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $linkPatterns = @(
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Yino*.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'Yino\Yino*.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'Yino*.lnk')
+        )
+        foreach ($pattern in $linkPatterns) {
+            Get-Item $pattern -ErrorAction SilentlyContinue | ForEach-Object {
+                $sc = $shell.CreateShortcut($_.FullName)
+                $argsText = "$($sc.Arguments)".Trim()
+                if ($sc.TargetPath -and $sc.TargetPath.Equals($launcherPath, [StringComparison]::OrdinalIgnoreCase) -and ($argsText -eq 'desktop' -or $argsText.StartsWith('desktop '))) {
+                    $sc.TargetPath = $desktopLauncherPath
+                    $restArgs = if ($argsText.Length -gt 7) { $argsText.Substring(7).Trim() } else { '' }
+                    $sc.Arguments = $restArgs
+                    $sc.Save()
+                    Write-Host "[yino] 已迁移快捷方式至无窗桌面启动器：$($_.FullName)" -ForegroundColor Cyan
+                }
+            }
+        }
+    } catch {
+        Write-Host "[yino] 迁移快捷方式失败：$($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    try {
+        $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        $runItem = Get-ItemProperty -Path $runKey -Name 'YinoDesktop' -ErrorAction SilentlyContinue
+        if ($runItem -and $runItem.YinoDesktop) {
+            $oldCmd = "$($runItem.YinoDesktop)"
+            $oldPrefix = "`"$launcherPath`" desktop"
+            if ($oldCmd.StartsWith($oldPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $newCmd = "`"$desktopLauncherPath`"$($oldCmd.Substring($oldPrefix.Length))"
+                Set-ItemProperty -Path $runKey -Name 'YinoDesktop' -Value $newCmd
+                Write-Host "[yino] 已迁移开机自启至无窗桌面启动器。" -ForegroundColor Cyan
+            }
+        }
+    } catch {
+        Write-Host "[yino] 迁移开机自启失败：$($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    try {
+        $cmdKey = 'HKCU:\Software\Classes\yino\shell\open\command'
+        $cmdItem = Get-ItemProperty -Path $cmdKey -ErrorAction SilentlyContinue
+        if ($cmdItem -and $cmdItem.'(default)') {
+            $oldCmd = "$($cmdItem.'(default)')"
+            $oldPrefix = "`"$launcherPath`" desktop"
+            if ($oldCmd.StartsWith($oldPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $newCmd = "`"$desktopLauncherPath`"$($oldCmd.Substring($oldPrefix.Length))"
+                Set-ItemProperty -Path $cmdKey -Name '(default)' -Value $newCmd
+                Write-Host "[yino] 已迁移 yino:// 深链至无窗桌面启动器。" -ForegroundColor Cyan
+            }
+        }
+    } catch {
+        Write-Host "[yino] 迁移 yino:// 深链失败：$($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 
@@ -385,6 +448,7 @@ try {
     $cli = Join-Path $releaseBin "yino.exe"
     $desktop = Join-Path $releaseBin "yino-desktop.exe"
     $builtLauncher = Join-Path $releaseBin "yino-launcher.exe"
+    $builtDesktopLauncher = Join-Path $releaseBin "yino-desktop-launcher.exe"
     $builtBinaries = [System.Collections.Generic.List[string]]::new()
     $builtBinaries.Add($builtLauncher)
     if ($plan.InstallBackend) { $builtBinaries.Add($cli) }
@@ -507,6 +571,11 @@ try {
         }
     Copy-Item $builtLauncher "$launcherPath.tmp.$PID" -Force
     Move-Item "$launcherPath.tmp.$PID" $launcherPath -Force
+    if (Test-Path -LiteralPath $builtDesktopLauncher -PathType Leaf) {
+        Copy-Item $builtDesktopLauncher "$desktopLauncherPath.tmp.$PID" -Force
+        Move-Item "$desktopLauncherPath.tmp.$PID" $desktopLauncherPath -Force
+    }
+    Sync-WindowsDesktopEntrypoints
     $currentTmp = Join-Path $installRoot ".current.$PID.json"
     [IO.File]::WriteAllText($currentTmp, (@{ versionId = $releaseId } | ConvertTo-Json -Compress) + "`n", $utf8)
     Move-Item $currentTmp $currentFile -Force

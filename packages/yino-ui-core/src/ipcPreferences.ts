@@ -7,6 +7,7 @@ import type {
   IslandNotificationTone,
   IslandPreferences,
   IslandResizeDirection,
+  PresentationMode,
   ThemeId,
 } from './types';
 
@@ -14,6 +15,11 @@ import type {
 
 /** 读取桌面偏好。 */
 export const desktopPreferences = (): Promise<DesktopPreferences> => call('desktop_preferences');
+
+/** 切换界面使用模式（日常办公 / 软件工程）。 */
+export const desktopSetPresentationMode = (
+  mode: PresentationMode,
+): Promise<DesktopPreferences> => call('desktop_set_presentation_mode', { mode });
 
 /** 设置是否发送系统通知。 */
 export const desktopSetNotifications = (enabled: boolean): Promise<DesktopPreferences> =>
@@ -257,6 +263,17 @@ export async function listenThemeChanged(
   return listen<ThemeId>('yino://theme-changed', (event) => handler(event.payload));
 }
 
+/** 订阅双窗口使用模式同步事件。 */
+export async function listenPresentationModeChanged(
+  handler: (mode: PresentationMode) => void,
+): Promise<() => void> {
+  if (!isDesktopHost()) return () => undefined;
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<PresentationMode>('yino://presentation-mode-changed', (event) =>
+    handler(event.payload === 'engineering' ? 'engineering' : 'everyday'),
+  );
+}
+
 /** 订阅双窗口灵动岛偏好同步事件。 */
 export async function listenIslandPreferencesChanged(
   handler: (prefs: IslandPreferences) => void,
@@ -392,6 +409,8 @@ export interface NativeInsetsPayload {
   navMode: 'gesture' | 'buttons' | 'unknown';
   rootWidth: number;
   rootHeight: number;
+  /** 设备屏幕物理圆角半径（逻辑像素，旧版或不支持时缺省或为 0）。 */
+  cornerRadius?: number;
   /** 原生实时推送单调递增序号，用于丢弃乱序到达的旧快照；IPC/缓存快照缺省。 */
   seq?: number;
   /** 是否处于原生 IME `WindowInsetsAnimation` 逐帧回调中。 */

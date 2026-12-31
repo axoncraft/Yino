@@ -2,10 +2,6 @@ import { useEffect, useState } from 'react';
 import { ComposerQuestionCard } from '@yino/ui-core/components/conversation/ComposerQuestionCard';
 import type { AnswerItem, PendingQuestion } from '@yino/ui-core/conversation/questions';
 import type { AnswerDraftMap } from '@yino/ui-core/conversation/questionDraft';
-import {
-  classifyTextIntents,
-  type CompanionIntentAction,
-} from '@yino/ui-core/companionIntents';
 import { useCompanionActivities } from '@yino/ui-core/useCompanionActivities';
 import {
   Button,
@@ -20,7 +16,7 @@ import { MobileBottomSheet } from './MobileBottomSheet';
 
 /*
  * 移动端应用内浮窗原地底单：
- * - 「快问」页签：复用 ComposerQuestionCard 原地作答 + 快速发一句 + 显式点击触发剪贴板意图芯片；
+ * - 「快问」页签：复用 ComposerQuestionCard 原地作答 + 快速发一句；
  * - 「运行中」页签：仅展示正在运行的会话，支持停止与进入会话（不含后台作业、目标与定时任务）。
  */
 
@@ -54,7 +50,6 @@ export const MobileCompanionSheet: React.FC<MobileCompanionSheetProps> = ({
   const [question, setQuestion] = useState<PendingQuestion | null>(null);
   const [draft, setDraft] = useState<AnswerDraftMap>({});
   const [quickText, setQuickText] = useState('');
-  const [clipIntents, setClipIntents] = useState<CompanionIntentAction[]>([]);
   const [busy, setBusy] = useState(false);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -73,7 +68,6 @@ export const MobileCompanionSheet: React.FC<MobileCompanionSheetProps> = ({
       setQuestion(null);
       setDraft({});
       setFeedback(null);
-      setClipIntents([]);
       return undefined;
     }
     let cancelled = false;
@@ -121,28 +115,11 @@ export const MobileCompanionSheet: React.FC<MobileCompanionSheetProps> = ({
       await ipc.conversationSubmit(workspace.id, session.id, session.destination, trimmed, []);
       triggerHaptic('selection');
       setQuickText('');
-      setClipIntents([]);
       setFeedback('已发送到该会话');
     } catch (failure: unknown) {
       setFeedback(failure instanceof Error ? failure.message : '发送失败');
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleReadClipboardIntents = async (): Promise<void> => {
-    try {
-      const text = await ipc.clipboardReadText();
-      const intents = classifyTextIntents(text);
-      if (intents.length === 0) {
-        setFeedback('剪贴板中暂无可用文本');
-        setClipIntents([]);
-        return;
-      }
-      triggerHaptic('selection');
-      setClipIntents(intents);
-    } catch {
-      setFeedback('暂时无法读取剪贴板');
     }
   };
 
@@ -235,25 +212,6 @@ export const MobileCompanionSheet: React.FC<MobileCompanionSheetProps> = ({
               />
             )}
 
-            {clipIntents.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {clipIntents.map((intent) => (
-                  <button
-                    key={intent.id}
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic('selection');
-                      setQuickText(intent.prompt);
-                      setClipIntents([]);
-                    }}
-                    className="min-h-[36px] px-3 rounded-full bg-surface-sunken hairline border-border-input text-micro text-text-primary"
-                  >
-                    {intent.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
             <div className="space-y-2">
               <textarea
                 rows={2}
@@ -265,14 +223,6 @@ export const MobileCompanionSheet: React.FC<MobileCompanionSheetProps> = ({
               />
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="md"
-                    className="min-h-[44px] mobile-pressable"
-                    onClick={() => void handleReadClipboardIntents()}
-                  >
-                    剪贴板意图
-                  </Button>
                   {workspace !== null && session !== null && (
                     <Button
                       variant="outline"

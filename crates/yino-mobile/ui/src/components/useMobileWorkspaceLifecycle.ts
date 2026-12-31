@@ -7,7 +7,9 @@ import type { AttachmentRef } from '@yino/ui-core/conversation/transcript';
 import type { SessionSelection } from '@yino/ui-core/conversation/useConversation';
 import { originBarFor } from '@yino/ui-core/sessionOpening';
 import * as ipc from '@yino/ui-core/ipc';
+import { dispatchInsertComposerDraft } from '@yino/ui-core/hostBridge';
 import { applyTheme, currentTheme, resolveTheme } from '@yino/ui-core/theme';
+import { hydrateGlobalPresentationMode } from '@yino/ui-core/presentationMode';
 import type { ThemeId, WorkspaceItem } from '@yino/ui-core/types';
 import { useExpiringNotice } from '@yino/ui-core/components/conversation/composerNotice';
 import { registerBackHandler, registerNewIntentHandler, syncSystemBars, triggerHaptic } from '../layout/nativeBridge';
@@ -78,8 +80,7 @@ export function useMobileWorkspaceLifecycle({
   const [pendingDeepLinkAction, setPendingDeepLinkAction] = useState<
     'new-chat' | 'voice-call' | 'goals' | null
   >(null);
-  const [incomingShareText, setIncomingShareText] = useState<string | null>(null);
-  const [incomingShareSource, setIncomingShareSource] = useState<'share' | 'clipboard'>('share');
+  const [pendingShareText, setPendingShareText] = useState<string | null>(null);
   const [incomingShareAttachment, setIncomingShareAttachment] = useState<AttachmentRef | null>(null);
   const [localNotice, setLocalNotice] = useState<LocalNoticePayload | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -110,6 +111,7 @@ export function useMobileWorkspaceLifecycle({
       .desktopPreferences()
       .then((prefs) => {
         setTheme(prefs.theme);
+        hydrateGlobalPresentationMode(prefs.presentationMode);
         setNotificationsEnabled(prefs.notificationsEnabled);
         onSidebarCollapsedLoaded?.(prefs.sidebarCollapsed === true);
         applyTheme(prefs.theme);
@@ -237,8 +239,7 @@ export function useMobileWorkspaceLifecycle({
           return;
         }
         if (payload.kind === 'text' && payload.text) {
-          setIncomingShareSource('share');
-          setIncomingShareText(payload.text);
+          setPendingShareText(payload.text);
           setSection('chat');
         } else if (
           (payload.kind === 'image' || payload.kind === 'file') &&
@@ -429,23 +430,21 @@ export function useMobileWorkspaceLifecycle({
 
   handleCreateDraftRef.current = handleCreateDraft;
 
-  const stageShareText = useCallback((text: string) => {
-    const cleaned = text.trim();
-    if (cleaned.length > 0) {
-      setIncomingShareSource('clipboard');
-      setIncomingShareText(cleaned);
-    }
-  }, []);
-  const clearIncomingShareText = useCallback(() => setIncomingShareText(null), []);
+  useEffect(() => {
+    if (!isConnected || section !== 'chat' || pendingShareText === null) return undefined;
+    const text = pendingShareText;
+    const frame = window.requestAnimationFrame(() => {
+      setPendingShareText(null);
+      dispatchInsertComposerDraft(text);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isConnected, section, pendingShareText]);
+
   const clearIncomingShareAttachment = useCallback(() => setIncomingShareAttachment(null), []);
   const dismissLocalNotice = useCallback(() => setLocalNotice(null), []);
 
   return {
     sessionReloadRef,
-    incomingShareText,
-    incomingShareSource,
-    stageShareText,
-    clearIncomingShareText,
     incomingShareAttachment,
     clearIncomingShareAttachment,
     localNotice,

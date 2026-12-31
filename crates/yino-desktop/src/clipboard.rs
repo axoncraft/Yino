@@ -6,6 +6,7 @@
 //!
 //! 与 TUI 同一条约束：arboard 的独立实例不共享锁，Windows 上必须在进程内串行。
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -29,6 +30,9 @@ pub struct ClipboardSummary {
     pub width: Option<u32>,
     /// 图片像素高（仅 `image` 类型有值）。
     pub height: Option<u32>,
+    /// 轻量图片缩略图 data URL（仅 `image` 类型且编码成功时有值）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_data_url: Option<String>,
 }
 
 /// arboard 的独立实例不共享锁；Windows 原生剪贴板访问必须在进程内串行。
@@ -66,6 +70,37 @@ fn image_fingerprint(width: usize, height: usize, bytes: &[u8]) -> String {
         hasher.update(&bytes[bytes.len() - sample..]);
     }
     hex::encode(&hasher.finalize()[..8])
+}
+
+/// 将 RGBA 像素等比缩放至最大边长 72px 并编码为 PNG data URL（纯安全 Rust，零新依赖）。
+fn encode_thumbnail_data_url(width: usize, height: usize, rgba: &[u8]) -> Option<String> {
+    if width == 0 || height == 0 || rgba.len() < width.checked_mul(height)?.checked_mul(4)? {
+        return None;
+    }
+    const MAX_SIDE: usize = 72;
+    let max_dim = width.max(height);
+    let (tw, th) = if max_dim <= MAX_SIDE {
+        (width, height)
+    } else {
+        let nw = (width * MAX_SIDE / max_dim).max(1);
+        let nh = (height * MAX_SIDE / max_dim).max(1);
+        (nw, nh)
+    };
+    let mut thumb = vec![0u8; tw * th * 4];
+    for y in 0..th {
+        let src_y = (y * height / th).min(height - 1);
+        for x in 0..tw {
+            let src_x = (x * width / tw).min(width - 1);
+            let src_idx = (src_y * width + src_x) * 4;
+            let dst_idx = (y * tw + x) * 4;
+            thumb[dst_idx..dst_idx + 4].copy_from_slice(&rgba[src_idx..src_idx + 4]);
+        }
+    }
+    let tw_u32 = u32::try_from(tw).ok()?;
+    let th_u32 = u32::try_from(th).ok()?;
+    let png = crate::png_encode::encode_rgba_png(tw_u32, th_u32, &thumb).ok()?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+    Some(format!("data:image/png;base64,{encoded}"))
 }
 
 /// 读取当前剪贴板图片指纹（无图片返回 `None`），供截屏轮询对比前后差异。
@@ -150,6 +185,7 @@ pub fn inspect_summary() -> Result<ClipboardSummary, String> {
                     char_count,
                     width: None,
                     height: None,
+                    thumbnail_data_url: None,
                 });
             }
         }
@@ -157,6 +193,8 @@ pub fn inspect_summary() -> Result<ClipboardSummary, String> {
             && image.width > 0
             && image.height > 0
         {
+            let thumbnail_data_url =
+                encode_thumbnail_data_url(image.width, image.height, &image.bytes);
             return Ok(ClipboardSummary {
                 kind: "image".to_owned(),
                 fingerprint: image_fingerprint(image.width, image.height, &image.bytes),
@@ -166,6 +204,7 @@ pub fn inspect_summary() -> Result<ClipboardSummary, String> {
                 char_count: 0,
                 width: u32::try_from(image.width).ok(),
                 height: u32::try_from(image.height).ok(),
+                thumbnail_data_url,
             });
         }
         Ok(ClipboardSummary {
@@ -177,6 +216,7 @@ pub fn inspect_summary() -> Result<ClipboardSummary, String> {
             char_count: 0,
             width: None,
             height: None,
+            thumbnail_data_url: None,
         })
     })
 }
@@ -240,4 +280,17 @@ pub async fn clipboard_stage_image()
     tokio::task::spawn_blocking(|| stage_image("clipboard.png"))
         .await
         .map_err(|error| format!("暂存剪贴板图片任务失败：{error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_thumbnail_data_url;
+
+    #[test]
+    fn encodes_scaled_thumbnail_data_url_for_valid_image() {
+        let rgba = vec![180u8; 200 * 100 * 4];
+        let url = encode_thumbnail_data_url(200, 100, &rgba).expect("应生成缩略图 data URL");
+        assert!(url.starts_with("data:image/png;base64,"));
+        assert!(encode_thumbnail_data_url(0, 100, &[]).is_none());
+    }
 }

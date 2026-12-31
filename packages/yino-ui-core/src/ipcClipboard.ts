@@ -179,7 +179,7 @@ export async function clipboardWriteText(text: string): Promise<void> {
   }
 }
 
-/** 桌面剪贴板轻量摘要（按需触发，不轮询、不自动上传）。 */
+/** 桌面与移动剪贴板轻量摘要（按需触发，不轮询、不自动上传）。 */
 export interface ClipboardSummary {
   kind: 'empty' | 'text' | 'image';
   fingerprint: string;
@@ -190,14 +190,223 @@ export interface ClipboardSummary {
   charCount: number;
   width: number | null;
   height: number | null;
+  /** 轻量图片缩略图 data URL（仅 `image` 类型且编码成功时有值）。 */
+  thumbnailDataUrl?: string | null;
+}
+
+const EMPTY_CLIPBOARD_SUMMARY: ClipboardSummary = {
+  kind: 'empty',
+  fingerprint: '',
+  preview: '',
+  sample: '',
+  lineCount: 0,
+  charCount: 0,
+  width: null,
+  height: null,
+};
+
+let pendingWebClipboardImage: { blob: Blob; mime: string; fingerprint: string } | null = null;
+
+function imageExtensionFromMime(mime: string): string {
+  const lower = mime.toLowerCase();
+  if (lower.includes('png')) return 'png';
+  if (lower.includes('webp')) return 'webp';
+  if (lower.includes('gif')) return 'gif';
+  return 'jpg';
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function readWebImageThumbnail(
+  blob: Blob,
+): Promise<{ width: number | null; height: number | null; thumbnailDataUrl: string | null }> {
+  if (typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      const width = bitmap.width;
+      const height = bitmap.height;
+      const maxDim = Math.max(width, height, 1);
+      const scale = maxDim > 72 ? 72 / maxDim : 1;
+      const tw = Math.max(1, Math.round(width * scale));
+      const th = Math.max(1, Math.round(height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext('2d');
+      let thumbnailDataUrl: string | null = null;
+      if (ctx !== null) {
+        ctx.drawImage(bitmap, 0, 0, tw, th);
+        thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.78);
+      }
+      bitmap.close?.();
+      return { width, height, thumbnailDataUrl };
+    } catch {
+      // 无图形上下文或解码失败时退回小图 data URL。
+    }
+  }
+  if (blob.size > 0 && blob.size <= 131_072) {
+    try {
+      const base64 = await blobToBase64(blob);
+      return {
+        width: null,
+        height: null,
+        thumbnailDataUrl: `data:${blob.type || 'image/png'};base64,${base64}`,
+      };
+    } catch {
+      return { width: null, height: null, thumbnailDataUrl: null };
+    }
+  }
+  return { width: null, height: null, thumbnailDataUrl: null };
+}
+
+async function inspectClipboardWebFallback(): Promise<ClipboardSummary | null> {
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard !== undefined &&
+    typeof navigator.clipboard.read === 'function'
+  ) {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imageType = item.types.find((type) =>
+          /^image\/(png|jpeg|webp|gif)$/i.test(type),
+        );
+        if (imageType !== undefined) {
+          const blob = await item.getType(imageType);
+          const fp = `img:${imageType}:${blob.size}`;
+          pendingWebClipboardImage = { blob, mime: imageType, fingerprint: fp };
+          const meta = await readWebImageThumbnail(blob);
+          return {
+            kind: 'image',
+            fingerprint: fp,
+            preview:
+              meta.width !== null && meta.height !== null
+                ? `图片 ${meta.width}×${meta.height}`
+                : '剪贴板图片',
+            sample: '',
+            lineCount: 0,
+            charCount: 0,
+            width: meta.width,
+            height: meta.height,
+            thumbnailDataUrl: meta.thumbnailDataUrl,
+          };
+        }
+      }
+      for (const item of items) {
+        if (item.types.includes('text/plain')) {
+          const textBlob = await item.getType('text/plain');
+          const trimmed = (await textBlob.text()).trim();
+          if (trimmed.length > 0) {
+            pendingWebClipboardImage = null;
+            return {
+              kind: 'text',
+              fingerprint: `text:${trimmed.length}:${trimmed.slice(0, 64)}`,
+              preview: trimmed.replace(/\s+/g, ' ').slice(0, 160),
+              sample: trimmed.slice(0, 2048),
+              lineCount: trimmed.split('\n').length,
+              charCount: trimmed.length,
+              width: null,
+              height: null,
+            };
+          }
+        }
+      }
+      pendingWebClipboardImage = null;
+      return EMPTY_CLIPBOARD_SUMMARY;
+    } catch {
+      // 回退 readText。
+    }
+  }
+  const text = await readClipboardWebFallback();
+  if (text === null) return null;
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return EMPTY_CLIPBOARD_SUMMARY;
+  return {
+    kind: 'text',
+    fingerprint: `text:${trimmed.length}:${trimmed.slice(0, 64)}`,
+    preview: trimmed.replace(/\s+/g, ' ').slice(0, 160),
+    sample: trimmed.slice(0, 2048),
+    lineCount: trimmed.split('\n').length,
+    charCount: trimmed.length,
+    width: null,
+    height: null,
+  };
 }
 
 /** 按需检查剪贴板文本或图片摘要。 */
 export async function clipboardInspectSummary(): Promise<ClipboardSummary> {
-  return callRaw<ClipboardSummary>('clipboard_inspect_summary');
+  if (shouldPreferWebClipboardFirst()) {
+    const fallback = await inspectClipboardWebFallback();
+    if (fallback !== null) return fallback;
+    if (!isNativeHost()) {
+      return EMPTY_CLIPBOARD_SUMMARY;
+    }
+  }
+  try {
+    return await callRaw<ClipboardSummary>('clipboard_inspect_summary');
+  } catch (failure) {
+    if (!isDesktopHost()) {
+      markBridgeUnsupportedIfMissing(failure);
+      const fallback = await inspectClipboardWebFallback();
+      if (fallback !== null) return fallback;
+    }
+    throw backendError(failure);
+  }
 }
 
-/** 将桌面剪贴板图片编码为 PNG 并暂存为附件。 */
+/** 将剪贴板图片暂存为附件（桌面、Android 原生与 Web/iOS 兜底共用）。 */
 export async function clipboardStageImage(): Promise<{ name: string; path: string; size?: number }> {
-  return callRaw<{ name: string; path: string; size?: number }>('clipboard_stage_image');
+  if (isDesktopHost()) {
+    return callRaw<{ name: string; path: string; size?: number }>('clipboard_stage_image');
+  }
+  const stageWebImage = async (): Promise<{ name: string; path: string; size?: number }> => {
+    let cached = pendingWebClipboardImage;
+    if (
+      cached === null &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.clipboard?.read === 'function'
+    ) {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imageType = item.types.find((type) =>
+          /^image\/(png|jpeg|webp|gif)$/i.test(type),
+        );
+        if (imageType !== undefined) {
+          const blob = await item.getType(imageType);
+          cached = { blob, mime: imageType, fingerprint: `img:${imageType}:${blob.size}` };
+          break;
+        }
+      }
+    }
+    if (cached === null) {
+      throw new Error('剪贴板中没有可用图片');
+    }
+    const dataBase64 = await blobToBase64(cached.blob);
+    const name = `clipboard.${imageExtensionFromMime(cached.mime)}`;
+    const staged = await callRaw<{ name: string; path: string; bytes?: number }>(
+      'attachment_stage',
+      { name, dataBase64 },
+    );
+    pendingWebClipboardImage = null;
+    return { name: staged.name, path: staged.path, size: staged.bytes ?? cached.blob.size };
+  };
+
+  if (shouldPreferWebClipboardFirst()) {
+    return stageWebImage();
+  }
+  try {
+    return await callRaw<{ name: string; path: string; size?: number }>('clipboard_stage_image');
+  } catch (failure) {
+    markBridgeUnsupportedIfMissing(failure);
+    return stageWebImage();
+  }
 }

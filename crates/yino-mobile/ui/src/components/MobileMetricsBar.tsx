@@ -18,6 +18,8 @@ export interface MobileMetricsBarProps {
   windowClass?: MobileWindowClass;
   /** 矮屏横屏下隐藏 34px 摘要条，改由顶栏图标弹出指标详情弹窗。 */
   shortViewport?: boolean;
+  /** 日常办公模式下隐藏 34px 摘要条，但仍保留 `openSheetHook` 供 `···` 菜单唤起详情。 */
+  hideBar?: boolean;
   /** 注册打开指标详情弹窗的动作。 */
   openSheetHook?: (open: () => void) => void;
 }
@@ -104,6 +106,7 @@ export const MobileMetricsBar: React.FC<MobileMetricsBarProps> = ({
   metrics,
   windowClass = 'compact',
   shortViewport = false,
+  hideBar = false,
   openSheetHook,
 }) => {
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -143,7 +146,7 @@ export const MobileMetricsBar: React.FC<MobileMetricsBarProps> = ({
 
   return (
     <>
-      {!shortViewport && (
+      {!shortViewport && !hideBar && (
         <div className="shrink-0 h-[34px] px-3 hairline-b border-border-hairline bg-canvas flex items-center justify-between gap-2 select-text">
           <div className="flex-1 min-w-0 flex items-center gap-3 overflow-x-auto whitespace-nowrap text-xs text-text-secondary tabular-nums">
             {summarySegments.map((seg) => (

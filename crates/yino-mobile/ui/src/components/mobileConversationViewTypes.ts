@@ -78,18 +78,10 @@ export interface MobileConversationViewProps {
   onCloseJobs: () => void;
   /** 向单一原生顶栏回传模型与运行态元数据。 */
   onMetaChange?: (meta: MobileConversationMeta) => void;
-  /** 来自系统 Share Sheet 或剪贴板的待确认文本。 */
-  incomingShareText?: string | null;
-  /** 待确认文本来源（系统分享或剪贴板）。 */
-  incomingShareSource?: 'share' | 'clipboard';
   /** 来自系统 Share Sheet 的已暂存图片附件。 */
   incomingShareAttachment?: AttachmentRef | null;
-  /** 消费系统分享文本回调。 */
-  onClearIncomingShareText?: () => void;
   /** 消费系统分享图片回调。 */
   onClearIncomingShareAttachment?: () => void;
-  /** 从系统剪贴板导入文本进入分享确认卡片（复用同一意图分发流）。 */
-  onClipboardShareText?: (text: string) => void;
   /** 当前全局待确认提问数量（用于首屏迎候台「待确认」快捷入口）。 */
   heroPendingCount?: number;
   /** 首屏迎候台点击「待确认」时跳转到对应待答会话。 */

@@ -6,7 +6,7 @@
     wix build installer/windows/yino.wxs `
       -ext WixToolset.UI.wixext -culture zh-CN -loc installer/windows/zh-CN.wxl `
       -d "Version=<版本号>" -d "BinaryPath=<yino.exe>" -d "DesktopBinaryPath=<yino-desktop.exe>" `
-      -d "LauncherPath=<yino-launcher.exe>" -d "CurrentManifestPath=<current.json>" `
+      -d "LauncherPath=<yino-launcher.exe>" -d "DesktopLauncherPath=<yino-desktop-launcher.exe>" -d "CurrentManifestPath=<current.json>" `
       -d "IconPath=crates\yino-desktop\icons\icon.ico" -o "<产物路径>"
 
   特性：
@@ -139,18 +139,20 @@
           KeyPath="yes" />
       </Component>
 
+      <Component Id="YinoDesktopLauncher" Directory="LAUNCHERDIR" Guid="8E6A4C19-3D2B-4E91-9A74-5C2F1B8D6E43">
+        <File Id="YinoDesktopLauncherFile" Name="yino-desktop-launcher.exe" Source="$(DesktopLauncherPath)" KeyPath="yes" />
+      </Component>
+
       <Component Id="YinoDesktopShortcut" Directory="SHORTCUTDIR" Guid="6348A52B-031D-5565-8894-F2AA07459872">
         <!--
-          快捷方式进的是桌面子命令，而不是 launcher 的默认行为：
-          默认行为是命令行入口，点开只会看到 CLI 帮助，不是「打开应用」。
+          快捷方式指向 GUI 子系统的无窗桌面启动器，双击启动时不闪现控制台窗体。
         -->
         <Shortcut
           Id="YinoDesktopLink"
           Directory="DesktopFolder"
           Name="Yino"
           Description="Yino 工作台"
-          Target="[LAUNCHERDIR]yino-launcher.exe"
-          Arguments="desktop"
+          Target="[LAUNCHERDIR]yino-desktop-launcher.exe"
           WorkingDirectory="INSTALLDIR"
           Icon="YinoIco" />
         <Shortcut
@@ -158,8 +160,7 @@
           Directory="YinoMenuDir"
           Name="Yino"
           Description="Yino 工作台"
-          Target="[LAUNCHERDIR]yino-launcher.exe"
-          Arguments="desktop"
+          Target="[LAUNCHERDIR]yino-desktop-launcher.exe"
           WorkingDirectory="INSTALLDIR"
           Icon="YinoIco" />
         <RegistryValue

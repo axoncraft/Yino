@@ -268,7 +268,7 @@ const McpForm: React.FC<McpFormProps> = ({ editing, open, onClose, onSaved }) =>
   );
 };
 
-export const McpSettings: React.FC = () => {
+export const McpSettings: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const [servers, setServers] = useState<McpServerItem[]>([]);
   const [query, setQuery] = useState('');
   const [detail, setDetail] = useState<McpServerItem | null>(null);
@@ -346,21 +346,23 @@ export const McpSettings: React.FC = () => {
     <div className="space-y-3">
       <SettingsHeaderAction>
         <Button
-          variant="outline"
+          variant={compact ? 'ghost' : 'outline'}
           size="sm"
+          className={compact ? 'text-text-link min-h-[36px]' : undefined}
           onClick={() => {
             setEditing(null);
             setFormOpen(true);
           }}
         >
-          <PlusIcon size={13} />
-          添加服务器
+          <PlusIcon size={14} />
+          {compact ? '添加' : '添加服务器'}
         </Button>
       </SettingsHeaderAction>
 
       {error !== null && <Banner tone="danger" icon={<AlertCircleIcon size={13} />} title={error} />}
 
       <CardList
+        compact={compact}
         query={query}
         onQueryChange={setQuery}
         placeholder="搜索服务器名称、命令或环境变量"
@@ -376,6 +378,7 @@ export const McpSettings: React.FC = () => {
         {visible.map((server) => (
           <EntityCard
             key={server.name}
+            compact={compact}
             title={server.name}
             badges={<Chip>{server.kind === 'http' ? 'HTTP' : 'STDIO'}</Chip>}
             description={describe(server)}

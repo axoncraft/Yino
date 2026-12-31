@@ -1,4 +1,5 @@
 import React from 'react';
+import type { PresentationMode } from '../types';
 import {
   changedFilesOf,
   changeTotals,
@@ -61,7 +62,9 @@ export function resolveDockCellsPlan(input: {
   plan: PlanProjection | null;
   diff: DockDiffSource | null;
   notifications: readonly NotificationCell[];
+  presentationMode?: PresentationMode;
 }): DockCellsPlan {
+  const everyday = input.presentationMode === 'everyday';
   const entries: DockCellSummary[] = [];
 
   if (input.plan !== null && input.plan.steps.length > 0 && !planSettled(input.plan.steps)) {
@@ -87,13 +90,22 @@ export function resolveDockCellsPlan(input: {
   }
 
   if (input.diff !== null && input.diff.files.length > 0) {
-    const totals = changeTotals(input.diff.files);
-    entries.push({
-      key: 'diff',
-      label: '改动',
-      meta: `${input.diff.files.length} 文件 +${totals.added}/-${totals.removed}`,
-      runningCount: 0,
-    });
+    if (everyday) {
+      entries.push({
+        key: 'diff',
+        label: '文件',
+        meta: `${input.diff.files.length} 个文件`,
+        runningCount: 0,
+      });
+    } else {
+      const totals = changeTotals(input.diff.files);
+      entries.push({
+        key: 'diff',
+        label: '改动',
+        meta: `${input.diff.files.length} 文件 +${totals.added}/-${totals.removed}`,
+        runningCount: 0,
+      });
+    }
   }
 
   if (input.notifications.length > 0) {
@@ -134,7 +146,11 @@ export function resolveDockCellsPlan(input: {
   const summaryText = entries
     .map((item) => {
       if (item.key === 'plan') return `计划 ${item.meta}`;
-      if (item.key === 'diff') return `改动 ${input.diff?.files.length ?? 0} 文件`;
+      if (item.key === 'diff') {
+        return everyday
+          ? `文件 ${input.diff?.files.length ?? 0} 个`
+          : `改动 ${input.diff?.files.length ?? 0} 文件`;
+      }
       return `通知 ${input.notifications.length}`;
     })
     .join(' · ');

@@ -48,11 +48,7 @@ export interface MobileWorkspaceSectionHostProps {
   jobsOpen: boolean;
   onCloseJobs: () => void;
   onChatMetaChange: (meta: MobileConversationMeta) => void;
-  incomingShareText: string | null;
-  incomingShareSource?: 'share' | 'clipboard';
   incomingShareAttachment: AttachmentRef | null;
-  onStageShareText: (text: string) => void;
-  onClearIncomingShareText: () => void;
   onClearIncomingShareAttachment: () => void;
   heroPendingCount: number;
   onOpenHeroPendingQuestion?: () => void;
@@ -100,11 +96,7 @@ export const MobileWorkspaceSectionHost: React.FC<MobileWorkspaceSectionHostProp
   jobsOpen,
   onCloseJobs,
   onChatMetaChange,
-  incomingShareText,
-  incomingShareSource = 'share',
   incomingShareAttachment,
-  onStageShareText,
-  onClearIncomingShareText,
   onClearIncomingShareAttachment,
   heroPendingCount,
   onOpenHeroPendingQuestion,
@@ -237,10 +229,7 @@ export const MobileWorkspaceSectionHost: React.FC<MobileWorkspaceSectionHostProp
             jobsOpen={jobsOpen}
             onCloseJobs={onCloseJobs}
             onMetaChange={onChatMetaChange}
-            incomingShareText={incomingShareText}
-            incomingShareSource={incomingShareSource}
             incomingShareAttachment={incomingShareAttachment}
-            onClipboardShareText={onStageShareText}
             heroPendingCount={heroPendingCount}
             onOpenHeroPendingQuestion={onOpenHeroPendingQuestion}
             voiceStartHook={handleVoiceStartHook}
@@ -249,7 +238,6 @@ export const MobileWorkspaceSectionHost: React.FC<MobileWorkspaceSectionHostProp
             stageVisible={section === 'chat'}
             reloadSessionHook={handleReloadSessionHook}
             onStartCall={onStartCall}
-            onClearIncomingShareText={onClearIncomingShareText}
             onClearIncomingShareAttachment={onClearIncomingShareAttachment}
             onSelectSession={handleSelectConversationSession}
           />

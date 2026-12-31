@@ -23,13 +23,16 @@ export interface ChangedFilesCardProps {
   files: ChangedFile[];
   /** 在右侧栏打开本轮改动对比，并落到指定下标的文件。 */
   onOpen: (index: number) => void;
+  /** 日常办公模式：仅展示简洁文件名，不展示 +N/-M 代码统计。 */
+  everyday?: boolean;
 }
 
 export const ChangedFilesList: React.FC<{
   files: ChangedFile[];
   onOpen: (index: number) => void;
   className?: string;
-}> = ({ files, onOpen, className = '' }) => (
+  everyday?: boolean;
+}> = ({ files, onOpen, className = '', everyday = false }) => (
   <ul className={`pr-1 space-y-0.5 ${className}`}>
     {files.map((file, index) => (
       <li key={file.path}>
@@ -41,12 +44,14 @@ export const ChangedFilesList: React.FC<{
           className="group/file yino-hit-y relative w-full h-7 px-1 flex items-center gap-1.5 rounded-xs text-left transition-colors duration-100 hover:bg-hover"
         >
           <span className="flex-1 min-w-0 truncate text-row text-text-prose">
-            {file.path}
+            {everyday ? baseName(file.path) : file.path}
             {file.movePath !== null && (
-              <span className="text-text-tertiary"> → {file.movePath}</span>
+              <span className="text-text-tertiary">
+                {' '}→ {everyday ? baseName(file.movePath) : file.movePath}
+              </span>
             )}
           </span>
-          <DiffStat added={file.added} removed={file.removed} className="shrink-0" />
+          {!everyday && <DiffStat added={file.added} removed={file.removed} className="shrink-0" />}
           <ChevronRightIcon
             size={12}
             className="shrink-0 text-text-tertiary opacity-0 transition-opacity duration-150 group-hover/file:opacity-100"
@@ -57,11 +62,17 @@ export const ChangedFilesList: React.FC<{
   </ul>
 );
 
-export const ChangedFilesCard: React.FC<ChangedFilesCardProps> = ({ files, onOpen }) => {
+export const ChangedFilesCard: React.FC<ChangedFilesCardProps> = ({
+  files,
+  onOpen,
+  everyday = false,
+}) => {
   const [open, setOpen] = React.useState(false);
   const single = files.length === 1 ? files[0] : null;
   const totals = changeTotals(files);
-  const title = single === null ? `已编辑 ${files.length} 个文件` : `已编辑 ${baseName(single.path)}`;
+  const verb = everyday ? '已更新' : '已编辑';
+  const title =
+    single === null ? `${verb} ${files.length} 个文件` : `${verb} ${baseName(single.path)}`;
 
   return (
     <div
@@ -73,15 +84,21 @@ export const ChangedFilesCard: React.FC<ChangedFilesCardProps> = ({ files, onOpe
         open={open}
         onToggle={() => setOpen((value) => !value)}
         icon={<FileIcon size={14} />}
-        label="改动"
+        label={everyday ? '文件' : '改动'}
         title={title}
         titleText={single === null ? undefined : single.path}
-        meta={<DiffStat added={totals.added} removed={totals.removed} />}
+        meta={
+          everyday
+            ? files.length > 1
+              ? `${files.length} 个`
+              : undefined
+            : <DiffStat added={totals.added} removed={totals.removed} />
+        }
       />
 
       {open && (
         <DisclosureBody>
-          <ChangedFilesList files={files} onOpen={onOpen} />
+          <ChangedFilesList files={files} onOpen={onOpen} everyday={everyday} />
         </DisclosureBody>
       )}
     </div>

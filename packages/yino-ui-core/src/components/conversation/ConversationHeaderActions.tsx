@@ -1,6 +1,4 @@
 import React from 'react';
-import { IconButton } from '../ui/controls';
-import { PanelRightIcon } from '../../icons';
 import { SessionEntryMenu } from './SessionEntryMenu';
 import type { JobRow, SubagentRow } from '../../conversation/transcript';
 import type { GoalCardView } from '../../goalTypes';
@@ -8,8 +6,7 @@ import type { GoalCardView } from '../../goalTypes';
 /*
  * 指标条右侧的操作区。
  *
- * 目标、后台任务与子代理合并为单枚纯图标入口 `SessionEntryMenu`，
- * 右侧栏入口只在收起态出现，展开后收起动作归面板自己的 tab 条末端。
+ * 目标、后台任务、子代理、会话级显示模式与资源面板统一合并为单枚 `···` 入口 `SessionEntryMenu`。
  */
 
 export const ConversationHeaderActions: React.FC<{
@@ -21,6 +18,10 @@ export const ConversationHeaderActions: React.FC<{
   onOpenGoal: (goal: GoalCardView) => void;
   /** 当前会话车道；停止作业时作为归属参数。 */
   sessionId: string | null;
+  /** 会话键值；用于读取单会话临时使用模式覆盖。 */
+  sessionKey?: string | null;
+  /** 当前会话是否有文件改动。 */
+  hasChangedFiles?: boolean;
   /** 本视图是否有正在跑的轮次：子代理名册只在这段窗口里按间隔对账。 */
   working: boolean;
   /** 上层已拉取的活作业标识集合，复用以避免重复轮询。 */
@@ -34,27 +35,24 @@ export const ConversationHeaderActions: React.FC<{
   goals,
   onOpenGoal,
   sessionId,
+  sessionKey = null,
   working,
   liveJobIds,
   onOpenSubagent,
   railExpanded,
   onToggleRail,
 }) => (
-  <>
-    <SessionEntryMenu
-      goals={goals}
-      subagents={subagents}
-      jobs={jobs}
-      sessionId={sessionId}
-      working={working}
-      liveJobIds={liveJobIds}
-      onOpenGoal={onOpenGoal}
-      onOpenSubagent={onOpenSubagent}
-    />
-    {!railExpanded && (
-      <IconButton label="展开资源面板" data-rail-expand onClick={onToggleRail}>
-        <PanelRightIcon size={16} />
-      </IconButton>
-    )}
-  </>
+  <SessionEntryMenu
+    goals={goals}
+    subagents={subagents}
+    jobs={jobs}
+    sessionId={sessionId}
+    sessionKey={sessionKey}
+    working={working}
+    liveJobIds={liveJobIds}
+    onOpenGoal={onOpenGoal}
+    onOpenSubagent={onOpenSubagent}
+    railExpanded={railExpanded}
+    onToggleRail={onToggleRail}
+  />
 );

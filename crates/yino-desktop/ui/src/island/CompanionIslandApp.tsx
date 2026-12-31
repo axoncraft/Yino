@@ -10,7 +10,6 @@ import type { IslandNotificationPayload, IslandPreferences } from '@yino/ui-core
 import { useIslandResize } from './useIslandResize';
 import { installDesktopGuards } from '../desktopGuards';
 import { TextSelectionMenuHost } from '../components/ui/TextSelectionMenuHost';
-import { dismissClipboardFingerprint } from './ClipboardSenseChip';
 import { DesktopAssistant } from './DesktopAssistant';
 import { IslandAlertCard } from './IslandAlertCard';
 import { useCompanionBootstrap } from './useCompanionBootstrap';
@@ -369,7 +368,6 @@ export const CompanionIslandApp: React.FC = () => {
       .screenCaptureRegion()
       .then((res) => {
         if (res.status === 'captured' && res.attachment !== null) {
-          if (res.fingerprint) dismissClipboardFingerprint(res.fingerprint);
           addStagedAttachment({ name: res.attachment.name, path: res.attachment.path });
           revealChatDrawer();
           return;
@@ -598,18 +596,6 @@ export const CompanionIslandApp: React.FC = () => {
           onDraftPresenceChange={setHasDraft}
           onPickFiles={() => void handlePickFiles()}
           onCaptureScreen={handleCaptureScreen}
-          onStageClipboardImage={(staged, prompt) => {
-            if (prompt) {
-              void handleSubmitPrompt(prompt, { extraAttachments: [staged.path] }).then((ok) => {
-                if (ok) {
-                  setMicroChatRefreshTick((v) => v + 1);
-                  setFollowToken((v) => v + 1);
-                }
-              });
-            } else {
-              addStagedAttachment(staged);
-            }
-          }}
           onPasteFiles={(files) => void handleDropFiles(files)}
           onRemoveFile={removeFile}
           onSubmitPrompt={async (text, options) => {

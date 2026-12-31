@@ -40,6 +40,8 @@ pub struct ClientPreferencesDto {
     pub notifications_enabled: bool,
     /// 界面主题标识（`paper` 或 `obsidian`）。
     pub theme: String,
+    /// 界面使用模式标识（`everyday` 日常办公 / `engineering` 软件工程）。
+    pub presentation_mode: String,
     /// 导航侧栏折叠偏好（平板宽屏使用）。
     pub sidebar_collapsed: Option<bool>,
     /// 最近选择的对话模型名称。
@@ -59,6 +61,7 @@ fn snapshot(state: &DesktopState, runtime: &Runtime) -> ClientPreferencesDto {
     ClientPreferencesDto {
         notifications_enabled: state.notifications_enabled,
         theme: theme_of(state),
+        presentation_mode: yino_client_core::state::presentation_mode_of(state),
         sidebar_collapsed: runtime.sidebar_collapsed(),
         composer_model: runtime.composer_model(),
         composer_reasoning_effort: runtime.composer_reasoning_effort(),
@@ -90,6 +93,25 @@ pub fn desktop_set_theme(theme: String) -> Result<ClientPreferencesDto, String> 
     let runtime = yino_client_core::connection::runtime();
     let mut state = load_state();
     state.theme = if normalized == THEME_PAPER {
+        None
+    } else {
+        Some(normalized)
+    };
+    save_state(&state)?;
+    Ok(snapshot(&state, runtime))
+}
+
+/// 切换界面使用模式（日常办公 / 软件工程）。
+///
+/// # Errors
+///
+/// 状态只读或写盘失败时返回中文原因。
+#[tauri::command(async)]
+pub fn desktop_set_presentation_mode(mode: String) -> Result<ClientPreferencesDto, String> {
+    let normalized = yino_client_core::state::normalize_presentation_mode(&mode);
+    let runtime = yino_client_core::connection::runtime();
+    let mut state = load_state();
+    state.presentation_mode = if normalized == yino_client_core::state::PRESENTATION_MODE_EVERYDAY {
         None
     } else {
         Some(normalized)
@@ -199,5 +221,22 @@ mod tests {
         assert_eq!(normalize_theme("paper"), THEME_PAPER);
         assert_eq!(normalize_theme("unknown"), THEME_PAPER);
         assert_eq!(normalize_theme(""), THEME_PAPER);
+    }
+
+    #[test]
+    fn client_preferences_serializes_presentation_mode_in_camel_case() {
+        let value = serde_json::to_value(super::ClientPreferencesDto {
+            notifications_enabled: true,
+            theme: THEME_PAPER.to_owned(),
+            presentation_mode: yino_client_core::state::PRESENTATION_MODE_EVERYDAY.to_owned(),
+            sidebar_collapsed: None,
+            composer_model: None,
+            composer_reasoning_effort: None,
+            last_workspace_dir: None,
+            last_session_id: None,
+            expanded_workspace_ids: Vec::new(),
+        })
+        .expect("序列化");
+        assert_eq!(value["presentationMode"], "everyday");
     }
 }

@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { SessionItem, WorkspaceItem } from '@yino/ui-core/types';
 import type { ArchivedFilter, GroupMode } from '@yino/ui-core/components/ViewOptionsMenu';
-import { formatDateTime } from '@yino/ui-core/formatDateTime';
 import {
   buildWorkspaceTree,
   flattenWorkspaces,
@@ -10,15 +9,13 @@ import {
   type SessionStatusGroup,
   type StatusSessionEntry,
 } from '@yino/ui-core/sessionGrouping';
-import { Button, IconButton } from '@yino/ui-core/components/ui/controls';
+import { Button } from '@yino/ui-core/components/ui/controls';
 import { Chip, ListRow, StateDot, Text } from '@yino/ui-core/components/ui/surfaces';
 import {
   AlertCircleIcon,
   ChevronRightIcon,
   FolderIcon,
-  MoreIcon,
   PinFillIcon,
-  PlusIcon,
 } from '@yino/ui-core/icons';
 
 const MAX_VISIBLE_SESSIONS = 6;
@@ -59,7 +56,6 @@ export interface MobileSessionListProps {
   onSelectSession: (workspace: WorkspaceItem, session: SessionItem) => void;
   onOpenSessionSheet: (workspace: WorkspaceItem, session: SessionItem) => void;
   onOpenWorkspaceSheet: (workspace: WorkspaceItem) => void;
-  onNewDraft: (workspaceId: string) => void;
 }
 
 /** 移动端抽屉的工作区与会话列表：支持按工作区、工作区树、状态与单列表四种分组。 */
@@ -73,7 +69,6 @@ export const MobileSessionList: React.FC<MobileSessionListProps> = React.memo(({
   onSelectSession,
   onOpenSessionSheet,
   onOpenWorkspaceSheet,
-  onNewDraft,
 }) => {
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Record<string, boolean>>({});
@@ -128,82 +123,69 @@ export const MobileSessionList: React.FC<MobileSessionListProps> = React.memo(({
     const running = session.running || session.id === liveRunningSessionId;
 
     return (
-      <div key={session.id} className="flex items-center gap-1">
-        <div
-          className="flex-1 min-w-0 select-none"
-          onPointerDown={(event) => {
+      <div
+        key={session.id}
+        className="select-none"
+        onPointerDown={(event) => {
+          clearLongPress();
+          longPressFiredRef.current = false;
+          longPressOriginRef.current = { x: event.clientX, y: event.clientY };
+          longPressTimerRef.current = window.setTimeout(() => {
+            longPressTimerRef.current = null;
+            longPressFiredRef.current = true;
+            onOpenSessionSheet(ws, session);
+          }, 500);
+        }}
+        onPointerMove={(event) => {
+          const origin = longPressOriginRef.current;
+          if (origin === null) return;
+          if (Math.abs(event.clientX - origin.x) > 8 || Math.abs(event.clientY - origin.y) > 8) {
             clearLongPress();
-            longPressFiredRef.current = false;
-            longPressOriginRef.current = { x: event.clientX, y: event.clientY };
-            longPressTimerRef.current = window.setTimeout(() => {
-              longPressTimerRef.current = null;
-              longPressFiredRef.current = true;
-              onOpenSessionSheet(ws, session);
-            }, 500);
-          }}
-          onPointerMove={(event) => {
-            const origin = longPressOriginRef.current;
-            if (origin === null) return;
-            if (Math.abs(event.clientX - origin.x) > 8 || Math.abs(event.clientY - origin.y) > 8) {
-              clearLongPress();
+          }
+        }}
+        onPointerUp={clearLongPress}
+        onPointerCancel={clearLongPress}
+        onPointerLeave={clearLongPress}
+      >
+        <ListRow
+          selected={selectedSessionId === session.id}
+          className="w-full min-h-[44px] px-3 py-2 rounded-[12px] border-b-0"
+          onClick={() => {
+            if (longPressFiredRef.current) {
+              longPressFiredRef.current = false;
+              return;
             }
+            onSelectSession(ws, session);
           }}
-          onPointerUp={clearLongPress}
-          onPointerCancel={clearLongPress}
-          onPointerLeave={clearLongPress}
         >
-          <ListRow
-            selected={selectedSessionId === session.id}
-            className="w-full min-h-[44px]"
-            onClick={() => {
-              if (longPressFiredRef.current) {
-                longPressFiredRef.current = false;
-                return;
-              }
-              onSelectSession(ws, session);
-            }}
-          >
-            {hasPendingQuestion ? (
-              <span
-                role="img"
-                aria-label="有待答复提问"
-                className="shrink-0 inline-flex text-gold-ink"
-              >
-                <AlertCircleIcon size={14} />
-              </span>
-            ) : (
-              <StateDot state={running ? 'ongoing' : 'idle'} />
-            )}
-            <div className="flex-1 min-w-0">
-              <Text
-                size="sm"
-                tone={session.archived ? 'secondary' : 'primary'}
-                truncate
-              >
-                {session.title}
-              </Text>
-              {subtitle !== undefined && (
-                <Text size="micro" tone="tertiary" truncate>
-                  {subtitle}
-                </Text>
-              )}
-            </div>
-            {session.updated_at !== undefined && session.updated_at > 0 && (
-              <Text tone="tertiary" size="micro" className="shrink-0 tabular-nums">
-                {formatDateTime(session.updated_at)}
+          {hasPendingQuestion ? (
+            <span
+              role="img"
+              aria-label="有待答复提问"
+              className="shrink-0 inline-flex text-gold-ink"
+            >
+              <AlertCircleIcon size={14} />
+            </span>
+          ) : running ? (
+            <StateDot state="ongoing" />
+          ) : null}
+          <div className="flex-1 min-w-0">
+            <span
+              className={`block truncate text-[15px] leading-6 ${
+                session.archived ? 'text-text-secondary' : 'text-text-primary'
+              } ${selectedSessionId === session.id ? 'font-medium' : ''}`}
+            >
+              {session.title}
+            </span>
+            {subtitle !== undefined && (
+              <Text size="micro" tone="tertiary" truncate>
+                {subtitle}
               </Text>
             )}
-            {session.archived && <Chip className="shrink-0">已归档</Chip>}
-            {session.pinned && <PinFillIcon size={12} />}
-          </ListRow>
-        </div>
-        <IconButton
-          label={`管理会话 ${session.title}`}
-          className="min-w-[44px] min-h-[44px] shrink-0"
-          onClick={() => onOpenSessionSheet(ws, session)}
-        >
-          <MoreIcon size={14} />
-        </IconButton>
+          </div>
+          {session.archived && <Chip className="shrink-0">已归档</Chip>}
+          {session.pinned && <PinFillIcon size={12} className="shrink-0 text-text-tertiary" />}
+        </ListRow>
       </div>
     );
   };
@@ -255,7 +237,8 @@ export const MobileSessionList: React.FC<MobileSessionListProps> = React.memo(({
 
   const renderWorkspaceGroup = (ws: WorkspaceItem, depth: number): React.ReactNode => {
     const visibleSessions = ws.sessions;
-    const isCollapsed = collapsedWorkspaces[ws.id] === true;
+    const isEmpty = visibleSessions.length === 0;
+    const isCollapsed = collapsedWorkspaces[ws.id] ?? isEmpty;
     const limit = visibleLimits[ws.id] ?? MAX_VISIBLE_SESSIONS;
     const shownSessions = visibleSessions.slice(0, limit);
     const nested = tree.children.get(ws.id) ?? [];
@@ -263,20 +246,47 @@ export const MobileSessionList: React.FC<MobileSessionListProps> = React.memo(({
     return (
       <div
         key={ws.id}
-        className="space-y-1"
+        className="space-y-0.5"
         style={depth > 0 ? { paddingLeft: depth * TREE_INDENT_PX } : undefined}
       >
-        <div className="px-1 flex items-center justify-between gap-1">
+        <div
+          className="px-1 flex items-center"
+          onPointerDown={(event) => {
+            if (busyAction) return;
+            clearLongPress();
+            longPressFiredRef.current = false;
+            longPressOriginRef.current = { x: event.clientX, y: event.clientY };
+            longPressTimerRef.current = window.setTimeout(() => {
+              longPressTimerRef.current = null;
+              longPressFiredRef.current = true;
+              onOpenWorkspaceSheet(ws);
+            }, 520);
+          }}
+          onPointerMove={(event) => {
+            const origin = longPressOriginRef.current;
+            if (origin === null) return;
+            if (Math.abs(event.clientX - origin.x) > 8 || Math.abs(event.clientY - origin.y) > 8) {
+              clearLongPress();
+            }
+          }}
+          onPointerUp={clearLongPress}
+          onPointerCancel={clearLongPress}
+          onPointerLeave={clearLongPress}
+        >
           <button
             type="button"
             aria-expanded={!isCollapsed}
-            onClick={() =>
+            onClick={() => {
+              if (longPressFiredRef.current) {
+                longPressFiredRef.current = false;
+                return;
+              }
               setCollapsedWorkspaces((prev) => ({
                 ...prev,
                 [ws.id]: !isCollapsed,
-              }))
-            }
-            className="flex-1 min-w-0 min-h-[44px] px-1 rounded-sm flex items-center gap-1.5 text-left hover:bg-hover transition-colors duration-100"
+              }));
+            }}
+            className="flex-1 min-w-0 min-h-[38px] px-2 rounded-[10px] flex items-center gap-1.5 text-left hover:bg-hover transition-colors duration-100"
           >
             <ChevronRightIcon
               size={12}
@@ -284,42 +294,20 @@ export const MobileSessionList: React.FC<MobileSessionListProps> = React.memo(({
                 isCollapsed ? '' : 'rotate-90'
               }`}
             />
-            <FolderIcon size={14} className="shrink-0" />
-            <Text tone="tertiary" size="micro" className="truncate">
+            <FolderIcon size={13} className="shrink-0 text-text-tertiary" />
+            <Text tone="tertiary" size="xs" className="truncate">
               {ws.name}
             </Text>
-            <Text tone="tertiary" size="micro" className="shrink-0">
-              ({visibleSessions.length})
-            </Text>
+            {visibleSessions.length > 0 && (
+              <Text tone="tertiary" size="2xs" className="shrink-0 tabular-nums">
+                {visibleSessions.length}
+              </Text>
+            )}
           </button>
-          <div className="flex items-center shrink-0">
-            <IconButton
-              label={`管理工作区 ${ws.name}`}
-              className="min-w-[44px] min-h-[44px]"
-              disabled={busyAction}
-              onClick={() => onOpenWorkspaceSheet(ws)}
-            >
-              <MoreIcon size={14} />
-            </IconButton>
-            <IconButton
-              label={`在 ${ws.name} 新建会话`}
-              className="min-w-[44px] min-h-[44px]"
-              disabled={busyAction}
-              onClick={() => onNewDraft(ws.id)}
-            >
-              <PlusIcon size={14} />
-            </IconButton>
-          </div>
         </div>
         {!isCollapsed && (
           <>
-            {shownSessions.length === 0 ? (
-              <Text tone="tertiary" size="micro" className="block px-3 py-1">
-                {emptyMessage}
-              </Text>
-            ) : (
-              shownSessions.map((session) => renderSessionRow(ws, session))
-            )}
+            {shownSessions.map((session) => renderSessionRow(ws, session))}
             {renderPaginationControls(ws.id, visibleSessions.length, MAX_VISIBLE_SESSIONS)}
             {nested.map((child) => renderWorkspaceGroup(child, depth + 1))}
           </>
