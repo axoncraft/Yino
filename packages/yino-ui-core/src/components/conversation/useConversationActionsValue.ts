@@ -26,7 +26,7 @@ export interface ConversationActionsSource {
   unfoldTurn: (interactionId: string) => void;
   collapseTurn: (interactionId: string) => void;
   /** 在右侧停靠栏打开一个资源地址。 */
-  openResource: (address: string, params?: { index: number }) => void;
+  openResource: (address: string, params?: { index?: number; line?: number }) => void;
   /** 把问答卡片叫回输入坞。 */
   openQuestion: () => void;
   /**
@@ -68,7 +68,7 @@ export function useConversationActionsValue(
           structuredInputBlock(text, [], paths),
         );
       },
-      openFile: (path) => {
+      openFile: (path, line) => {
         // 打开文件即打开对应的资源 tab：面板会自己展开，不需要先切视图。
         // 先解析引用：工作区外的产物靠这一步才能打开；对上多份文件时不替用户
         // 选，打开候选页；解析不出结论时原样交回去，行为与改动前一致。
@@ -77,7 +77,10 @@ export function useConversationActionsValue(
           sourceRef.current.openResource(choiceAddress(path.trim(), resolution.candidates));
           return;
         }
-        sourceRef.current.openResource(fileAddress(resolution.path));
+        sourceRef.current.openResource(
+          fileAddress(resolution.path),
+          line !== undefined ? { line } : undefined,
+        );
       },
       // 正文里的图片与文本共用同一条解析：候选写法与预览页不该各猜各的。
       resolvePath: (path) => resolveTarget(path).path,

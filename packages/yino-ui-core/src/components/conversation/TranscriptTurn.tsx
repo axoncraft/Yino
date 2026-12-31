@@ -271,6 +271,7 @@ export const TurnBlock = React.memo<TurnBlockProps>(
                 cells={group.rows.map((row) => row.cell)}
                 turnSettledOk={turnSettledOk}
                 flat={hasExpandedFoldedHeader}
+                live={live}
               />
             ) : (
             <div

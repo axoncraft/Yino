@@ -10,6 +10,7 @@ import {
 import { isMobileNativeHost, mobileShowToast } from '@yino/ui-core/ipcMobileNative';
 import { markAttachmentDownloaded } from '@yino/ui-core/components/conversation/attachmentDownloads';
 import { CodeBlock } from '@yino/ui-core/components/conversation/CodeBlock';
+import { fallbackPreviewRoot } from '@yino/ui-core/components/conversation/filePaths';
 import { FileTree } from '@yino/ui-core/components/conversation/fileTree';
 import { Markdown } from '@yino/ui-core/components/conversation/Markdown';
 import { MarkdownMedia } from '@yino/ui-core/components/conversation/MarkdownMedia';
@@ -137,7 +138,7 @@ export const MobileFilePreviewSheet: React.FC<MobileFilePreviewSheetProps> = ({
     setTextData(null);
     setImageData(null);
 
-    const base = workspaceRoot ?? '';
+    const base = fallbackPreviewRoot(workspaceRoot, targetPath);
     try {
       const stat = await ipc.statWorkspacePath(base, targetPath).catch(() => null);
       if (serial !== requestSerialRef.current) return;

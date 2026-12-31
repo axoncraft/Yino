@@ -11,6 +11,8 @@ export interface EverydayProcessGroupProps {
   turnSettledOk: boolean;
   /** 外层已有展开的折叠抬头时直接平铺步骤明细，不再套第二层折叠与边框。 */
   flat?: boolean;
+  /** 是否属于当前最新一轮：最新一轮默认展开过程步骤（纯思考收口后自动收起），历史轮默认折叠。 */
+  live?: boolean;
 }
 
 function sameCellRefs(
@@ -36,12 +38,42 @@ export const EverydayProcessGroup: React.FC<EverydayProcessGroupProps> = React.m
   cells,
   turnSettledOk,
   flat = false,
+  live = false,
 }) => {
-  const [open, setOpen] = React.useState(false);
   const projection = React.useMemo(
     () => projectEverydayProcessGroup(cells, turnSettledOk),
     [cells, turnSettledOk],
   );
+  const hasSteps = projection.steps.length > 0;
+  const reasoningRunning = !hasSteps && projection.running;
+  const [open, setOpen] = React.useState(() => live && (hasSteps || projection.running));
+  const prevLiveRef = React.useRef(live);
+  const prevHasStepsRef = React.useRef(hasSteps);
+  const prevReasoningRunningRef = React.useRef(reasoningRunning);
+
+  React.useEffect(() => {
+    const prevLive = prevLiveRef.current;
+    const prevHasSteps = prevHasStepsRef.current;
+    const prevReasoningRunning = prevReasoningRunningRef.current;
+    prevLiveRef.current = live;
+    prevHasStepsRef.current = hasSteps;
+    prevReasoningRunningRef.current = reasoningRunning;
+
+    if (prevLive !== live) {
+      setOpen(live && (hasSteps || projection.running));
+      return undefined;
+    }
+    if (live && !prevHasSteps && hasSteps) {
+      setOpen(true);
+      return undefined;
+    }
+    if (!hasSteps && prevReasoningRunning && !projection.running) {
+      // 纯思考无工具步骤且刚收口时延时自动收起，与软件工程模式 ReasoningBlock 一致。
+      const timer = window.setTimeout(() => setOpen(false), 180);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [hasSteps, live, projection.running, reasoningRunning]);
 
   if (!projection.visible) return null;
 
@@ -143,5 +175,6 @@ export const EverydayProcessGroup: React.FC<EverydayProcessGroupProps> = React.m
 }, (prev, next) =>
   prev.turnSettledOk === next.turnSettledOk &&
   prev.flat === next.flat &&
+  prev.live === next.live &&
   sameCellRefs(prev.cells, next.cells));
 EverydayProcessGroup.displayName = 'EverydayProcessGroup';

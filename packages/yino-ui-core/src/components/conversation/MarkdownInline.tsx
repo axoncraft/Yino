@@ -10,7 +10,7 @@
  */
 
 import React from 'react';
-import { filePathsIn } from './filePaths';
+import { filePathsIn, parseLocalFileLink } from './filePaths';
 import { parseLinkToken, scanInline } from './markdownInlineScan';
 import { ImagePathChip, MarkdownImage } from './MarkdownImage';
 import { MarkdownAttachment } from './MarkdownAttachment';
@@ -42,8 +42,8 @@ export function imageCandidates(path: string, art: MarkdownArt): string[] {
 
 /** 正文渲染需要的外界能力；由 Markdown 组件按会话上下文组装。 */
 export interface MarkdownArt {
-  /** 在右侧栏打开一个文件；缺省时路径只是文本。 */
-  openFile?: (path: string) => void;
+  /** 在右侧栏打开一个文件（可选定位行号）；缺省时路径只是文本。 */
+  openFile?: (path: string, line?: number) => void;
   /** 把正文引用解析成真路径；缺省时按原样使用。 */
   resolvePath?: (path: string) => string;
   /** 当前工作区根目录，用于把相对图片路径落到工作区。 */
@@ -375,7 +375,43 @@ export function renderInline(
       nodes.push(<em key={key}>{renderInline(token.inner, key, art)}</em>);
     } else if (link !== null) {
       const href = link.url;
-      if (art.openLink !== undefined) {
+      const localFile = parseLocalFileLink(href);
+      if (localFile !== null) {
+        if (art.openFile === undefined) {
+          nodes.push(
+            <span key={key} title={localFile.path}>
+              {link.label}
+            </span>,
+          );
+        } else if (isImagePath(localFile.path) && art.hoverThumbnail === true) {
+          nodes.push(
+            <ImagePathChip
+              key={key}
+              path={localFile.path}
+              onOpen={(target) => art.openFile?.(target, localFile.line)}
+              thumbnail
+              resolvePath={art.resolvePath}
+            >
+              {link.label}
+            </ImagePathChip>,
+          );
+        } else {
+          nodes.push(
+            <button
+              key={key}
+              type="button"
+              title={`打开预览 ${localFile.path}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                art.openFile?.(localFile.path, localFile.line);
+              }}
+              className="mx-0.5 inline text-left break-words [overflow-wrap:anywhere] cursor-pointer text-text-link font-medium underline decoration-border-strong underline-offset-[3px] hover:decoration-text-link transition-colors duration-100"
+            >
+              {link.label}
+            </button>,
+          );
+        }
+      } else if (art.openLink !== undefined) {
         nodes.push(
           <button
             key={key}

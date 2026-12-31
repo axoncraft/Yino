@@ -6,6 +6,7 @@ import { EmptyState, LoadingState } from '@yino/ui-core/components/ui/surfaces';
 import { OpenInAppAction } from './OpenInAppAction';
 import { ViewerOutlet } from './document';
 import { FileTree } from '@yino/ui-core/components/conversation/fileTree';
+import { fallbackPreviewRoot } from '@yino/ui-core/components/conversation/filePaths';
 import { PathLabel, ToolButton } from './document/parts';
 import type { ViewerContent } from './document/contract';
 import { viewersFor } from './document/viewers';
@@ -50,8 +51,8 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   onViewer,
   onOpenFile,
 }) => {
-  /** 交给后端的根目录：没有工作区时是空串，只有相对引用会用到它。 */
-  const base = root ?? '';
+  /** 交给后端的根目录：无工作区时绝对路径退回父目录，确保云端网关收到非空 root。 */
+  const base = fallbackPreviewRoot(root, path);
   /** 没有工作区又给的是相对引用：没有基准可拼，直接说明，不去读一个注定失败的路径。 */
   const needsWorkspace = root === null && !isAbsoluteReference(path);
   const candidates = React.useMemo(() => viewersFor(path), [path]);

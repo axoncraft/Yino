@@ -16,8 +16,8 @@ export interface ConversationActions {
    * 变成了一条空消息，重发只会换来一句「消息内容不能为空」。
    */
   retry: (text: string, attachments: readonly AttachmentRef[]) => void;
-  /** 在右侧栏打开工作区内的一个文件。 */
-  openFile: (path: string) => void;
+  /** 在右侧栏打开工作区内或绝对路径的文件，可选定位行号。 */
+  openFile: (path: string, line?: number) => void;
   /** 在右侧栏打开某一轮的改动对比，并落到该轮第 index 个文件。 */
   openChanges: (turnId: string, turnNumber: number, index: number) => void;
   /** 把收起或挂起的问答卡片叫回输入坞，并把焦点交给它。 */

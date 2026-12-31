@@ -337,3 +337,61 @@ test('ConversationHeader 仅在日常办公模式且非首屏时显示会话标�
   );
   assert.doesNotMatch(heroHtml, /data-everyday-session-title/);
 });
+
+test('EverydayProcessGroup 最新一轮默认展开步骤，历史轮默认折叠，纯思考收口默认折叠', () => {
+  const stepCells = [
+    {
+      id: 't-step',
+      role: 'tool',
+      toolKind: 'read_file',
+      toolName: 'read_file',
+      intent: '读取文件',
+      command: '',
+      arguments: '{"path":"workspace/report.md"}',
+      status: 'completed',
+      summary: '',
+      output: '',
+      durationMs: 300,
+      startedAtMs: 1000,
+      exitCode: 0,
+    },
+  ];
+  const liveStepsHtml = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, {
+      cells: stepCells,
+      turnSettledOk: true,
+      live: true,
+    }),
+  );
+  assert.match(liveStepsHtml, /aria-expanded="true"/);
+  assert.match(liveStepsHtml, /<ul/);
+  assert.match(liveStepsHtml, /查阅了 report\.md/);
+
+  const historyStepsHtml = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, {
+      cells: stepCells,
+      turnSettledOk: true,
+      live: false,
+    }),
+  );
+  assert.match(historyStepsHtml, /aria-expanded="false"/);
+  assert.doesNotMatch(historyStepsHtml, /<ul/);
+
+  const liveDoneReasoningHtml = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, {
+      cells: [{ id: 'r-done', role: 'reasoning', text: '思考内容', done: true, durationMs: 500 }],
+      turnSettledOk: true,
+      live: true,
+    }),
+  );
+  assert.match(liveDoneReasoningHtml, /aria-expanded="false"/);
+
+  const liveRunningReasoningHtml = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, {
+      cells: [{ id: 'r-run', role: 'reasoning', text: '正在分析', done: false, durationMs: null }],
+      turnSettledOk: true,
+      live: true,
+    }),
+  );
+  assert.match(liveRunningReasoningHtml, /aria-expanded="true"/);
+});

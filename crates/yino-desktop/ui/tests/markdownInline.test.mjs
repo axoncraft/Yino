@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { fallbackPreviewRoot, parseLocalFileLink } from '../src/components/conversation/filePaths.ts';
+import { renderInline } from '../src/components/conversation/MarkdownInline.tsx';
 import {
   parseStandaloneLink,
   parseStandaloneLinkBlock,
@@ -89,4 +93,77 @@ test('独占行与连续独占行链接可识别为原生链接卡片，混合�
         parseStandaloneLinkBlock(`请看：\n[京东洁丽雅棉拖](${jdUrl})`),
         null,
     );
+});
+
+test('parseLocalFileLink 识别本地文件与 file:/// 路径及行号，拒绝外链与危险协议', () => {
+    assert.deepEqual(
+        parseLocalFileLink('C:/Users/example/.yino/data/tmp/12月线上异常工单分析.md'),
+        { path: 'C:/Users/example/.yino/data/tmp/12月线上异常工单分析.md' },
+    );
+    assert.deepEqual(
+        parseLocalFileLink('file:///C:/Users/example/.yino/data/tmp/%E5%88%86%E6%9E%90.md#L10-L20'),
+        { path: 'C:/Users/example/.yino/data/tmp/分析.md', line: 10 },
+    );
+    assert.deepEqual(
+        parseLocalFileLink('file:///tmp/report.md#L42'),
+        { path: '/tmp/report.md', line: 42 },
+    );
+    assert.deepEqual(
+        parseLocalFileLink('~/.yino/data/tmp/notes.md'),
+        { path: '~/.yino/data/tmp/notes.md' },
+    );
+    assert.deepEqual(
+        parseLocalFileLink('docs/report.md:18'),
+        { path: 'docs/report.md', line: 18 },
+    );
+    assert.deepEqual(
+        parseLocalFileLink('./summary.docx'),
+        { path: './summary.docx' },
+    );
+    for (const rejected of [
+        'https://example.com/a.md',
+        'http://example.com/a.md',
+        'mailto:user@example.com',
+        'taobao://item.taobao.com/item.htm?id=1',
+        'javascript:alert(1)',
+        'data:text/html,hi',
+        '//example.com/a.md',
+        'www.example.com',
+        '#section',
+    ]) {
+        assert.equal(parseLocalFileLink(rejected), null, `应拒绝非本地文件链接：${rejected}`);
+    }
+});
+
+test('renderInline 将本地文件 Markdown 链接渲染为预览按钮而非外链', () => {
+    const html = renderToStaticMarkup(
+        React.createElement(
+            React.Fragment,
+            null,
+            ...renderInline(
+                '详见 [异常工单分析](C:/Users/example/.yino/data/tmp/分析.md) 与 [官网](https://example.com)。',
+                'k',
+                {
+                    workspaceRoot: null,
+                    openFile: () => undefined,
+                    openLink: () => undefined,
+                },
+            ),
+        ),
+    );
+    assert.match(html, /打开预览 C:\/Users\/example\/\.yino\/data\/tmp\/分析\.md/);
+    assert.match(html, /异常工单分析/);
+    assert.match(html, /title="https:\/\/example\.com"/);
+});
+
+test('fallbackPreviewRoot 在无工作区时为绝对路径推导父目录作为网关 root', () => {
+    assert.equal(fallbackPreviewRoot('C:/repo', 'docs/a.md'), 'C:/repo');
+    assert.equal(
+        fallbackPreviewRoot(null, 'C:/Users/example/.yino/data/tmp/分析.md'),
+        'C:/Users/example/.yino/data/tmp',
+    );
+    assert.equal(fallbackPreviewRoot(null, 'C:/a.md'), 'C:/');
+    assert.equal(fallbackPreviewRoot(null, '/tmp/example/a.md'), '/tmp/example');
+    assert.equal(fallbackPreviewRoot(null, '/a.md'), '/');
+    assert.equal(fallbackPreviewRoot(null, 'docs/a.md'), '');
 });
