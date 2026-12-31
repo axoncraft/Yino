@@ -220,6 +220,13 @@ export const TurnBlock = React.memo<TurnBlockProps>(
         />
       );
     const groups = groupCells(displayRows);
+    let lastProcessGroupIndex = -1;
+    for (let i = groups.length - 1; i >= 0; i -= 1) {
+      if (groups[i].process) {
+        lastProcessGroupIndex = i;
+        break;
+      }
+    }
     const hasExpandedFoldedHeader = visibleCells.some(
       (cell) => cell.role === 'folded' && cell.expanded === true,
     );
@@ -271,7 +278,7 @@ export const TurnBlock = React.memo<TurnBlockProps>(
                 cells={group.rows.map((row) => row.cell)}
                 turnSettledOk={turnSettledOk}
                 flat={hasExpandedFoldedHeader}
-                live={live}
+                live={live && position === lastProcessGroupIndex}
               />
             ) : (
             <div
