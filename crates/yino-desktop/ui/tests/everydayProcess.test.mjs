@@ -338,7 +338,7 @@ test('ConversationHeader 仅在日常办公模式且非首屏时显示会话标�
   assert.doesNotMatch(heroHtml, /data-everyday-session-title/);
 });
 
-test('EverydayProcessGroup 最新一轮默认展开步骤，历史轮默认折叠，纯思考收口默认折叠', () => {
+test('EverydayProcessGroup 最新一轮默认展开步骤，历史轮与纯思考全程默认折叠', () => {
   const stepCells = [
     {
       id: 't-step',
@@ -393,5 +393,6 @@ test('EverydayProcessGroup 最新一轮默认展开步骤，历史轮默认折�
       live: true,
     }),
   );
-  assert.match(liveRunningReasoningHtml, /aria-expanded="true"/);
+  assert.match(liveRunningReasoningHtml, /aria-expanded="false"/);
+  assert.doesNotMatch(liveRunningReasoningHtml, /正在分析/);
 });
