@@ -2,6 +2,7 @@
 name = "yino-logger"
 version.workspace = true
 edition = "2021"
+license.workspace = true
 
 [dependencies]
 yino-domain = { path = "../yino-domain" }

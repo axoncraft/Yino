@@ -2,7 +2,7 @@
   "version": "__VERSION__",
   "description": "Model-routed agentic coding TUI with provider load balancing, memory, and accurate tool calls",
   "homepage": "https://github.com/axoncraft/Yino",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "url": "https://github.com/axoncraft/Yino/releases/download/v__VERSION__/yino-__VERSION__-x86_64-pc-windows-msvc.zip",
   "hash": "__WINDOWS_ZIP_SHA256__",
   "bin": [

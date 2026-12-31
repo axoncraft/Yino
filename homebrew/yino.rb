@@ -16,7 +16,7 @@ class Yino < Formula
   desc "Model-routed agentic coding TUI with provider load balancing, memory, and accurate tool calls"
   homepage "https://github.com/axoncraft/Yino"
   version "__VERSION__"
-  license "MIT"
+  license "Apache-2.0"
 
   # ── macOS Apple Silicon ────────────────────────────────────────────────────
   on_macos do

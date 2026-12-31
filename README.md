@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <code>MIT License</code> · <code>Rust 2024</code> · <code>Windows / macOS / Linux</code> · <code>CI</code>
+  <code>Apache-2.0 License</code> · <code>Rust 2024</code> · <code>Windows / macOS / Linux</code> · <code>CI</code>
 </p>
 
 ---
@@ -290,7 +290,7 @@ npm test
 
 ## 许可证
 
-本项目基于 [MIT 许可证](./LICENSE) 开源。
+本项目基于 [Apache 2.0 许可证](./LICENSE) 开源，版权与署名声明见 [NOTICE](./NOTICE)。
 
 ## 致谢
 

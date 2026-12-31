@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(info.repo, "axoncraft/Yino");
         assert_eq!(info.releases_url, format!("{REPOSITORY_URL}/releases"));
         assert_eq!(info.issues_url, format!("{REPOSITORY_URL}/issues"));
-        assert_eq!(info.license, "MIT");
+        assert_eq!(info.license, "Apache-2.0");
         assert!(API_ROOT.starts_with("https://"));
     }
 

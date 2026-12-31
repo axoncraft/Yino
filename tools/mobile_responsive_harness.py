@@ -232,7 +232,7 @@ HARNESS_BRIDGE_JS = r"""
         case 'mobile_notification_prefs':
           return { permission: 'granted', pushEnabled: true, previewMode: 'summary' };
         case 'system_info':
-          return { app_version: '0.0.7', github: { license: 'MIT' } };
+          return { app_version: '0.0.7', github: { license: 'Apache-2.0' } };
         case 'cron_list':
           return { jobs: [], total: 0, page: 1, pageSize: 20, hasMore: false };
         case 'goal_list':

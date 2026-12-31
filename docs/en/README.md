@@ -70,7 +70,8 @@ English translations of the remaining topics are in progress; the links above po
 
 - [CHANGELOG](../../CHANGELOG.md) — release notes
 - [Releases](https://github.com/axoncraft/Yino/releases) — packages and release history
-- [MIT License](../../LICENSE) — open-source license
+- [Apache License 2.0](../../LICENSE) — open-source license
+- [NOTICE](../../NOTICE) — copyright and attribution notices
 - [Back to project home](../../README.en.md) — English README
 
 ## 8. Community and governance

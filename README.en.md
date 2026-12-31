@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <code>MIT License</code> · <code>Rust 2024</code> · <code>Windows / macOS / Linux</code> · <code>CI</code>
+  <code>Apache-2.0 License</code> · <code>Rust 2024</code> · <code>Windows / macOS / Linux</code> · <code>CI</code>
 </p>
 
 ---
@@ -249,7 +249,7 @@ Before submitting, make sure no local absolute paths, credentials, or runtime ar
 
 ## License
 
-Yino is open source under the [MIT License](./LICENSE).
+Yino is open source under the [Apache License 2.0](./LICENSE). Copyright and attribution notices are recorded in [NOTICE](./NOTICE).
 
 ## Acknowledgements
 

@@ -74,7 +74,8 @@ Yino 是基于 Rust 构建的跨端个人专属助理（Personal Agent），**�
 
 - [CHANGELOG](../CHANGELOG.md) - 版本变更与发行说明
 - [Releases](https://github.com/axoncraft/Yino/releases) - 发行包与更新日志
-- [MIT 许可证](../LICENSE) - 项目开源许可条款
+- [Apache 2.0 许可证](../LICENSE) - 项目开源许可条款
+- [NOTICE](../NOTICE) - 版权与署名声明
 - [返回项目首页](../README.md) - 项目定位、核心能力与快速开始
 
 ## 8. 社区与治理
