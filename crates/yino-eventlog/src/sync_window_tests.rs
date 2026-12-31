@@ -202,3 +202,29 @@ fn the_writer_syncs_on_terminal_frames_and_batches_the_rest() {
         "生产窗口是 50 毫秒：掉电最多丢一个窗口的量"
     );
 }
+
+/// 可复用句柄的落盘屏障照常生效：首帧落盘、窗口内合并、过期后再落屏障。
+#[test]
+fn reusable_append_keeps_sync_window_semantics() {
+    let directory = tempdir().expect("临时目录");
+    let log = EventLog::open(directory.path(), "session-reuse-sync");
+    let mut writer = crate::EventLogWriter::open_reusable(&log, 0, 1_000, 0).expect("可复用写句柄");
+
+    writer
+        .append_batch_reusing(0, 0, &[plain_record(0)])
+        .expect("首帧追加");
+    assert_eq!(writer.sync_count(), 1, "首帧必须在释放锁后落盘屏障");
+
+    // 窗口放到极大：第二帧不可能因「过期」而落屏障，断言只反映窗口内合并。
+    writer.set_sync_window(Duration::MAX);
+    writer
+        .append_batch_reusing(1, 0, &[plain_record(1)])
+        .expect("窗口内追加");
+    assert_eq!(writer.sync_count(), 1, "窗口内的第二帧不得多付屏障");
+
+    writer.set_sync_window(Duration::ZERO);
+    writer
+        .append_batch_reusing(2, 0, &[plain_record(2)])
+        .expect("窗口过期追加");
+    assert_eq!(writer.sync_count(), 2, "窗口过期后的第一帧必须落盘屏障");
+}

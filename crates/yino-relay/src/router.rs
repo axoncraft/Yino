@@ -21,8 +21,8 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use yino_tunnel_protocol::{
-    MAX_RELAY_PACKET_LEN, RelayControlMessage, UdpCandidate, constant_time_equal,
-    decode_relay_data_frame,
+    MAX_RELAY_PACKET_LEN, RELAY_CONTROL_PROTOCOL_VERSION, RelayControlMessage, UdpCandidate,
+    constant_time_equal, decode_relay_data_frame,
 };
 
 use crate::rate_limit::RelayLimiter;
@@ -223,7 +223,21 @@ async fn serve_ws(
                         node_id,
                         public_key,
                         reconnect_secret,
+                        protocol_version,
                     } => {
+                        if protocol_version != RELAY_CONTROL_PROTOCOL_VERSION {
+                            send_control(
+                                &tx,
+                                &RelayControlMessage::RelayError {
+                                    code: "version_mismatch".to_owned(),
+                                    message: format!(
+                                        "隧道信令协议版本不匹配：宿主为 v{protocol_version}，中继要求 v{RELAY_CONTROL_PROTOCOL_VERSION}，请将两端升级到同一版本"
+                                    ),
+                                },
+                            )
+                            .await;
+                            continue;
+                        }
                         ops::handle_register_host(
                             conn_id,
                             &tx,

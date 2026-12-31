@@ -19,6 +19,9 @@ use crate::record::RuntimeEventRecord;
 #[path = "append_index.rs"]
 mod append_index;
 use append_index::{ensure as ensure_index, restore_metadata};
+/// 可复用写句柄的打开与短锁追加走同目录的 `append_reuse.rs`。
+#[path = "append_reuse.rs"]
+mod append_reuse;
 
 /// 尾部自检窗口：正常日志只需解码最后一帧就能确认停在帧边界。
 ///
@@ -74,6 +77,8 @@ pub struct EventLogWriter {
     segments: AppendSegments,
     /// 落盘同步的窗口状态，见 [crate::sync_window]。
     sync: SyncWindow,
+    /// 已判定需要落屏障但尚未执行：`append_batch_reusing` 在释放排他锁后补做。
+    deferred_sync: bool,
 }
 
 /// 一批追加内部的分段耗时，单位微秒。
@@ -116,6 +121,13 @@ impl AppendSegments {
     }
 }
 
+/// 追加批次的落盘时机：锁内立刻同步，或由可复用句柄在释放排他锁后补做。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncTiming {
+    Inline,
+    Deferred,
+}
+
 impl EventLogWriter {
     pub(crate) fn open(log: &EventLog) -> Result<Self, EventLogError> {
         let path = log.path();
@@ -151,6 +163,7 @@ impl EventLogWriter {
             modified: None,
             segments: AppendSegments::default(),
             sync: SyncWindow::configured(),
+            deferred_sync: false,
         })
     }
 
@@ -170,10 +183,21 @@ impl EventLogWriter {
     ///
     /// 批次内序号必须从 `next_sequence` 起严格连续，否则整批拒绝且不写入任何字节。
     pub fn append_batch(&mut self, events: &[RuntimeEventRecord]) -> Result<u64, EventLogError> {
+        self.append_batch_with_sync(events, SyncTiming::Inline)
+    }
+
+    /// 追加批次主体；`timing` 决定判定出的落盘屏障是立刻在原地执行，还是留给调用方
+    /// 在释放排他锁之后执行（见 [`Self::append_batch_reusing`]）。
+    fn append_batch_with_sync(
+        &mut self,
+        events: &[RuntimeEventRecord],
+        timing: SyncTiming,
+    ) -> Result<u64, EventLogError> {
         if events.is_empty() {
             return Err(EventLogError::EmptyBatch);
         }
-        let mut expected = self.next_sequence;
+        let previous_next = self.next_sequence;
+        let mut expected = previous_next;
         for event in events {
             if event.sequence != expected {
                 return Err(EventLogError::SequenceGap {
@@ -186,13 +210,17 @@ impl EventLogWriter {
 
         let before = self.bytes_len;
         let index_before = self.index_bytes;
+        let mut sync_due = false;
         if !self.header_written {
             let encode_started = std::time::Instant::now();
             let frame = encode_frame(&self.header.encode_line()?)?;
             self.segments.encode_us += encode_started.elapsed().as_micros();
-            if let Err(error) = self.write_frame(&frame, None, 0, false) {
-                self.rollback(before, index_before);
-                return Err(error);
+            match self.write_frame(&frame, None, 0, false) {
+                Ok(due) => sync_due |= due,
+                Err(error) => {
+                    self.rollback(before, index_before);
+                    return Err(error);
+                }
             }
             self.header_written = true;
         }
@@ -218,25 +246,41 @@ impl EventLogWriter {
         let force_sync = events
             .iter()
             .any(|event| event.event_type.as_str() == "turn_completed");
-        if let Err(error) = self.write_frame(&frame, first_sequence, batch_tag, force_sync) {
-            self.rollback(before, index_before);
-            return Err(error);
+        match self.write_frame(&frame, first_sequence, batch_tag, force_sync) {
+            Ok(due) => sync_due |= due,
+            Err(error) => {
+                self.rollback(before, index_before);
+                return Err(error);
+            }
         }
 
         self.next_sequence = expected;
+        match timing {
+            SyncTiming::Inline => {
+                if sync_due && let Err(error) = self.sync_file_now() {
+                    self.rollback(before, index_before);
+                    self.next_sequence = previous_next;
+                    return Err(error);
+                }
+            }
+            SyncTiming::Deferred => self.deferred_sync = sync_due,
+        }
         Ok(expected.saturating_sub(1))
     }
 
     /// 顺序写一帧；`first_sequence` 非空时同步维护旁挂索引。
     ///
     /// 顺序固定为「帧 → 索引条目 → 索引覆盖长度」，因此崩溃只会让索引落后于日志。
+    /// 返回值表示本帧是否触发落盘屏障：真正的 `sync_data` 留给调用方执行；一次性
+    /// 写句柄在锁内立刻做，可复用句柄在释放排他锁之后补做，避免把秒级 fsync 压在
+    /// 日志排他锁里拖住其它写者。
     fn write_frame(
         &mut self,
         frame: &[u8],
         first_sequence: Option<u64>,
         interaction_tag: u32,
         force_sync: bool,
-    ) -> Result<(), EventLogError> {
+    ) -> Result<bool, EventLogError> {
         let written = u64::try_from(frame.len())
             .map_err(|_| EventLogError::Corrupt("单帧超过可寻址长度".to_owned()))?;
         let offset = self.bytes_len;
@@ -249,9 +293,6 @@ impl EventLogWriter {
             file.write_all(frame)?;
             file.flush()?;
             self.segments.write_us += write_started.elapsed().as_micros();
-        }
-        if let Some(file) = self.file.as_ref() {
-            sync_within_window(file, force_sync, &mut self.sync, &mut self.segments)?;
         }
         if let Some(first_sequence) = first_sequence {
             let len = u32::try_from(written).map_err(|_| {
@@ -288,7 +329,11 @@ impl EventLogWriter {
             self.index_bytes = index_bytes;
         }
         self.bytes_len = covered;
-        Ok(())
+        let due = self.sync.sync_due(force_sync, std::time::Instant::now());
+        if !due {
+            self.sync.record_pending_frame();
+        }
+        Ok(due)
     }
 
     /// 立刻把窗口内积压的帧落盘。
@@ -296,6 +341,10 @@ impl EventLogWriter {
     /// 语义屏障点用它（提交前、收口后、进程退出前）：屏障之外按窗口合并，屏障之内不留
     /// 待同步状态。
     pub fn barrier(&mut self) -> Result<(), EventLogError> {
+        if self.deferred_sync {
+            self.deferred_sync = false;
+            self.sync_file_now()?;
+        }
         // 没有积压就说明最近一帧已经落过屏障：空转一次 `sync_data` 只是白付一次磁盘等待。
         if !self.sync.has_pending() {
             return Ok(());
@@ -304,6 +353,32 @@ impl EventLogWriter {
             return Ok(());
         };
         sync_within_window(file, true, &mut self.sync, &mut self.segments)
+    }
+
+    /// 真正执行一次日志文件的落盘屏障，成功后刷新同步窗口账本。
+    ///
+    /// 调用约定：可复用句柄必须在释放排他锁之后调用；一次性写句柄在锁内调用。
+    fn sync_file_now(&mut self) -> Result<(), EventLogError> {
+        let Some(file) = self.file.as_ref() else {
+            return Ok(());
+        };
+        let started = std::time::Instant::now();
+        file.sync_data()?;
+        self.segments.fsync_us += started.elapsed().as_micros();
+        self.sync.record_sync(std::time::Instant::now());
+        Ok(())
+    }
+
+    /// 执行 `append_batch_with_sync` 判定出的落盘屏障；排他锁此时必须已经释放。
+    fn finish_deferred_sync(&mut self) -> Result<(), EventLogError> {
+        if !std::mem::take(&mut self.deferred_sync) {
+            return Ok(());
+        }
+        debug_assert!(
+            self.lock.is_none(),
+            "可复用句柄的落盘屏障必须在释放排他锁后执行"
+        );
+        self.sync_file_now()
     }
 
     /// 单测用：把同步窗口改成本用例需要的长度。
@@ -465,171 +540,8 @@ impl EventLogWriter {
             modified,
             segments: AppendSegments::default(),
             sync: SyncWindow::configured(),
+            deferred_sync: false,
         })
-    }
-}
-
-impl EventLogWriter {
-    /// 以「可复用」方式打开：校验完成后立即释放排他锁。
-    ///
-    /// 常驻写者用它在建句柄时付一次完整校验（撕裂尾修复、索引加载、尾号核对），
-    /// 之后每次追加由 [`Self::append_batch_reusing`] 短暂取锁。锁仍然只覆盖一次追加，
-    /// 因此多进程之间「先到先写、后到按尾号校验」的语义与一次性句柄完全一致。
-    pub(crate) fn open_reusable(
-        log: &EventLog,
-        expected_next: u64,
-        created_at_ms: u64,
-        generation: u64,
-    ) -> Result<Self, EventLogError> {
-        let mut writer = Self::open_at(log, expected_next, created_at_ms)?;
-        writer.generation = generation;
-        writer.release_lock();
-        Ok(writer)
-    }
-
-    /// 释放排他锁，留下可复用的句柄与常驻索引。
-    fn release_lock(&mut self) {
-        self.lock = None;
-    }
-
-    /// 复用句柄追加一批：短暂取锁、核对磁盘、写帧、释放锁。
-    ///
-    /// 核对只用一次 `metadata` 与内存里的尾号：
-    /// - 文件长度与内存记录一致且序号相接时，说明没有别的进程插写，直接落盘；
-    /// - 任一不符时重新与磁盘对齐（修复撕裂尾、重建索引、重算尾号），再按对齐结果
-    ///   决定接受还是返回 [`EventLogError::SequenceTailMismatch`]。
-    pub fn append_batch_reusing(
-        &mut self,
-        expected_next: u64,
-        generation: u64,
-        events: &[RuntimeEventRecord],
-    ) -> Result<u64, EventLogError> {
-        // 代际不符说明日志已被整体重写：旧句柄指向的文件已经不是当前日志。
-        if self.generation != generation {
-            return Err(EventLogError::StaleHandle);
-        }
-        if self.lock.is_none() {
-            let started = std::time::Instant::now();
-            self.lock = Some(ExclusiveLock::acquire(&self.path.with_extension("lock"))?);
-            let lock_wait_ms = started.elapsed().as_millis();
-            if lock_wait_ms >= SLOW_APPEND_MS {
-                yino_logger::warning(&format!(
-                    "事件日志抢锁偏慢：log={} 等锁={}ms",
-                    self.path.display(),
-                    lock_wait_ms
-                ));
-            }
-        }
-        self.segments = AppendSegments::default();
-        let started = std::time::Instant::now();
-        let outcome = self.append_locked(expected_next, events);
-        self.release_lock();
-        let elapsed_ms = started.elapsed().as_millis();
-        if elapsed_ms >= SLOW_APPEND_MS {
-            // 等锁已单独留痕；这里给出持锁总耗时与帧数，两者相减即写帧与对齐的净成本。
-            yino_logger::warning(&format!(
-                "事件日志追加偏慢：log={} 持锁耗时={}ms 帧数={} 分段：{}",
-                self.path.display(),
-                elapsed_ms,
-                events.len(),
-                self.segments.summary()
-            ));
-        }
-        outcome
-    }
-
-    /// 持锁状态下的追加主体；错误路径由调用方统一释放锁。
-    fn append_locked(
-        &mut self,
-        expected_next: u64,
-        events: &[RuntimeEventRecord],
-    ) -> Result<u64, EventLogError> {
-        let stat_started = std::time::Instant::now();
-        let metadata = std::fs::metadata(&self.path).ok();
-        let actual_len = metadata.as_ref().map(|meta| meta.len()).unwrap_or(0);
-        let actual_modified = metadata.as_ref().and_then(|meta| meta.modified().ok());
-        self.segments.stat_us += stat_started.elapsed().as_micros();
-        // 三项判据缺一不可：长度发现追加、修改时刻发现等长替换、尾号发现控制面与文件不同步。
-        let length_changed = actual_len != self.bytes_len;
-        let modification_changed = match (self.modified, actual_modified) {
-            (Some(known), Some(actual)) => known != actual,
-            _ => false,
-        };
-        if length_changed || modification_changed || self.next_sequence != expected_next {
-            let align_started = std::time::Instant::now();
-            self.resync(expected_next)?;
-            self.segments.align_us += align_started.elapsed().as_micros();
-        }
-        self.next_sequence = expected_next;
-        let outcome = self.append_batch(events);
-        if outcome.is_ok() {
-            let modified_started = std::time::Instant::now();
-            let meta = self.file.as_ref().and_then(|file| file.metadata().ok());
-            self.modified = meta.and_then(|meta| meta.modified().ok());
-            self.segments.stat_us += modified_started.elapsed().as_micros();
-        }
-        outcome
-    }
-
-    /// 重新与磁盘对齐：修复撕裂尾、重建索引、重算尾号。
-    fn resync(&mut self, expected_next: u64) -> Result<(), EventLogError> {
-        // 重新对齐要重新打开文件与索引句柄：旧句柄的写入位置与索引字节数都已失效。
-        self.file = None;
-        self.index_file = None;
-        self.index_disabled = false;
-        let len = std::fs::metadata(&self.path)
-            .map(|meta| meta.len())
-            .unwrap_or(0);
-        let repaired = repair_torn_tail(&self.path, len)?;
-        ensure_index(&self.path, repaired)?;
-        self.index_state = index::load(&self.path, repaired);
-        /*
-         * 索引只覆盖「已落盘的数据帧」：覆盖长度必须正好等于修复后的文件长度。
-         * `index::load` 已经这样校验，这里再核一次是防御性自检，避免将来放宽校验后
-         * 常驻索引带着过期偏移继续被写路径使用。
-         */
-        if self
-            .index_state
-            .as_ref()
-            .is_some_and(|state| state.covered_len() != repaired)
-        {
-            self.index_state = None;
-        }
-        self.index_bytes = std::fs::metadata(index::index_path(&self.path))
-            .map(|meta| meta.len())
-            .unwrap_or(0);
-        if repaired == 0 {
-            // 空日志：0 与 1 都是合规起点，与 `open_at` 同一口径。
-            if expected_next > 1 {
-                return Err(EventLogError::SequenceTailMismatch {
-                    expected: expected_next,
-                    actual: 0,
-                });
-            }
-            self.header_written = false;
-            self.bytes_len = 0;
-            self.next_sequence = expected_next;
-            self.modified = std::fs::metadata(&self.path)
-                .ok()
-                .and_then(|metadata| metadata.modified().ok());
-            return Ok(());
-        }
-        let (header, durable_next) = restore_metadata(&self.path, repaired)?;
-        self.header = header;
-        self.header_written = true;
-        self.bytes_len = repaired;
-        // 拒绝路径也先落真实尾号：否则下次追加会因尾号不等反复对齐，并发冲突下形成活锁。
-        self.next_sequence = durable_next;
-        self.modified = std::fs::metadata(&self.path)
-            .ok()
-            .and_then(|metadata| metadata.modified().ok());
-        if durable_next != expected_next {
-            return Err(EventLogError::SequenceTailMismatch {
-                expected: expected_next,
-                actual: durable_next.saturating_sub(1),
-            });
-        }
-        Ok(())
     }
 }
 

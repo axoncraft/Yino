@@ -277,19 +277,67 @@ fn log_persona_timing(
     }
 }
 
+/// 进程内人格库只读连接池上限。
+const PERSONA_STORE_POOL_CAP: usize = 4;
+
+/// 同一连接上最近一次按数据版本缓存的查询结果。
+///
+/// `data_version` 取自 SQLite `PRAGMA data_version`：其它连接提交写入后该值会变化，
+/// 缓存随之失效。它必须在执行查询前读取，保证不会把旧数据挂到新版本号下。
+struct CachedPersonaSnapshot {
+    owner: String,
+    data_version: i64,
+    state: Option<PersonaState>,
+    styles: Vec<yino_persona::infrastructure::StyleEntry>,
+}
+
 /// 进程内常驻的人格库只读连接。
 ///
-/// 复用连接意味着 schema 身份校验只在打开时做一次；SQLite 连接每次查询都看到
-/// 最新已提交数据，写入后下一轮装配立即可见，不做以 mtime 为键的状态缓存。
+/// 复用连接意味着 schema 身份校验只在打开时做一次；查询结果按 `data_version` 缓存，
+/// 写入提交后的下一轮装配立即失效并重新读库，不依赖文件 mtime。
 struct CachedPersonaStore {
     path: PathBuf,
     store: PersonaStore,
+    snapshot: Option<CachedPersonaSnapshot>,
 }
 
-static PERSONA_STORE_CACHE: OnceLock<Mutex<Option<CachedPersonaStore>>> = OnceLock::new();
+static PERSONA_STORE_CACHE: OnceLock<Mutex<Vec<CachedPersonaStore>>> = OnceLock::new();
 
-fn persona_store_cache() -> &'static Mutex<Option<CachedPersonaStore>> {
-    PERSONA_STORE_CACHE.get_or_init(|| Mutex::new(None))
+fn persona_store_cache() -> &'static Mutex<Vec<CachedPersonaStore>> {
+    PERSONA_STORE_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// 从池中取一条同路径连接；取走后锁即释放，SQLite 查询不占全局锁。
+fn take_cached_store(path: &Path) -> Option<CachedPersonaStore> {
+    let mut pool = persona_store_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = pool.iter().position(|cached| cached.path == path)?;
+    Some(pool.swap_remove(index))
+}
+
+/// 归还一条可复用的连接；池满时丢弃最早的一条。
+fn return_cached_store(cached: CachedPersonaStore) {
+    let mut pool = persona_store_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if pool.len() >= PERSONA_STORE_POOL_CAP {
+        pool.remove(0);
+    }
+    pool.push(cached);
+}
+
+/// 丢弃某路径的全部池化连接（库被删除或重建时调用）。
+fn clear_cached_stores(path: &Path) {
+    let mut pool = persona_store_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pool.retain(|cached| cached.path != path);
+}
+
+#[cfg(test)]
+fn clear_persona_store_cache_for_path(path: &Path) {
+    clear_cached_stores(path);
 }
 
 fn load_state_and_style(
@@ -308,9 +356,7 @@ fn load_state_and_style(
     if !path.exists() {
         // 库尚未建立：状态就是基线，但这是「尚未产生」，不是故障。
         // 库被删除或尚未建立时清掉旧连接，避免同路径重建后继续读旧句柄。
-        if let Ok(mut cache) = persona_store_cache().lock() {
-            *cache = None;
-        }
+        clear_cached_stores(&path);
         return Ok((
             PersonaState::baseline(now_ms),
             Vec::new(),
@@ -318,73 +364,92 @@ fn load_state_and_style(
         ));
     }
     let mut segments = StateLoadSegments::default();
+    let principal_started = Instant::now();
+    let owner = crate::runtime_principal_context::load_run_principal(root, channel.as_token())
+        .map_err(|error| format!("本机 owner 身份不可用：{error}"))?
+        .map(|principal| principal.owner_id.as_str().to_owned());
+    segments.principal_us = elapsed_us(principal_started);
+    let Some(owner) = owner else {
+        return Err("本机尚无 owner 身份".to_owned());
+    };
     for attempt in 0..2 {
-        let mut guard = persona_store_cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // 只读打开：不在首字关键路径上建库或获取写锁；连接常驻复用，schema 身份只在打开时校验。
-        let needs_open = match guard.as_ref() {
-            Some(cached) => cached.path != path,
-            None => true,
+        // 连接只在取用与归还时短暂持有全局锁：SQLite 查询与重开都在锁外进行，
+        // 慢查询或忙碌等待不会阻塞其它线程的人格装配。
+        let mut cached = match take_cached_store(&path) {
+            Some(cached) => {
+                segments.connect_us = 0;
+                cached
+            }
+            None => {
+                // 只读打开：不在首字关键路径上建库或获取写锁；schema 身份只在打开时校验。
+                let connect_started = Instant::now();
+                let store = PersonaStore::open_read_only(&path)
+                    .map_err(|error| format!("人格库不可用：{error}"))?;
+                segments.connect_us = elapsed_us(connect_started);
+                CachedPersonaStore {
+                    path: path.clone(),
+                    store,
+                    snapshot: None,
+                }
+            }
         };
-        if needs_open {
-            let connect_started = Instant::now();
-            let store = PersonaStore::open_read_only(&path)
-                .map_err(|error| format!("人格库不可用：{error}"))?;
-            *guard = Some(CachedPersonaStore {
-                path: path.clone(),
-                store,
-            });
-            segments.connect_us = elapsed_us(connect_started);
+        let data_version = match cached.store.data_version() {
+            Ok(version) => version,
+            Err(error) => {
+                // 连接可能指向被替换或已删除的旧库：丢弃重开一次再判失败。
+                if attempt == 0 {
+                    continue;
+                }
+                return Err(format!("读取人格库数据版本失败：{error}"));
+            }
+        };
+        let cached_hit = cached
+            .snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.owner == owner && snapshot.data_version == data_version)
+            .map(|snapshot| (snapshot.state.clone(), snapshot.styles.clone()));
+        let (state, styles) = if let Some(hit) = cached_hit {
+            segments.state_us = 0;
+            segments.style_us = 0;
+            hit
         } else {
-            segments.connect_us = 0;
-        }
-        let store = match guard.as_ref() {
-            Some(cached) => &cached.store,
-            None => return Err("人格库不可用：只读连接缓存未就绪".to_owned()),
-        };
-
-        let principal_started = Instant::now();
-        let owner = crate::runtime_principal_context::load_run_principal(root, channel.as_token())
-            .map_err(|error| format!("本机 owner 身份不可用：{error}"))?
-            .map(|principal| principal.owner_id.as_str().to_owned());
-        segments.principal_us = elapsed_us(principal_started);
-        let Some(owner) = owner else {
-            return Err("本机尚无 owner 身份".to_owned());
-        };
-
-        let state_started = Instant::now();
-        let state = store.load_state(&owner);
-        segments.state_us = elapsed_us(state_started);
-        let state = match state {
-            Ok(state) => state,
-            Err(error) => {
-                // 连接可能指向被替换或已删除的旧库：丢弃缓存重开一次再判失败。
-                *guard = None;
-                if attempt == 0 {
-                    drop(guard);
-                    continue;
+            let state_started = Instant::now();
+            let state = cached.store.load_state(&owner);
+            segments.state_us = elapsed_us(state_started);
+            let state = match state {
+                Ok(state) => state,
+                Err(error) => {
+                    if attempt == 0 {
+                        continue;
+                    }
+                    return Err(format!("读取人格状态失败：{error}"));
                 }
-                return Err(format!("读取人格状态失败：{error}"));
-            }
-        };
-        let style_started = Instant::now();
-        let style = store.published_style(&owner);
-        segments.style_us = elapsed_us(style_started);
-        let style = match style {
-            Ok(style) => style,
-            Err(error) => {
-                *guard = None;
-                if attempt == 0 {
-                    drop(guard);
-                    continue;
+            };
+            let style_started = Instant::now();
+            let style = cached.store.published_style(&owner);
+            segments.style_us = elapsed_us(style_started);
+            let style = match style {
+                Ok(style) => style,
+                Err(error) => {
+                    if attempt == 0 {
+                        continue;
+                    }
+                    return Err(format!("读取习得风格失败：{error}"));
                 }
-                return Err(format!("读取习得风格失败：{error}"));
-            }
+            };
+            let styles = style.entries;
+            cached.snapshot = Some(CachedPersonaSnapshot {
+                owner: owner.clone(),
+                data_version,
+                state: state.clone(),
+                styles: styles.clone(),
+            });
+            (state, styles)
         };
+        return_cached_store(cached);
         return Ok((
             state.unwrap_or_else(|| PersonaState::baseline(now_ms)),
-            style.entries,
+            styles,
             segments,
         ));
     }

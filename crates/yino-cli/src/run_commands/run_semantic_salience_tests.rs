@@ -371,19 +371,19 @@ fn evidence_record(
     }
 }
 
-/// 巨大 UTF-8 与超长标识必须被压进 24 KiB，且裁剪后的 JSON 仍可反序列化。
+/// 巨大 UTF-8 与超长标识必须被压进预算上限，且裁剪后的 JSON 仍可反序列化。
 #[test]
-fn budget_caps_huge_utf8_payload_at_24_kib() {
+fn budget_caps_huge_utf8_payload_at_budget() {
     let mut envelope = envelope();
-    envelope.user_intent_summary = format!("{}{}", "汉".repeat(4_000), "😀".repeat(2_000));
+    envelope.user_intent_summary = format!("{}{}", "汉".repeat(6_000), "😀".repeat(3_000));
     envelope.assistant_outcome_summary = "\\".repeat(8_000);
-    envelope.conversation_id = "会话".repeat(2_000);
+    envelope.conversation_id = "会话".repeat(4_000);
 
     let payload = budget_semantic_payload(&envelope).expect("预算裁剪必须成功");
 
     assert!(
         payload.message.len() <= SEMANTIC_SALIENCE_INPUT_BUDGET_BYTES,
-        "实际 {} 字节超过 24 KiB",
+        "实际 {} 字节超过预算上限",
         payload.message.len()
     );
     assert!(payload.report.trimmed(), "超预算输入必须留下裁剪痕迹");
@@ -392,7 +392,7 @@ fn budget_caps_huge_utf8_payload_at_24_kib() {
     assert!(!bounded.user_intent_summary.is_empty());
     assert_eq!(
         envelope.conversation_id.chars().count(),
-        4_000,
+        8_000,
         "入参不得被就地改写"
     );
 }
@@ -437,13 +437,13 @@ fn budget_caps_evidence_records_and_verification_refs_without_dangling_refs() {
     assert_eq!(kept.len(), SEMANTIC_SALIENCE_MAX_EVIDENCE_RECORDS);
     assert!(
         payload.message.len() <= SEMANTIC_SALIENCE_INPUT_BUDGET_BYTES,
-        "证据上限本身也必须服从 24 KiB 总预算"
+        "证据上限本身也必须服从总预算"
     );
     let allowed = bounded.evidence_refs();
     for record in kept {
         assert!(
             record.verification_refs.len() <= SEMANTIC_SALIENCE_MAX_VERIFICATION_REFS,
-            "单条验证引用不得超过 8 条"
+            "单条验证引用不得超过上限"
         );
         for reference in &record.verification_refs {
             assert!(
@@ -462,18 +462,22 @@ fn budget_caps_evidence_records_and_verification_refs_without_dangling_refs() {
         240,
         "原始归档必须保持完整"
     );
-    assert_eq!(payload.report.dropped_verification_refs, 20 * 12);
+    assert_eq!(
+        payload.report.dropped_verification_refs,
+        20 * (20 - SEMANTIC_SALIENCE_MAX_VERIFICATION_REFS)
+    );
 }
 
-/// 边界：引用正好 8 条时不裁剪，第 9 条才触发截断。
+/// 边界：引用正好达到上限时不裁剪，超出上限一条才触发截断。
 #[test]
-fn budget_boundary_truncates_only_refs_above_eight() {
+fn budget_boundary_truncates_only_refs_above_max() {
+    let boundary = SEMANTIC_SALIENCE_MAX_VERIFICATION_REFS;
     let mut records = vec![evidence_record(
         0,
         ExecutionEvidenceKind::ArtifactWrite,
         ExecutionEvidenceStatus::Verified,
     )];
-    for index in 1..=8 {
+    for index in 1..=boundary {
         records.push(evidence_record(
             index,
             ExecutionEvidenceKind::Validation,
@@ -481,7 +485,7 @@ fn budget_boundary_truncates_only_refs_above_eight() {
         ));
     }
     for record in records.iter_mut().take(1) {
-        record.verification_refs = (1..=8)
+        record.verification_refs = (1..=boundary)
             .map(|index| format!("receipt:{}", index + 1))
             .collect();
     }
@@ -494,28 +498,28 @@ fn budget_boundary_truncates_only_refs_above_eight() {
         bounded.execution_evidence.records[0]
             .verification_refs
             .len(),
-        8
+        boundary
     );
     assert_eq!(payload.report.dropped_verification_refs, 0);
-    assert_eq!(bounded.execution_evidence.records.len(), 9);
+    assert_eq!(bounded.execution_evidence.records.len(), boundary + 1);
 
-    let mut nine = envelope.clone();
-    nine.execution_evidence.records.push(evidence_record(
-        9,
+    let mut overflow = envelope.clone();
+    overflow.execution_evidence.records.push(evidence_record(
+        boundary + 1,
         ExecutionEvidenceKind::Validation,
         ExecutionEvidenceStatus::Verified,
     ));
-    nine.execution_evidence.records[0]
+    overflow.execution_evidence.records[0]
         .verification_refs
-        .push("receipt:10".to_owned());
+        .push(format!("receipt:{}", boundary + 2));
 
-    let payload = budget_semantic_payload(&nine).expect("预算裁剪必须成功");
+    let payload = budget_semantic_payload(&overflow).expect("预算裁剪必须成功");
     let bounded = parse_budgeted(&payload.message);
     assert_eq!(
         bounded.execution_evidence.records[0]
             .verification_refs
             .len(),
-        8
+        boundary
     );
     assert_eq!(payload.report.dropped_verification_refs, 1);
 }
@@ -547,7 +551,7 @@ fn budget_keeps_small_envelope_byte_identical() {
 #[test]
 fn budget_handles_escape_heavy_text_and_keeps_json_parseable() {
     let mut envelope = envelope();
-    envelope.user_intent_summary = "\"\\\u{1}\n".repeat(4_000);
+    envelope.user_intent_summary = "\"\\\u{1}\n".repeat(6_000);
     envelope.assistant_outcome_summary = "\u{7f}".repeat(6_000);
 
     let payload = budget_semantic_payload(&envelope).expect("预算裁剪必须成功");
@@ -564,8 +568,9 @@ fn budget_handles_escape_heavy_text_and_keeps_json_parseable() {
 /// 调用回执被裁掉时，Skill 结论必须退回未验证，不能留下无据可查的引用。
 #[test]
 fn budget_demotes_skill_when_invocation_receipt_is_dropped() {
+    let cap = SEMANTIC_SALIENCE_MAX_EVIDENCE_RECORDS;
     let mut records = Vec::new();
-    for index in 0..70 {
+    for index in 0..cap + 6 {
         records.push(evidence_record(
             index,
             ExecutionEvidenceKind::ArtifactWrite,
@@ -573,12 +578,12 @@ fn budget_demotes_skill_when_invocation_receipt_is_dropped() {
         ));
     }
     records.push(evidence_record(
-        70,
+        cap + 6,
         ExecutionEvidenceKind::SkillInvocation,
         ExecutionEvidenceStatus::Executed,
     ));
     records.push(evidence_record(
-        71,
+        cap + 7,
         ExecutionEvidenceKind::Validation,
         ExecutionEvidenceStatus::Verified,
     ));
@@ -587,7 +592,10 @@ fn budget_demotes_skill_when_invocation_receipt_is_dropped() {
     envelope.selected_skill = Some(SelectedSkillExecution {
         skill_name: "release-notes".to_owned(),
         execution_verified: true,
-        evidence_refs: vec!["receipt:71".to_owned(), "receipt:72".to_owned()],
+        evidence_refs: vec![
+            format!("receipt:{}", cap + 7),
+            format!("receipt:{}", cap + 8),
+        ],
     });
 
     let payload = budget_semantic_payload(&envelope).expect("预算裁剪必须成功");

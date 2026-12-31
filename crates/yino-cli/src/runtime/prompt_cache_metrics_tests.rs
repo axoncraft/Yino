@@ -156,13 +156,21 @@ fn prefix_break_classification_covers_tools_and_append() {
     assert!(sample("system_changed").is_prefix_break());
 }
 
-/// 换渠道等价于从零付前缀：形状判据给不出断裂，也必须升到告警等级。
+/// 换渠道不再无条件告警：只有命中率跌破下限且未命中量可观时才升 WARN。
 #[test]
-fn channel_switch_escalates_even_without_shape_break() {
+fn channel_switch_escalates_only_on_material_cache_loss() {
     let mut switched = sample(CACHE_REASON_FIRST_REQUEST);
-    assert!(!switched.needs_attention());
     switched.channel_switched = true;
-    assert!(switched.needs_attention());
+    assert!(
+        !switched.needs_attention(),
+        "换渠道但未命中量不足 16Ki token 只走 DEBUG"
+    );
+    switched.total_input_tokens = 100_000;
+    switched.cache_hit_rate_basis_points = 0;
+    assert!(
+        switched.needs_attention(),
+        "换渠道后命中率 0% 且未命中 10 万 token 属实质损失，必须告警"
+    );
 }
 
 /// 只有命中损失可观且不是预期换窗的前缀断裂才告警；高命中局部漂移与小请求零命中只走 DEBUG。
@@ -198,6 +206,16 @@ fn attention_requires_material_cache_loss() {
     system.total_input_tokens = 120_000;
     system.cache_hit_rate_basis_points = 0;
     assert!(system.needs_attention(), "硬形状变化始终告警");
+
+    // 换窗改写会让 system 等形状一起变：预期换窗优先，不得被硬形状分支误升为告警。
+    let mut rewritten_system = sample("system_changed");
+    rewritten_system.total_input_tokens = 120_000;
+    rewritten_system.cache_hit_rate_basis_points = 0;
+    rewritten_system.conversation_rewritten = true;
+    assert!(
+        !rewritten_system.needs_attention(),
+        "换窗改写伴随的形状变化属于预期断点"
+    );
 }
 
 /// 同键连续请求才会互相比较：跨会话比较只会制造假断裂。

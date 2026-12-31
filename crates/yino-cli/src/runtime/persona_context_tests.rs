@@ -99,6 +99,10 @@ fn degraded_load_reuses_the_last_stable_segment_for_the_same_root() {
 #[test]
 fn cached_read_connection_sees_state_and_published_style_written_after_first_load() {
     let root = yino_test_support::test_temp_dir();
+    let store_path_for_cleanup = persona_store_path(root.path());
+    let _cache_guard = yino_test_support::DeferredCleanup::new(move || {
+        super::clear_persona_store_cache_for_path(&store_path_for_cleanup);
+    });
     let identity = root.path().join("identity");
     fs::create_dir_all(&identity).unwrap();
     fs::write(

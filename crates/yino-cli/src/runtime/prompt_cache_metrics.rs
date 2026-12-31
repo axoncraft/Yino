@@ -8,8 +8,9 @@
 //! 与 `resource-metrics` 的差别是「登记」按日志等级分流：样本恒落盘（体积小、是事后
 //! 唯一能按时间轴还原断裂点的证据），日志行则按断裂严重度选取级别。`first_request`、
 //! `history_appended`、`exact_replay` 与预期换窗（`conversation_rewritten`）只走 DEBUG；
-//! system、tools、模型、请求选项这类硬形状变化、中途换渠道，以及命中率低于 80% 且
-//! 未命中不少于 16Ki token 的非换窗断裂才升到 WARN，默认日志级别只留下真正值得追的退化。
+//! system、tools、模型、请求选项这类硬形状变化，以及命中率低于 80% 且未命中不少于
+//! 16Ki token 的实质断裂才升到 WARN。中途换渠道属路由侧的正常切换，同样只在未命中量
+//! 可观时才告警，默认日志级别只留下真正值得追的退化。
 //!
 //! 体量有三道闸，避免遥测自己变成磁盘与内存负担：
 //! * 哈希只留 16 位指纹（关联用，不做完整性校验），单行几百字节；
@@ -143,12 +144,16 @@ impl PromptCacheSample {
 
     /// 是否需要升到告警等级。
     ///
-    /// 只对真正值得追的退化告警：中途换渠道、硬形状变化（system/tools/模型/请求选项），
-    /// 以及命中率跌破下限且未命中量可观的非换窗前缀断裂。预期换窗（历史被改写）与高命中
-    /// 局部漂移只走 DEBUG，样本仍照常落盘供事后聚合。
+    /// 只对真正值得追的退化告警：硬形状变化（system/tools/模型/请求选项）与命中损失可观
+    /// 的前缀断裂。预期换窗（历史被改写）无论伴随什么形状变化都只走 DEBUG；中途换渠道
+    /// 属路由侧的正常切换，只有命中率跌破下限且未命中量可观时才升 WARN，样本仍照常落盘。
     fn needs_attention(&self) -> bool {
+        // 换窗改写会让 system 等形状一起变：先判预期换窗，避免被硬形状分支抢先升级。
+        if self.conversation_rewritten {
+            return false;
+        }
         if self.channel_switched {
-            return true;
+            return self.has_material_cache_loss();
         }
         if !self.is_prefix_break() {
             return false;
@@ -159,9 +164,11 @@ impl PromptCacheSample {
         ) {
             return true;
         }
-        if self.conversation_rewritten {
-            return false;
-        }
+        self.has_material_cache_loss()
+    }
+
+    /// 命中损失是否可观：命中率低于下限且未命中 token 不少于门槛。
+    fn has_material_cache_loss(&self) -> bool {
         self.cache_hit_rate_basis_points < PROMPT_CACHE_WARN_HIT_RATE_FLOOR_BASIS_POINTS
             && self
                 .total_input_tokens

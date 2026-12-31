@@ -4,8 +4,8 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::net::UdpSocket;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use yino_tunnel_protocol::{
-    InitiatorHandshake, RelayControlMessage, ResponderHandshake, StaticKeypair,
-    compute_register_host_proof, decode_public_key_b64, decode_relay_data_frame,
+    InitiatorHandshake, RELAY_CONTROL_PROTOCOL_VERSION, RelayControlMessage, ResponderHandshake,
+    StaticKeypair, compute_register_host_proof, decode_public_key_b64, decode_relay_data_frame,
     decode_udp_reflect_response, encode_relay_data_frame, encode_udp_reflect_request,
 };
 
@@ -45,6 +45,7 @@ async fn register_host_with_pop(
         node_id: kp.node_id(),
         public_key: kp.public_key_b64(),
         reconnect_secret,
+        protocol_version: RELAY_CONTROL_PROTOCOL_VERSION,
     })
     .expect("序列化");
     tx.send(Message::Text(reg.into())).await.expect("发送注册");
@@ -271,6 +272,45 @@ async fn relay_enforces_ip_connection_quota() {
 }
 
 #[tokio::test]
+async fn register_rejects_control_protocol_version_mismatch() {
+    let relay = start_relay_server(RelayConfig {
+        bind_addr: "127.0.0.1:0".to_owned(),
+        udp_reflect_bind: None,
+        max_conns_per_ip: 8,
+        max_sessions_per_host: 4,
+        max_bytes_per_sec: 1024,
+        auth_token: None,
+    })
+    .await
+    .expect("启动中继");
+    let ws_url = format!("ws://{}/relay/v1/ws", relay.http_addr);
+
+    let host_kp = StaticKeypair::from_private([0x61; 32]);
+    let (ws, _) = connect_async(&ws_url).await.expect("连接");
+    let (mut tx, mut rx) = ws.split();
+    let reg = serde_json::to_string(&RelayControlMessage::RegisterHost {
+        node_id: host_kp.node_id(),
+        public_key: host_kp.public_key_b64(),
+        reconnect_secret: None,
+        protocol_version: RELAY_CONTROL_PROTOCOL_VERSION + 1,
+    })
+    .expect("序列化");
+    tx.send(Message::Text(reg.into())).await.expect("发送注册");
+    match next_control(&mut rx).await {
+        RelayControlMessage::RelayError { code, message } => {
+            assert_eq!(code, "version_mismatch");
+            assert!(
+                message.contains("协议版本不匹配"),
+                "错误说明应指出协议版本不匹配：{message}"
+            );
+        }
+        other => panic!("预期 version_mismatch，收到 {other:?}"),
+    }
+
+    relay.shutdown().await;
+}
+
+#[tokio::test]
 async fn register_rejects_bad_pop_and_rate_limit_closes_session_instead_of_dropping() {
     let relay = start_relay_server(RelayConfig {
         bind_addr: "127.0.0.1:0".to_owned(),
@@ -294,6 +334,7 @@ async fn register_rejects_bad_pop_and_rate_limit_closes_session_instead_of_dropp
         node_id: host_kp.node_id(),
         public_key: host_kp.public_key_b64(),
         reconnect_secret: None,
+        protocol_version: RELAY_CONTROL_PROTOCOL_VERSION,
     })
     .expect("序列化");
     bad_tx.send(Message::Text(reg.into())).await.expect("发送");

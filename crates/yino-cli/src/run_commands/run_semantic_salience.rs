@@ -110,10 +110,16 @@ pub(super) fn assess_semantic_salience(
         Err(reason) => return skip_semantic_assessment(reason),
     };
     if payload.report.trimmed() {
-        yino_logger::warning(&format!(
-            "语义显著性评估输入已按 24KiB 预算裁剪：{}",
+        let summary = format!(
+            "语义显著性评估输入已按预算裁剪：{}",
             payload.report.summary()
-        ));
+        );
+        // 常规条数/引用上限裁剪不改写证据含义，只留 INFO 供审计；只有实质损失才升 WARN。
+        if payload.report.material_loss() {
+            yino_logger::warning(&summary);
+        } else {
+            yino_logger::info(&summary);
+        }
     }
     let message = payload.message;
     let entry = SubagentDelegationEntry {

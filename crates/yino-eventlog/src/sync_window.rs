@@ -116,6 +116,30 @@ impl SyncWindow {
     pub(crate) const fn sync_count(&self) -> u32 {
         self.syncs
     }
+
+    /// 判定此刻是否该落屏障（只读判定，不改积压计数）。
+    ///
+    /// 判据与旧实现一致：强制、窗口过期或积压到达上限，任一成立即应落屏障。
+    pub(crate) fn sync_due(&self, force: bool, now: Instant) -> bool {
+        let window_expired = match self.last {
+            None => true,
+            Some(last) => now.duration_since(last) >= self.policy.window,
+        };
+        let backlog_full = self.pending_frames >= self.policy.max_pending;
+        force || window_expired || backlog_full
+    }
+
+    /// 记一帧在窗口内被合并，等下一次屏障一并落盘。
+    pub(crate) fn record_pending_frame(&mut self) {
+        self.pending_frames = self.pending_frames.saturating_add(1);
+    }
+
+    /// 一次真实屏障成功后刷新窗口：清空积压、记下同步时刻并累计次数。
+    pub(crate) fn record_sync(&mut self, now: Instant) {
+        self.last = Some(now);
+        self.pending_frames = 0;
+        self.syncs = self.syncs.saturating_add(1);
+    }
 }
 
 /// 在窗口内合并 `sync_data`；`force` 为真时立刻同步。
@@ -130,21 +154,14 @@ pub(crate) fn sync_within_window(
     segments: &mut AppendSegments,
 ) -> Result<(), EventLogError> {
     let now = Instant::now();
-    let window_expired = match sync.last {
-        None => true,
-        Some(last) => now.duration_since(last) >= sync.policy.window,
-    };
-    let backlog_full = sync.pending_frames >= sync.policy.max_pending;
-    if !(force || window_expired || backlog_full) {
-        sync.pending_frames = sync.pending_frames.saturating_add(1);
+    if !sync.sync_due(force, now) {
+        sync.record_pending_frame();
         return Ok(());
     }
     let started = Instant::now();
     file.sync_data()?;
     segments.fsync_us += started.elapsed().as_micros();
-    sync.last = Some(now);
-    sync.pending_frames = 0;
-    sync.syncs = sync.syncs.saturating_add(1);
+    sync.record_sync(now);
     Ok(())
 }
 

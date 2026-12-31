@@ -16,6 +16,9 @@ pub const UDP_REFLECT_MAGIC: [u8; 8] = *b"AXREFLEC";
 pub const UDP_REFLECT_REQ: u8 = 1;
 /// UDP 反射应答类型字节。
 pub const UDP_REFLECT_RESP: u8 = 2;
+/// Relay 控制信令协议版本；Host 与 Relay 版本不一致时由 Relay 直接回
+/// `version_mismatch`，避免两端静默错配后在注册阶段给出误导性的证明失败。
+pub const RELAY_CONTROL_PROTOCOL_VERSION: u32 = 1;
 
 /// 写入配对二维码、CLI 与客户端档案的隧道接入信息（不含任何明文凭据）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +57,11 @@ pub enum RelayControlMessage {
         /// 重连秘钥（仅当此前同节点尚存陈旧连接时用于安全接管）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reconnect_secret: Option<String>,
+        /// 控制信令协议版本（当前为 [`RELAY_CONTROL_PROTOCOL_VERSION`]）。
+        ///
+        /// 缺省为 0，用于识别未携带版本字段的旧客户端。
+        #[serde(default)]
+        protocol_version: u32,
     },
     /// Relay 下发的宿主机私钥持有证明（PoP）挑战。
     RegisterChallenge {

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::{mpsc, watch};
@@ -14,8 +14,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use yino_daemon::{GatewayAdapter, GatewayContext};
 use yino_tunnel_protocol::{
-    MAX_RELAY_PACKET_LEN, RelayControlMessage, SeenEphemeralFilter, StaticKeypair,
-    compute_register_host_proof, decode_public_key_b64, decode_relay_data_frame,
+    MAX_RELAY_PACKET_LEN, RELAY_CONTROL_PROTOCOL_VERSION, RelayControlMessage, SeenEphemeralFilter,
+    StaticKeypair, compute_register_host_proof, decode_public_key_b64, decode_relay_data_frame,
     encode_relay_data_frame,
 };
 
@@ -28,6 +28,8 @@ use crate::status::{TunnelConnectionState, TunnelHostStatusHandle, TunnelHostSta
 const ADAPTER_ID: &str = "tunnel-host";
 const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// 同一连接异常在告警日志中的去重窗口：窗口内仅首条 WARN，其余计数抑制。
+const ERROR_LOG_DEDUP_WINDOW: Duration = Duration::from_secs(300);
 
 /// Daemon 穿透宿主机配置参数。
 #[derive(Debug, Clone)]
@@ -250,6 +252,8 @@ fn run_tunnel_worker(
     let mut backoff = INITIAL_BACKOFF;
     let mut relay_idx = 0_usize;
     let mut reconnect_secrets: HashMap<String, String> = HashMap::new();
+    let mut last_error: Option<(String, Instant)> = None;
+    let mut suppressed_errors: u64 = 0;
 
     runtime.block_on(async move {
         let ctx = RelayConnContext {
@@ -283,14 +287,32 @@ fn run_tunnel_worker(
             }
             if connected_ok {
                 backoff = INITIAL_BACKOFF;
+                last_error = None;
+                suppressed_errors = 0;
             }
             match outcome {
                 Ok(()) => break,
                 Err(error) => {
-                    yino_logger::warning(&format!(
-                        "[tunnel-host] 连接中继 {relay_url} 异常：{error}（将在 {} 秒后重连）",
-                        backoff.as_secs()
-                    ));
+                    let now = Instant::now();
+                    let repeated = last_error.as_ref().is_some_and(|(previous, logged_at)| {
+                        previous == &error
+                            && now.duration_since(*logged_at) < ERROR_LOG_DEDUP_WINDOW
+                    });
+                    if repeated {
+                        suppressed_errors = suppressed_errors.saturating_add(1);
+                    } else {
+                        let suppressed = std::mem::take(&mut suppressed_errors);
+                        let suffix = if suppressed > 0 {
+                            format!("（此前已抑制 {suppressed} 条同类告警）")
+                        } else {
+                            String::new()
+                        };
+                        yino_logger::warning(&format!(
+                            "[tunnel-host] 连接中继 {relay_url} 异常：{error}{suffix}（将在 {} 秒后重连）",
+                            backoff.as_secs()
+                        ));
+                        last_error = Some((error.clone(), now));
+                    }
                     status.set_connection(TunnelConnectionState::Degraded, None, Some(error));
                 }
             }
@@ -346,6 +368,7 @@ async fn run_single_relay_connection(
         node_id: ctx.keypair.node_id(),
         public_key: ctx.keypair.public_key_b64(),
         reconnect_secret: reconnect_secret.clone(),
+        protocol_version: RELAY_CONTROL_PROTOCOL_VERSION,
     };
     let reg_text = serde_json::to_string(&reg).map_err(|e| e.to_string())?;
     ws_tx

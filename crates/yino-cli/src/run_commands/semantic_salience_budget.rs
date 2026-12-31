@@ -1,4 +1,4 @@
-//! 语义显著性评估输入的 24 KiB UTF-8 硬预算。
+//! 语义显著性评估输入的 48 KiB UTF-8 硬预算。
 //!
 //! 评估子代理只消费事实包的裁剪副本：原始 [`TurnOutcomeEnvelope`] 不被就地修改，
 //! 归档侧仍保留完整回执，因此裁剪不会让归档失去可核验性。裁剪结果通过
@@ -11,16 +11,23 @@ use yino_agent_runtime::{
     ExecutionEvidenceKind, ExecutionEvidenceRecord, ExecutionEvidenceStatus, TurnOutcomeEnvelope,
 };
 
-/// 序列化入口总预算：24 KiB，固定前缀与 JSON 一并计入。
-pub(crate) const SEMANTIC_SALIENCE_INPUT_BUDGET_BYTES: usize = 24 * 1024;
+/// 序列化入口总预算：48 KiB，固定前缀与 JSON 一并计入。
+///
+/// 线上观测到的真实事实包在 64 条上限下最高不到 15 KiB：真正触发裁剪的一直是条数与
+/// 验证引用上限，而不是字节预算。把预算抬到 48 KiB 是给扩容后的条数上限留出空间，
+/// 同时仍给快速评估模型一个明确的有界输入。
+pub(crate) const SEMANTIC_SALIENCE_INPUT_BUDGET_BYTES: usize = 48 * 1024;
 /// 进入评估事实包的证据条数上限。
-pub(crate) const SEMANTIC_SALIENCE_MAX_EVIDENCE_RECORDS: usize = 64;
+///
+/// 一次长工具链回合可能有数百条执行证据，64 条会让大量验证记录在保留集之外，
+/// 被验证记录随之降级；128 条覆盖实测的绝大多数回合，剩余情况仍由字节预算兜底。
+pub(crate) const SEMANTIC_SALIENCE_MAX_EVIDENCE_RECORDS: usize = 128;
 /// 单条证据的验证引用上限。
-pub(crate) const SEMANTIC_SALIENCE_MAX_VERIFICATION_REFS: usize = 8;
+pub(crate) const SEMANTIC_SALIENCE_MAX_VERIFICATION_REFS: usize = 16;
 /// 评估消息的固定前缀；字节预算必须把它算进去。
 pub(crate) const SEMANTIC_SALIENCE_MESSAGE_PREFIX: &str = "评估以下有界事实包：\n";
 /// 文本被裁剪时追加的可见标记。
-pub(crate) const TRIM_MARKER: &str = "…[已按24KiB预算裁剪]";
+pub(crate) const TRIM_MARKER: &str = "…[已按输入预算裁剪]";
 /// 会话、回合、路径等标识字段的单字段转义字节上限，避免超长标识撑爆预算。
 const MAX_IDENTIFIER_BYTES: usize = 512;
 /// 工具名与 Skill 名的单字段转义字节上限，仅在兜底降级时启用。
@@ -84,6 +91,19 @@ impl EnvelopeBudgetReport {
             self.identifiers_truncated,
         )
     }
+
+    /// 是否发生了会改变评估语义的实质损失：Verified 降级、Skill 失验、摘要被截或标识被截短。
+    ///
+    /// 常规的条数与引用上限裁剪不改写证据含义，只需 INFO 留痕；命中这些字段时仍升 WARN，
+    /// 让「评估看到的证据被改写」这件事在默认日志级别下可见。
+    pub(crate) fn material_loss(&self) -> bool {
+        self.downgraded_verified_records > 0
+            || self.dropped_skill_refs > 0
+            || self.selected_skill_demoted
+            || self.user_intent_chars_dropped > 0
+            || self.assistant_outcome_chars_dropped > 0
+            || self.identifiers_truncated > 0
+    }
 }
 
 /// 预算裁剪后的评估输入。
@@ -95,7 +115,7 @@ pub(crate) struct BudgetedSemanticPayload {
     pub(crate) report: EnvelopeBudgetReport,
 }
 
-/// 把事实包裁剪成不超过 24 KiB 的评估输入。
+/// 把事实包裁剪成不超过预算上限（48 KiB）与条数上限的评估输入。
 ///
 /// 入参不会被修改：所有裁剪都发生在克隆体上，原始归档保持完整可核验。
 /// 超出预算且无法安全裁剪时返回中文原因，由调用方按降级路径留痕。
@@ -124,7 +144,7 @@ pub(crate) fn budget_semantic_payload(
 
 /// 裁剪证据条数并清理悬空验证引用。
 ///
-/// 选择顺序按信息价值分桶（失败证据 > 写入 > 验证 > Skill 调用 > 普通执行），
+/// 选择顺序按信息价值分桶（失败证据 > 写入/被引用验证 > 验证 > Skill 调用 > 普通执行），
 /// 桶内保持原始运行顺序，因此 `receipt:N` 身份不会被重新编号。
 fn trim_evidence(
     records: &mut Vec<ExecutionEvidenceRecord>,
@@ -166,14 +186,22 @@ fn trim_evidence(
 }
 
 /// 按优先级分桶挑出保留记录，桶内维持原始下标顺序。
+///
+/// 被任一条记录的 `verification_refs` 引用的记录（验证回执）提到与写入证据同档的
+/// 优先级：保留的写入证据靠它们证明 Verified 状态，先丢验证回执只会让 Verified 被无故降级。
 fn select_records(records: &[ExecutionEvidenceRecord], max_records: usize) -> Vec<usize> {
+    let referenced: HashSet<&str> = records
+        .iter()
+        .flat_map(|record| record.verification_refs.iter().map(String::as_str))
+        .collect();
     let mut selected = Vec::with_capacity(max_records);
     for priority in 0..=RECORD_PRIORITY_BUCKETS {
         for (index, record) in records.iter().enumerate() {
             if selected.len() >= max_records {
                 break;
             }
-            if record_priority(record) == priority {
+            let referenced = referenced.contains(record.evidence_ref.as_str());
+            if record_priority(record, referenced) == priority {
                 selected.push(index);
             }
         }
@@ -183,12 +211,18 @@ fn select_records(records: &[ExecutionEvidenceRecord], max_records: usize) -> Ve
 }
 
 /// 证据的信息价值分桶：失败证据最需要保留，普通执行最容易牺牲。
-fn record_priority(record: &ExecutionEvidenceRecord) -> u8 {
+///
+/// `referenced` 表示该记录被其它记录的验证引用指向：这类记录是 Verified 状态的依据，
+/// 与写入证据同档优先保留。
+fn record_priority(record: &ExecutionEvidenceRecord, referenced: bool) -> u8 {
     if matches!(
         record.status,
         ExecutionEvidenceStatus::Attempted | ExecutionEvidenceStatus::Contradicted
     ) {
         return 0;
+    }
+    if record.kind == ExecutionEvidenceKind::ArtifactWrite || referenced {
+        return 1;
     }
     match record.kind {
         ExecutionEvidenceKind::ArtifactWrite => 1,

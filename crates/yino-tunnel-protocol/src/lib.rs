@@ -27,9 +27,10 @@ pub use noise::{
     ReplayWindow, ResponderHandshake, SeenEphemeralFilter,
 };
 pub use relay_wire::{
-    MAX_RELAY_PACKET_LEN, RELAY_DATA_FRAME_HEADER_LEN, RelayControlMessage, TunnelPairingInfo,
-    UdpCandidate, decode_relay_data_frame, decode_udp_reflect_request, decode_udp_reflect_response,
-    encode_relay_data_frame, encode_udp_reflect_request, encode_udp_reflect_response,
+    MAX_RELAY_PACKET_LEN, RELAY_CONTROL_PROTOCOL_VERSION, RELAY_DATA_FRAME_HEADER_LEN,
+    RelayControlMessage, TunnelPairingInfo, UdpCandidate, decode_relay_data_frame,
+    decode_udp_reflect_request, decode_udp_reflect_response, encode_relay_data_frame,
+    encode_udp_reflect_request, encode_udp_reflect_response,
 };
 
 #[cfg(test)]
