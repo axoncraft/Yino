@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{
-    FAILURE_FILE, FailureRecord, HANDLED_FILE, RelayMode, desktop_launcher_relative_path,
-    is_launchable, launcher_relative_path, resolve_desktop_launcher_at, resolve_launcher_at,
-    take_relaunch_argument, take_relaunch_mode_argument,
+    FAILURE_FILE, FailureRecord, HANDLED_FILE, RelayMode, is_launchable, launcher_relative_path,
+    resolve_desktop_launcher_at, resolve_launcher_at, take_relaunch_argument,
+    take_relaunch_mode_argument,
 };
 
 fn os(value: &str) -> OsString {
@@ -115,6 +115,8 @@ fn desktop_launcher_prefers_gui_binary_on_windows_and_falls_back() {
 
     #[cfg(windows)]
     {
+        use super::desktop_launcher_relative_path;
+
         let gui_launcher = root.join(desktop_launcher_relative_path());
         fs::write(&gui_launcher, b"gui").expect("GUI launcher 应可写入");
         let (preferred, needs_sub) =
