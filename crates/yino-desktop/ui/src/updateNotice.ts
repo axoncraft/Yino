@@ -1,4 +1,5 @@
 import type { DesktopUpdateSnapshot, UpdateCheck } from '@yino/ui-core/types';
+import { normalizeVersionTag } from '@yino/ui-core/releaseNotes';
 
 /*
  * 一次版本更新状态的唯一呈现口径。
@@ -12,7 +13,7 @@ export function updateStatusText(result: UpdateCheck | null, checking: boolean):
   if (checking) return '正在检测…';
   if (result === null) return '尚未检测';
   if (result.error.length > 0) return '暂时无法检测新版本';
-  if (result.update_available) return `发现新版本 ${result.latest}`;
+  if (result.update_available) return `发现新版本 ${normalizeVersionTag(result.latest)}`;
   return '已是最新版本';
 }
 
@@ -64,7 +65,7 @@ export function updateHint(result: UpdateCheck | null, openFailure: string | nul
   return {
     visible: true,
     label: '新版本',
-    detail: `新版本：${result.latest}`,
+    detail: `新版本：${normalizeVersionTag(result.latest)}`,
     href,
     tone: 'link',
     spinning: false,
@@ -74,6 +75,7 @@ export function updateHint(result: UpdateCheck | null, openFailure: string | nul
 /** 由权威更新快照得出关于页状态文本。 */
 export function desktopStatusText(snapshot: DesktopUpdateSnapshot | null): string {
   if (snapshot === null) return '尚未检测';
+  const target = normalizeVersionTag(snapshot.targetVersion);
   switch (snapshot.phase) {
     case 'idle':
       if (snapshot.hasChecked === false || (snapshot.hasChecked === undefined && snapshot.stageLabel.length === 0)) {
@@ -83,17 +85,15 @@ export function desktopStatusText(snapshot: DesktopUpdateSnapshot | null): strin
     case 'checking':
       return '正在检测…';
     case 'available':
-      return `发现新版本 ${snapshot.targetVersion}`;
+      return `发现新版本 ${target}`;
     case 'downloading':
-      return `正在后台下载 ${snapshot.targetVersion}（${snapshot.percent}%）`;
+      return `正在后台下载 ${target}（${snapshot.percent}%）`;
     case 'verifying':
-      return `正在校验并预装 ${snapshot.targetVersion}…`;
+      return `正在校验并准备 ${target}…`;
     case 'ready':
-      return `新版本 ${snapshot.targetVersion} 已准备就绪`;
+      return `新版本 ${target} 已准备就绪`;
     case 'installing':
-      return snapshot.targetVersion
-        ? `正在重启更新至 ${snapshot.targetVersion}…`
-        : '正在应用更新并重启…';
+      return target ? `正在重启更新至 ${target}…` : '正在应用更新并重启…';
     case 'error':
       return snapshot.failedOperation === 'check'
         ? '暂时无法检测新版本'
@@ -102,19 +102,25 @@ export function desktopStatusText(snapshot: DesktopUpdateSnapshot | null): strin
 }
 
 /** 由权威更新快照得出侧栏底部入口的呈现形态。 */
-export function desktopUpdateHint(snapshot: DesktopUpdateSnapshot | null): UpdateHintView {
+export function desktopUpdateHint(
+  snapshot: DesktopUpdateSnapshot | null,
+  skippedVersion: string | null = null,
+): UpdateHintView {
   if (snapshot === null) return HIDDEN;
   const fallbackHref = snapshot.downloadUrl || snapshot.releaseUrl;
+  const target = normalizeVersionTag(snapshot.targetVersion);
+  const skipped =
+    skippedVersion !== null && target.length > 0 && target === normalizeVersionTag(skippedVersion);
   switch (snapshot.phase) {
     case 'idle':
     case 'checking':
       return HIDDEN;
     case 'available': {
-      if (snapshot.targetVersion.length === 0) return HIDDEN;
+      if (target.length === 0 || skipped) return HIDDEN;
       return {
         visible: true,
         label: '新版本',
-        detail: `发现新版本 ${snapshot.targetVersion}，点击查看详情并更新`,
+        detail: `发现新版本 ${target}，点击查看详情并更新`,
         href: fallbackHref,
         tone: 'link',
         spinning: false,
@@ -124,7 +130,7 @@ export function desktopUpdateHint(snapshot: DesktopUpdateSnapshot | null): Updat
       return {
         visible: true,
         label: `下载中 ${snapshot.percent}%`,
-        detail: `正在下载 ${snapshot.targetVersion}（${snapshot.percent}%），点击查看进度或取消`,
+        detail: `正在下载 ${target}（${snapshot.percent}%），点击查看进度或取消`,
         href: fallbackHref,
         tone: 'link',
         spinning: true,
@@ -133,7 +139,7 @@ export function desktopUpdateHint(snapshot: DesktopUpdateSnapshot | null): Updat
       return {
         visible: true,
         label: '校验中…',
-        detail: `正在校验并预装 ${snapshot.targetVersion}`,
+        detail: `正在校验并准备 ${target}`,
         href: fallbackHref,
         tone: 'link',
         spinning: true,
@@ -142,7 +148,7 @@ export function desktopUpdateHint(snapshot: DesktopUpdateSnapshot | null): Updat
       return {
         visible: true,
         label: '重启更新',
-        detail: `新版本 ${snapshot.targetVersion} 已就绪，点击重启完成更新`,
+        detail: `新版本 ${target} 已就绪，点击重启完成更新`,
         href: fallbackHref,
         tone: 'primary',
         spinning: false,
@@ -151,7 +157,7 @@ export function desktopUpdateHint(snapshot: DesktopUpdateSnapshot | null): Updat
       return {
         visible: true,
         label: '正在更新…',
-        detail: `正在切换到 ${snapshot.targetVersion} 并重启`,
+        detail: `正在切换到 ${target} 并重启`,
         href: fallbackHref,
         tone: 'primary',
         spinning: true,

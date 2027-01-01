@@ -107,7 +107,10 @@ pub(super) fn apply_plan_to_snapshot(snapshot: &mut DesktopUpdateSnapshot, plan:
     snapshot.technical_details.clear();
     if plan.update_available {
         snapshot.phase = UpdatePhase::Available;
-        snapshot.stage_label = format!("发现新版本 {}", plan.latest);
+        snapshot.stage_label = format!(
+            "发现新版本 {}",
+            yino_config::normalize_version_tag(&plan.latest)
+        );
     } else {
         snapshot.phase = UpdatePhase::Idle;
         snapshot.stage_label = "已是最新版本".to_owned();

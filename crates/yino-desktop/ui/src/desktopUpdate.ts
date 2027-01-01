@@ -1,5 +1,6 @@
 import React from 'react';
 import type { DesktopUpdateSnapshot, RestartReadiness } from '@yino/ui-core/types';
+import { normalizeVersionTag } from '@yino/ui-core/releaseNotes';
 import {
   desktopUpdateCancel,
   desktopUpdateCheck,
@@ -18,6 +19,30 @@ import {
  * 侧栏底部入口、更新弹窗与设置 › 关于共用这一份状态。
  */
 
+const SKIPPED_VERSION_KEY = 'yino.desktop.skippedUpdateVersion';
+
+function readSkippedVersion(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(SKIPPED_VERSION_KEY);
+    const normalized = normalizeVersionTag(raw);
+    return normalized.length > 0 ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSkippedVersion(version: string | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const normalized = normalizeVersionTag(version);
+    if (normalized.length === 0) localStorage.removeItem(SKIPPED_VERSION_KEY);
+    else localStorage.setItem(SKIPPED_VERSION_KEY, normalized);
+  } catch {
+    // 忽略受限存储异常
+  }
+}
+
 export interface DesktopUpdateViewState {
   snapshot: DesktopUpdateSnapshot | null;
   dialogOpen: boolean;
@@ -25,6 +50,7 @@ export interface DesktopUpdateViewState {
   probingReadiness: boolean;
   submitting: boolean;
   commandError: string | null;
+  skippedVersion: string | null;
 }
 
 const INITIAL: DesktopUpdateViewState = {
@@ -34,6 +60,7 @@ const INITIAL: DesktopUpdateViewState = {
   probingReadiness: false,
   submitting: false,
   commandError: null,
+  skippedVersion: readSkippedVersion(),
 };
 
 let state: DesktopUpdateViewState = INITIAL;
@@ -187,6 +214,14 @@ export function openUpdateDialog(): void {
 export function closeUpdateDialog(): void {
   if (!state.dialogOpen) return;
   publish({ ...state, dialogOpen: false, commandError: null });
+}
+
+/** 跳过当前发现的新版本（仅隐藏侧栏提醒，关于页与托盘仍可随时更新）。 */
+export function skipCurrentUpdateVersion(): void {
+  const version = normalizeVersionTag(state.snapshot?.targetVersion);
+  if (version.length === 0) return;
+  writeSkippedVersion(version);
+  publish({ ...state, skippedVersion: version, dialogOpen: false, commandError: null });
 }
 
 /** 开始后台下载并预装当前检出的新版本。 */

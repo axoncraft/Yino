@@ -431,7 +431,10 @@ impl DesktopUpdater {
             guard.snapshot.total_bytes = total;
             guard.snapshot.percent = 100;
             guard.snapshot.speed_bps = 0;
-            guard.snapshot.stage_label = format!("新版本 {} 已准备就绪", plan.latest);
+            guard.snapshot.stage_label = format!(
+                "新版本 {} 已准备就绪",
+                yino_config::normalize_version_tag(&plan.latest)
+            );
             guard.snapshot.failed_operation.clear();
             guard.snapshot.error.clear();
             guard.snapshot.hint.clear();
@@ -462,7 +465,7 @@ impl DesktopUpdater {
                 guard.snapshot.phase = UpdatePhase::Idle;
             }
             guard.snapshot.speed_bps = 0;
-            guard.snapshot.stage_label = "已取消下载（保留断点分片）".to_owned();
+            guard.snapshot.stage_label = "已取消下载，下次可继续".to_owned();
             guard.snapshot.clone()
         };
         self.emit_current(&next);

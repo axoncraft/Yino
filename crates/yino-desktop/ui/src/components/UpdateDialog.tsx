@@ -2,14 +2,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 import * as ipc from '@yino/ui-core/ipc';
 import { Button } from '@yino/ui-core/components/ui/controls';
 import { Dialog, type DialogAction } from '@yino/ui-core/components/ui/modal';
+import { ReleaseNotesView } from '@yino/ui-core/components/ui/ReleaseNotesView';
 import { Banner, Panel, StateDot, Text } from '@yino/ui-core/components/ui/surfaces';
 import { UpdateProgressBar, formatBytes } from '@yino/ui-core/components/ui/UpdateProgressBar';
 import { AlertCircleIcon } from '@yino/ui-core/icons';
+import { normalizeVersionTag } from '@yino/ui-core/releaseNotes';
 import {
   cancelUpdateDownload,
   checkForUpdate,
   closeUpdateDialog,
   installUpdateAndRestart,
+  skipCurrentUpdateVersion,
   startUpdateDownload,
   useDesktopUpdate,
   useDesktopUpdateSelector,
@@ -37,6 +40,8 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
 
   if (snapshot === null) return null;
 
+  const currentVersion = normalizeVersionTag(snapshot.currentVersion);
+  const targetVersion = normalizeVersionTag(snapshot.targetVersion);
   const fallbackHref = snapshot.downloadUrl || snapshot.releaseUrl;
   const activeCount =
     (readiness?.interactionsProcessing ?? 0) + (readiness?.interactionsPending ?? 0);
@@ -46,7 +51,12 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
     rawFailure.length > 0 &&
     !(snapshot.phase === 'error' && rawFailure === snapshot.error);
   const canInAppUpdate = snapshot.inAppSupported ?? snapshot.managedInstall;
-  const showTargetRelease = snapshot.phase !== 'idle' && snapshot.phase !== 'checking';
+  const showTargetRelease =
+    snapshot.phase !== 'idle' && snapshot.phase !== 'checking' && targetVersion.length > 0;
+  const showReleaseNotes = snapshot.phase === 'available' || snapshot.phase === 'ready';
+  const hasChecked =
+    snapshot.hasChecked === true ||
+    (snapshot.hasChecked === undefined && snapshot.stageLabel.length > 0);
 
   let title = '版本更新';
   let primary: DialogAction | undefined;
@@ -57,20 +67,20 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
     case 'checking':
       title = '正在检测更新';
       primary = {
-        label: '正在检测更新…',
+        label: '正在检测…',
         busy: true,
-        busyLabel: '正在检测更新…',
+        busyLabel: '正在检测…',
         onClick: () => undefined,
       };
       secondary = {
         label: '关闭',
         onClick: closeUpdateDialog,
       };
-      hint = '正在连接 GitHub 获取最新发布信息';
+      hint = '正在获取最新版本信息…';
       break;
 
     case 'available':
-      title = `发现新版本 ${snapshot.targetVersion}`;
+      title = `发现新版本 ${targetVersion}`;
       if (canInAppUpdate) {
         primary = {
           label: '立即更新',
@@ -83,7 +93,7 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
           disabled: submitting,
           onClick: closeUpdateDialog,
         };
-        hint = snapshot.totalBytes > 0 ? `更新包大小约 ${formatBytes(snapshot.totalBytes)}` : undefined;
+        hint = snapshot.totalBytes > 0 ? `更新包约 ${formatBytes(snapshot.totalBytes)}` : undefined;
       } else {
         primary = {
           label: '前往下载',
@@ -95,13 +105,13 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
           onClick: closeUpdateDialog,
         };
         hint = snapshot.managedInstall
-          ? '本次发布缺少当前平台的完整应用内更新包，请前往发布页下载'
-          : '当前为非受管运行模式，请前往发布页获取安装包';
+          ? '本次发布缺少当前平台的自动更新包，请前往发布页下载'
+          : '当前安装方式暂不支持自动更新，请前往发布页下载安装包';
       }
       break;
 
     case 'downloading':
-      title = `正在下载 ${snapshot.targetVersion}`;
+      title = `正在下载 ${targetVersion}`;
       primary = {
         label: '后台下载',
         onClick: closeUpdateDialog,
@@ -112,20 +122,20 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
         disabled: submitting,
         onClick: () => void cancelUpdateDownload(),
       };
-      hint = '关闭窗口后仍将在后台继续下载，可随时断点续传';
+      hint = '关闭窗口后仍会继续下载，下次打开可续传';
       break;
 
     case 'verifying':
-      title = `正在预装 ${snapshot.targetVersion}`;
+      title = `正在准备更新 ${targetVersion}`;
       primary = {
         label: '后台等待',
         onClick: closeUpdateDialog,
       };
-      hint = '正在校验 SHA-256 并解压至受管版本目录';
+      hint = '正在校验安装包并准备更新…';
       break;
 
     case 'ready':
-      title = `新版本 ${snapshot.targetVersion} 已准备就绪`;
+      title = `新版本 ${targetVersion} 已准备就绪`;
       primary = {
         label: readiness?.activeTasks ? '停止任务并重启更新' : '立即重启更新',
         busy: probingReadiness || submitting,
@@ -177,15 +187,16 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
       break;
 
     default:
-      title = '已是最新版本';
+      title = hasChecked ? '已是最新版本' : '版本更新';
       primary = {
-        label: '检查更新',
+        label: hasChecked ? '重新检测' : '检查更新',
         onClick: () => void checkForUpdate(true),
       };
       secondary = {
         label: '关闭',
         onClick: closeUpdateDialog,
       };
+      hint = hasChecked ? '当前已是最新正式版本' : '尚未检查更新，点击即可获取最新版本信息';
       break;
   }
 
@@ -201,17 +212,25 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
     >
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Text size="sm" tone="secondary">
-            当前版本 {snapshot.currentVersion}
-            {showTargetRelease && snapshot.targetVersion.length > 0
-              ? ` → 目标版本 ${snapshot.targetVersion}`
-              : ''}
+          <Text size="sm" tone="secondary" className="tabular-nums">
+            {showTargetRelease ? `${currentVersion} → ${targetVersion}` : `当前版本 ${currentVersion}`}
           </Text>
-          {showTargetRelease && snapshot.totalBytes > 0 && (
-            <Text size="xs" tone="tertiary" className="tabular-nums">
-              {formatBytes(snapshot.totalBytes)}
-            </Text>
-          )}
+          <div className="flex items-center gap-2.5">
+            {showTargetRelease && snapshot.totalBytes > 0 && (
+              <Text size="xs" tone="tertiary" className="tabular-nums">
+                {formatBytes(snapshot.totalBytes)}
+              </Text>
+            )}
+            {snapshot.phase === 'available' && canInAppUpdate && fallbackHref.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openFallback(snapshot.releaseUrl || fallbackHref)}
+                className="text-xs text-text-link hover:text-text-primary hover:underline cursor-pointer"
+              >
+                查看发行页
+              </button>
+            )}
+          </div>
         </div>
 
         {snapshot.phase === 'downloading' && (
@@ -276,21 +295,19 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
           <Banner tone="danger" icon={<AlertCircleIcon size={14} />} title={rawFailure} />
         )}
 
-        {showTargetRelease && snapshot.releaseNotes.length > 0 && (
+        {showReleaseNotes && (
           <div className="space-y-1.5">
-            <Text size="xs" tone="tertiary" strong className="block">
-              更新说明
+            <Text size="xs" strong tone="secondary" className="block">
+              更新内容
             </Text>
-            <div className="max-h-48 overflow-y-auto scroll-visible rounded-sm bg-surface-sunken p-3 text-xs text-text-secondary whitespace-pre-wrap leading-5">
-              {snapshot.releaseNotes}
-            </div>
+            <ReleaseNotesView notes={snapshot.releaseNotes} maxHeightClassName="max-h-56" />
           </div>
         )}
 
-        {snapshot.phase === 'available' && canInAppUpdate && fallbackHref.length > 0 && (
-          <div className="flex justify-end">
-            <Button variant="ghost" size="sm" onClick={() => openFallback(fallbackHref)}>
-              在浏览器中打开发布页
+        {snapshot.phase === 'available' && (
+          <div className="flex justify-start">
+            <Button variant="ghost" size="sm" onClick={skipCurrentUpdateVersion}>
+              跳过此版本
             </Button>
           </div>
         )}

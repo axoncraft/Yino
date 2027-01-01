@@ -106,7 +106,7 @@ pub(crate) fn parse_release_plan(
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let version = latest.trim().trim_start_matches('v').to_owned();
+    let version = yino_config::normalize_version_tag(&latest);
     let release_url = payload
         .get("html_url")
         .and_then(serde_json::Value::as_str)
@@ -340,12 +340,7 @@ fn is_sha256_hex(value: &str) -> bool {
 }
 
 fn truncate_notes(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.chars().count() <= RELEASE_NOTES_LIMIT {
-        return trimmed.to_owned();
-    }
-    let kept: String = trimmed.chars().take(RELEASE_NOTES_LIMIT).collect();
-    format!("{kept}…")
+    yino_config::extract_release_summary(raw, RELEASE_NOTES_LIMIT)
 }
 
 #[cfg(test)]

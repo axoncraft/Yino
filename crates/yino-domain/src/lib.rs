@@ -90,6 +90,8 @@ mod user_question;
 
 #[path = "model/notification.rs"]
 mod notification;
+#[path = "model/release_notes.rs"]
+mod release_notes;
 pub use activity::{ActivityQuery, ActivitySnapshot};
 pub use attachment::{
     AttachmentKind, AttachmentPromptPolicy, AttachmentRef, AttachmentReviewState,
@@ -198,6 +200,7 @@ pub use pricing::{
 pub use principal::{RunPrincipalContext, YINO_OWNER_ID_PREFIX, YinoOwnerId};
 pub use quoted_message::QuotedMessageContext;
 pub use ratio::{FULL_RATIO_BASIS_POINTS, ratio_basis_points};
+pub use release_notes::{extract_release_summary, normalize_version_tag, truncate_release_notes};
 pub use remote::{
     RemoteAction, RemoteCapabilityPolicy, RemoteDenialReason, RemoteSessionProjection,
     RemoteVisibility,

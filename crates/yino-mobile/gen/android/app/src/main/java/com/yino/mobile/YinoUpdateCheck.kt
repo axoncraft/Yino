@@ -38,7 +38,7 @@ object YinoUpdateCheck {
         context,
         CHANNEL_UPDATE,
         YinoNotifier.UPDATE_NOTIFICATION_ID,
-        "发现新版本 v$latest",
+        "发现新版本 $latest",
         "点击打开 Yino 更新",
         null
       )

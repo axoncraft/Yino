@@ -158,7 +158,7 @@ pub fn build_state(app: &AppHandle) -> TrayMenuStateDto {
             | crate::updater::UpdatePhase::Installing
     );
     let update_version = if update_available && !snap.target_version.is_empty() {
-        Some(snap.target_version)
+        Some(yino_config::normalize_version_tag(&snap.target_version))
     } else {
         None
     };

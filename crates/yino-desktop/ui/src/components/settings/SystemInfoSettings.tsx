@@ -7,7 +7,6 @@ import {
   checkForUpdate,
   ensureUpdateChecked,
   openUpdateDialog,
-  startUpdateDownload,
   useDesktopUpdate,
 } from '../../desktopUpdate';
 import { desktopStatusText } from '../../updateNotice';
@@ -42,7 +41,7 @@ const ChannelLink: React.FC<{ label: string; url: string; onOpen: (url: string) 
 export const SystemInfoSettings: React.FC = () => {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { snapshot, submitting, commandError } = useDesktopUpdate();
+  const { snapshot, commandError } = useDesktopUpdate();
 
   const load = useCallback(async () => {
     try {
@@ -110,11 +109,10 @@ export const SystemInfoSettings: React.FC = () => {
             <Button
               variant="primary"
               size="md"
-              disabled={submitting}
-              onClick={() => void startUpdateDownload()}
+              onClick={openUpdateDialog}
             >
               <DownloadIcon size={13} />
-              下载更新
+              查看更新
             </Button>
           ) : phase === 'ready' ? (
             <Button variant="primary" size="md" onClick={openUpdateDialog}>

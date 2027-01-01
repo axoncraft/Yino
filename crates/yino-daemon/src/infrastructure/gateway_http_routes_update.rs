@@ -544,12 +544,7 @@ fn is_sha256_hex(value: &str) -> bool {
 }
 
 fn truncate_notes(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.chars().count() <= RELEASE_NOTES_LIMIT {
-        return trimmed.to_owned();
-    }
-    let prefix: String = trimmed.chars().take(RELEASE_NOTES_LIMIT).collect();
-    format!("{prefix}…")
+    yino_domain::extract_release_summary(raw, RELEASE_NOTES_LIMIT)
 }
 
 /// `owner/name` 形态的仓库标识；构建元数据异常时返回 None。

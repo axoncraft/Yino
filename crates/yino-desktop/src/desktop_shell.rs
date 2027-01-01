@@ -13,7 +13,6 @@ use tauri::image::Image;
 use tauri::menu::{IconMenuItem, IsMenuItem, Menu, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::conversation::wire::StreamEvent;
@@ -308,13 +307,9 @@ fn tray_item(
 
 /// 托盘菜单的「检查更新」。
 ///
-/// 与界面的更新入口共用 `release_channel::check_update` 这一份事实源，
-/// 因此两条入口给出的结论必然一致。检查要走网络，放在独立线程上执行，
-/// 菜单事件不阻塞主线程。
-///
-/// 回执用系统模态对话框而不是系统通知：三平台的通知权限与投递状态各不相同
-/// （Linux 需要通知守护进程，macOS 需要应用已获授权），而对话框是用户刚点下
-/// 这个动作的直接回执，缺少回执就等于点了没反应。
+/// 与界面的更新入口共用 `updater::shared()` 这唯一一份权威状态机，
+/// 检查要走网络，放在独立线程上执行，不阻塞菜单事件。所有结论统一拉起主窗口
+/// 并打开应用内 `UpdateDialog` 呈现，确保主题、交互与文案完全一致。
 /// 供托盘菜单与应用菜单共用的检查更新入口。
 pub(crate) fn trigger_check_updates(app: &AppHandle) {
     check_updates_from_tray(app);
@@ -323,67 +318,10 @@ pub(crate) fn trigger_check_updates(app: &AppHandle) {
 fn check_updates_from_tray(app: &AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
-        let snap = crate::updater::shared().check(true);
-        match snap.phase {
-            crate::updater::UpdatePhase::Available
-            | crate::updater::UpdatePhase::Downloading
-            | crate::updater::UpdatePhase::Verifying
-            | crate::updater::UpdatePhase::Ready
-            | crate::updater::UpdatePhase::Installing => {
-                show_main_window(&handle);
-                let _ = handle.emit_to(MAIN_WINDOW, crate::updater::OPEN_UPDATE_DIALOG_EVENT, ());
-            }
-            crate::updater::UpdatePhase::Error => {
-                let body = if snap.hint.is_empty() {
-                    snap.error
-                } else {
-                    format!("{}\n{}", snap.error, snap.hint)
-                };
-                show_update_dialog(&handle, "检查更新失败", &body, &snap.release_url);
-            }
-            crate::updater::UpdatePhase::Checking => {
-                show_update_dialog(
-                    &handle,
-                    "正在检查更新",
-                    "后台正在检测新版本，请稍候片刻后再试。",
-                    "",
-                );
-            }
-            crate::updater::UpdatePhase::Idle => {
-                show_update_dialog(
-                    &handle,
-                    "已是最新版本",
-                    &format!("当前版本 {}", snap.current_version),
-                    "",
-                );
-            }
-        }
+        let _snap = crate::updater::shared().check(true);
+        show_main_window(&handle);
+        let _ = handle.emit_to(MAIN_WINDOW, crate::updater::OPEN_UPDATE_DIALOG_EVENT, ());
     });
-}
-
-/// 弹出更新结论：有发布页时给一个「打开发布页」按钮，其余情况只报告结论。
-fn show_update_dialog(app: &AppHandle, title: &str, body: &str, release_url: &str) {
-    let buttons = if release_url.is_empty() {
-        MessageDialogButtons::OkCustom("知道了".to_owned())
-    } else {
-        MessageDialogButtons::OkCancelCustom("打开发布页".to_owned(), "稍后".to_owned())
-    };
-    let handle = app.clone();
-    let target = release_url.to_owned();
-    app.dialog()
-        .message(body)
-        .title(title)
-        .buttons(buttons)
-        .show(move |confirmed| {
-            if !confirmed || target.is_empty() {
-                return;
-            }
-            // 打开动作与界面里的下载入口同源：统一经 scheme 校验的打开入口。
-            let _ = handle;
-            if let Err(error) = crate::process::open_external_url(target.clone()) {
-                eprintln!("Yino 打开发布页失败：{error}");
-            }
-        });
 }
 
 /// 更新检查结果到回执文案：三种结论各有明确标题，正文只给版本事实。
@@ -402,8 +340,9 @@ fn update_notice(result: &UpdateCheckDto) -> (String, String) {
         return ("检查更新失败".to_owned(), body);
     }
     if result.update_available {
+        let latest = yino_config::normalize_version_tag(&result.latest);
         return (
-            format!("发现新版本 {}", result.latest),
+            format!("发现新版本 {latest}"),
             format!("当前版本 {}，可在设置的关于页里打开下载页", result.current),
         );
     }
@@ -652,7 +591,7 @@ mod tests {
         };
 
         let (title, body) = update_notice(&result("v0.2.0", true, "", ""));
-        assert_eq!(title, "发现新版本 v0.2.0");
+        assert_eq!(title, "发现新版本 0.2.0");
         assert!(body.contains("0.1.0"));
 
         let (title, body) = update_notice(&result("v0.1.0", false, "", ""));

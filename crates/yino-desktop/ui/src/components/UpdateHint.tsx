@@ -23,7 +23,7 @@ function sameHint(a: UpdateHintView, b: UpdateHintView): boolean {
  */
 export const UpdateHint: React.FC = () => {
   const hint = useDesktopUpdateSelector(
-    (view) => desktopUpdateHint(view.snapshot),
+    (view) => desktopUpdateHint(view.snapshot, view.skippedVersion),
     sameHint,
   );
 

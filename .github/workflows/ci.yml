@@ -107,6 +107,9 @@ jobs:
 
       - name: 架构与代码边界门禁
         run: python3 tools/check-architecture.py
+
+      - name: 发布说明与防漂移门禁
+        run: python3 tools/release-notes.py check
   # 轻量门禁：master 直推时唯一的编译侧检查，不跑三端矩阵（约 2-3 分钟）。
   quick:
     name: Quick Gate

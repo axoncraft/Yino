@@ -27,7 +27,7 @@ interface TrayMenuState {
 }
 
 const DEFAULT_STATE: TrayMenuState = {
-  version: '0.3.1',
+  version: '',
   theme: 'paper',
   mainVisible: true,
   islandSupported: true,
@@ -138,7 +138,9 @@ export const TrayMenuApp: React.FC = () => {
           <div className="flex-1 min-w-0">
             <div className="flex items-baseline gap-1.5">
               <span className="text-row font-semibold text-text-primary leading-4">Yino</span>
-              <span className="font-mono text-2xs text-text-tertiary">v{state.version}</span>
+              {state.version && (
+                <span className="font-mono text-2xs text-text-tertiary">v{state.version.replace(/^v+/i, '')}</span>
+              )}
             </div>
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface hairline border-border-hairline px-2 py-0.5 text-2xs font-medium text-text-secondary">
@@ -214,7 +216,7 @@ export const TrayMenuApp: React.FC = () => {
             <span className="flex-1 truncate">检查更新</span>
             {state.updateAvailable && state.updateVersion !== null && (
               <span className="shrink-0 rounded-full bg-focus-soft px-1.5 py-0.5 font-mono text-2xs font-medium text-text-link">
-                v{state.updateVersion}
+                v{state.updateVersion.replace(/^v+/i, '')}
               </span>
             )}
           </button>

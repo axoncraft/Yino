@@ -744,83 +744,22 @@ jobs:
           echo "SHA256SUMS.asc 已生成"
         continue-on-error: true
 
-      - name: 提取版本号与 Changelog
+      - name: 校验 Changelog 并渲染 Release 正文
         id: meta
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          python3 tools/release-notes.py check --require-version "${VERSION}"
+          python3 tools/release-notes.py render \
+            --version "${VERSION}" \
+            --dist-dir all-dist \
+            --output all-dist/RELEASE_NOTES.md
 
       - name: 发布到 GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           name: "Yino ${{ github.ref_name }}"
-          body: |
-            ## Yino ${{ github.ref_name }}
-
-            ### 安装方式
-
-            **macOS / Linux — 一键安装：**
-            ```sh
-            curl -fsSL https://raw.githubusercontent.com/axoncraft/Yino/master/scripts/install.sh | sh
-            ```
-
-            **Windows PowerShell — 一键安装：**
-            ```powershell
-            irm https://raw.githubusercontent.com/axoncraft/Yino/master/scripts/install.ps1 | iex
-            ```
-
-            **Windows — MSI 安装包：**
-            下载下方 `yino-${{ github.ref_name }}-x86_64-pc-windows-msvc.msi` 双击安装。
-
-            **macOS — .pkg 安装包：**
-            下载下方对应架构的 `.pkg` 文件双击安装。
-
-            **Linux — .deb 安装包：**
-            ```sh
-            sudo dpkg -i yino-*.deb
-            ```
-
-            **Android — APK：**
-            下载 `yino-${{ github.ref_name }}-aarch64.apk` 安装；首次安装需在系统设置里允许该应用安装未知来源。
-
-            **Homebrew：**
-            ```sh
-            brew tap axoncraft/tap
-            brew install yino
-            ```
-
-            ### 文件校验
-
-            下载 `SHA256SUMS` 后运行：
-            ```sh
-            sha256sum --check SHA256SUMS
-            ```
-
-            ### 平台支持
-
-            产物按**后端（CLI/Daemon）**与**桌面端（GUI）**分开打包，按需下载：
-
-            | 文件 | 平台 |
-            |------|------|
-            | `yino-*-x86_64-pc-windows-msvc.zip` | Windows x64 后端 (portable) |
-            | `yino-desktop-*-x86_64-pc-windows-msvc.zip` | Windows x64 桌面端 (GUI) |
-            | `yino-*-x86_64-pc-windows-msvc.msi` | Windows x64 安装包 (后端 + 桌面端) |
-            | `yino-*-aarch64-apple-darwin.tar.gz` | macOS Apple Silicon 后端 |
-            | `yino-desktop-*-aarch64-apple-darwin.tar.gz` | macOS Apple Silicon 桌面端 |
-            | `yino-*-x86_64-apple-darwin.tar.gz` | macOS Intel 后端 |
-            | `yino-desktop-*-x86_64-apple-darwin.tar.gz` | macOS Intel 桌面端 |
-            | `yino-*-x86_64-unknown-linux-gnu.tar.gz` | Linux x64 后端 (glibc) |
-            | `yino-desktop-*-x86_64-unknown-linux-gnu.tar.gz` | Linux x64 桌面端 |
-            | `yino-*-aarch64-unknown-linux-gnu.tar.gz` | Linux ARM64 后端 |
-            | `yino-desktop-*-aarch64-unknown-linux-gnu.tar.gz` | Linux ARM64 桌面端 |
-            | `yino-*-x86_64-unknown-linux-musl.tar.gz` | Linux x64 后端 (musl/静态链接，仅后端) |
-            | `yino-*-x86_64-unknown-linux-gnu.deb` | Linux x64 (.deb, 后端) |
-            | `yino-*-aarch64-unknown-linux-gnu.deb` | Linux ARM64 (.deb, 后端) |
-            | `yino-*-aarch64-apple-darwin.pkg` | macOS Apple Silicon (.pkg, 后端) |
-            | `yino-*-x86_64-apple-darwin.pkg` | macOS Intel (.pkg, 后端) |
-            | `yino-*-aarch64.apk` | Android (aarch64, 移动端) |
-            | `SHA256SUMS` | 所有文件校验和 |
-            | `SHA256SUMS.asc` | GPG 分离签名 |
+          body_path: all-dist/RELEASE_NOTES.md
           draft: false
           prerelease: false
           files: |

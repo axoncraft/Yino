@@ -104,6 +104,8 @@ pub const PROVIDER_WIRE_TRANSPORT_WEBSOCKET: &str = "websocket";
 pub use yino_domain::DEFAULT_CHANNEL_PRIORITY;
 /// 渠道默认权重（再导出 domain 常量）。
 pub use yino_domain::DEFAULT_CHANNEL_WEIGHT;
+/// 发布版本号规范化与更新摘要提取（再导出 domain 纯函数，供桌面端与网关共用同一口径）。
+pub use yino_domain::{extract_release_summary, normalize_version_tag, truncate_release_notes};
 
 /// 配置来源类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

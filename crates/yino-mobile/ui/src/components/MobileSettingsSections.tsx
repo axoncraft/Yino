@@ -1,5 +1,6 @@
 import React from 'react';
 import { BRAND_DISPLAY_NAME, BRAND_SLOGAN } from '@yino/ui-core/brand';
+import { normalizeVersionTag } from '@yino/ui-core/releaseNotes';
 import { openWebLink } from '@yino/ui-core/conversation/openWebLink';
 import { latencyText } from '@yino/ui-core/connectionState';
 import type { ConnectionSnapshot } from '@yino/ui-core/connectionTypes';
@@ -380,7 +381,7 @@ export const MobileAboutPanel: React.FC<{ sysInfo: SystemInfo | null }> = ({ sys
         ) : update.result !== null ? (
           <Text tone="secondary" size="xs" className="block text-center">
             {update.result.update_available
-              ? `发现新版本 ${update.result.latest}`
+              ? `发现新版本 ${normalizeVersionTag(update.result.latest)}`
               : `已是最新版本 ${update.result.current}`}
           </Text>
         ) : null}

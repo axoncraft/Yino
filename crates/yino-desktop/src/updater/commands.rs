@@ -57,8 +57,9 @@ pub(super) fn notify_ready_if_unfocused(app: &AppHandle, target_version: &str) {
     if focused {
         return;
     }
+    let display_version = yino_config::normalize_version_tag(target_version);
     let title = "Yino 新版本已就绪".to_owned();
-    let body = format!("版本 {target_version} 已下载完成，点击前往重启更新");
+    let body = format!("版本 {display_version} 已下载完成，点击前往重启更新");
     // 开启悬浮球时由悬浮球接管新版本提醒，点击卡片直达「设置 › 关于」。
     if crate::companion_island::deliver_notification(
         app,
@@ -80,7 +81,7 @@ pub(super) fn notify_ready_if_unfocused(app: &AppHandle, target_version: &str) {
         .builder()
         .title(title)
         .body(format!(
-            "版本 {target_version} 已下载完成，点击托盘或侧栏即可重启更新"
+            "版本 {display_version} 已下载完成，点击托盘或侧栏即可重启更新"
         ))
         .show();
 }

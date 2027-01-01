@@ -26,7 +26,7 @@ function updateCheck(overrides = {}) {
 test('关于页的结论只有三种口径，外加检测中与未检测两个过渡态', () => {
   assert.equal(updateStatusText(null, true), '正在检测…');
   assert.equal(updateStatusText(null, false), '尚未检测');
-  assert.equal(updateStatusText(updateCheck(), false), '发现新版本 v0.2.1');
+  assert.equal(updateStatusText(updateCheck(), false), '发现新版本 0.2.1');
   assert.equal(updateStatusText(updateCheck({ update_available: false, latest: 'v0.1.0' }), false), '已是最新版本');
   // 检测结论里的失败不区分原因：首屏只给产品口径的一句话。
   assert.equal(
@@ -39,7 +39,7 @@ test('确认有新版本时侧栏给出入口，提示里写明版本号', () =>
   const hint = updateHint(updateCheck(), null);
   assert.equal(hint.visible, true);
   assert.equal(hint.label, '新版本');
-  assert.equal(hint.detail, '新版本：v0.2.1');
+  assert.equal(hint.detail, '新版本：0.2.1');
   assert.equal(hint.tone, 'link');
   assert.equal(hint.href, 'https://example.invalid/releases/yino-0.2.1.msi');
 });
@@ -123,7 +123,7 @@ test('桌面状态机在侧栏入口与关于页保持同一套阶段映射', ()
     desktopStatusText(
       desktopSnapshot({ phase: 'downloading', targetVersion: 'v0.0.9', percent: 42 }),
     ),
-    '正在后台下载 v0.0.9（42%）',
+    '正在后台下载 0.0.9（42%）',
   );
 
   const verifying = desktopUpdateHint(
@@ -162,7 +162,7 @@ test('desktopStatusText 区分未检测与已是最新版本以及安装态', ()
   assert.equal(desktopStatusText(desktopSnapshot({ phase: 'installing' })), '正在应用更新并重启…');
   assert.equal(
     desktopStatusText(desktopSnapshot({ phase: 'installing', targetVersion: 'v0.0.9' })),
-    '正在重启更新至 v0.0.9…',
+    '正在重启更新至 0.0.9…',
   );
   assert.equal(
     desktopStatusText(desktopSnapshot({ phase: 'error', failedOperation: 'install', error: '占用' })),
@@ -171,5 +171,36 @@ test('desktopStatusText 区分未检测与已是最新版本以及安装态', ()
   assert.equal(
     desktopStatusText(desktopSnapshot({ phase: 'error', failedOperation: 'verify', error: '校验不匹配' })),
     '校验不匹配',
+  );
+});
+
+test('桌面端跳过版本仅隐藏 available 态，不影响下载与就绪态', () => {
+  assert.equal(
+    desktopUpdateHint(desktopSnapshot({ phase: 'available', targetVersion: 'v0.3.2' }), '0.3.2')
+      .visible,
+    false,
+  );
+  assert.equal(
+    desktopUpdateHint(desktopSnapshot({ phase: 'available', targetVersion: '0.3.2' }), 'v0.3.2')
+      .visible,
+    false,
+  );
+  assert.equal(
+    desktopUpdateHint(
+      desktopSnapshot({ phase: 'available', targetVersion: 'vv0.3.3' }),
+      '0.3.2',
+    ).detail,
+    '发现新版本 0.3.3，点击查看详情并更新',
+  );
+  assert.equal(
+    desktopUpdateHint(
+      desktopSnapshot({ phase: 'downloading', targetVersion: '0.3.2', percent: 30 }),
+      '0.3.2',
+    ).visible,
+    true,
+  );
+  assert.equal(
+    desktopUpdateHint(desktopSnapshot({ phase: 'ready', targetVersion: '0.3.2' }), '0.3.2').visible,
+    true,
   );
 });
