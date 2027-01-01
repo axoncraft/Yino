@@ -51,6 +51,7 @@ pub(super) enum TtsCommand {
         cue_id: u32,
         kind: String,
         text: String,
+        style: Option<String>,
         generation: u64,
     },
     Cancel,

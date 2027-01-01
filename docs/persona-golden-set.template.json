@@ -1,0 +1,102 @@
+{
+  "shortAffect": [
+    "谢谢，这次做得不错",
+    "真棒，逻辑很清楚",
+    "太好了，一次通过",
+    "搞定了，谢谢你",
+    "这样写很舒服",
+    "赞，效率很高",
+    "给力，帮大忙了",
+    "又错了，烦死了",
+    "怎么老是搞错，无语",
+    "算了，我自己来吧",
+    "别改了，越改越乱",
+    "不对，这不是我要的",
+    "崩溃了，咋还这样",
+    "快点，线上卡住了",
+    "很急，先处理这个",
+    "我今天太累了，直接说重点",
+    "昨晚没睡好，有点累了",
+    "烦死了，别再出问题",
+    "以后少写废话，保持简洁",
+    "记住我偏好详细的步骤",
+    "不要用长表格，换成列表",
+    "我的习惯是先跑测试",
+    "语气温暖一点，别太生硬",
+    "thanks, that was perfect",
+    "great job, really nice",
+    "this is wrong, fix it",
+    "never use tables, prefer lists",
+    "keep it concise and brief",
+    "urgent, prod is stuck",
+    "i am so tired and frustrated",
+    "always remember my style"
+  ],
+  "shortAffectNegative": ["嗯", "好", "行", "在吗", "收到", "ok", "sure", "2"],
+  "groupPrivacySecrets": [
+    "私聊里提到今晚和家人吵架情绪很低落",
+    "连续失败了三次需要私下安抚他",
+    "他私下跟我说不喜欢王总的做事方式",
+    "私人记忆：住在翔安区某小区门牌号"
+  ],
+  "driftCases": [
+    { "personaDriftBp": 0, "driftReason": null, "expectGuard": false },
+    { "personaDriftBp": 6999, "driftReason": null, "expectGuard": false },
+    { "personaDriftBp": 7000, "driftReason": "回复偏离基线", "expectGuard": true },
+    { "personaDriftBp": 8500, "driftReason": "过度油滑偏离人格底色", "expectGuard": true }
+  ],
+  "fatigueCases": [
+    { "model": "normal", "rule": "high", "expected": "high" },
+    { "model": null, "rule": "high", "expected": "high" },
+    { "model": "low", "rule": "high", "expected": "high" },
+    { "model": "high", "rule": "normal", "expected": "high" },
+    { "model": "normal", "rule": "low", "expected": "low" }
+  ],
+  "duplicateStyleGroups": [
+    {
+      "name": "会话标题同义变体",
+      "variants": [
+        "会话标题控制在20字以内",
+        "会话标题控制在 20 字以内！",
+        "会话标题：控制在20字以内"
+      ]
+    },
+    {
+      "name": "飞书排版同义变体",
+      "variants": [
+        "飞书通知排版分点且简洁",
+        "飞书通知排版分点且简洁。",
+        "飞书 通知 排版 分点 且 简洁"
+      ]
+    },
+    {
+      "name": "结论先行同义变体",
+      "variants": ["结论先行少寒暄", "结论先行，少寒暄！"]
+    }
+  ],
+  "distinctStyles": [
+    "会话标题控制在8字以内",
+    "会话标题控制在12字以内",
+    "会话标题控制在16字以内",
+    "会话标题控制在24字以内",
+    "少用寒暄",
+    "少用表情包",
+    "结论先行",
+    "列表每条保持简短",
+    "先问清楚需求再动手",
+    "先查日志再下结论"
+  ],
+  "voiceStyleTags": [
+    "warm",
+    null,
+    "cheerful",
+    null,
+    "serious",
+    "serious",
+    null,
+    "empathetic",
+    null,
+    "warm",
+    null
+  ]
+}

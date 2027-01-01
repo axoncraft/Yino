@@ -635,6 +635,8 @@ pub fn search_golden_hits(hub: &MemoryHub, query: &str, limit: usize) -> Vec<Mem
                     time_range: None,
                     max_tokens: None,
                     modality: None,
+                    tags: None,
+                    since_ms: None,
                 },
                 None,
                 hub.vector_store(),

@@ -201,6 +201,8 @@ fn hub_golden_search(
                 time_range: None,
                 max_tokens: None,
                 modality: None,
+                tags: None,
+                since_ms: None,
             },
             None,
             hub.vector_store(),

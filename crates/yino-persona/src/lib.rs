@@ -20,8 +20,8 @@ pub use application::{
 pub mod infrastructure;
 
 pub use domain::{
-    Audience, Channel, Daypart, ExpressionDirective, HumorLevel, Identity, PersonaCore,
-    PersonaError, PersonaEvent, PersonaMode, PersonaState, RuleCondition, SceneFrame, SceneRule,
-    Transition, TurnFinalStatus, TurnSettledInput, UserAffect, Verbosity, Voice, VoicePatch,
-    persona_state::FatigueLevel, resolve_expression, resolve_mode, transition,
+    Audience, Channel, Daypart, ExpressionDirective, HumorLevel, Identity, MoodLabel, PadVector,
+    PersonaCore, PersonaError, PersonaEvent, PersonaMode, PersonaState, RuleCondition, SceneFrame,
+    SceneRule, Transition, TurnFinalStatus, TurnSettledInput, UserAffect, Verbosity, Voice,
+    VoicePatch, persona_state::FatigueLevel, resolve_expression, resolve_mode, transition,
 };

@@ -99,6 +99,8 @@ fn anti_pattern_tokens_are_indexed_and_outrank_lower_weight_sections() {
                 time_range: None,
                 max_tokens: None,
                 modality: None,
+                tags: None,
+                since_ms: None,
             },
             None,
             vectors,

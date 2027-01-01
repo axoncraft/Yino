@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::SalienceVector;
 
-/// 语义显著性输出 schema 版本；v4 起引入 specificity 维度。
-pub const SEMANTIC_SALIENCE_SCHEMA_VERSION: u32 = 4;
+/// 语义显著性输出 schema 版本；v5 起引入可选 `styleMeta` 槽位元数据。
+pub const SEMANTIC_SALIENCE_SCHEMA_VERSION: u32 = 5;
 /// 引入 specificity 维度的起始版本。
 pub const SEMANTIC_SALIENCE_SPECIFICITY_SCHEMA_VERSION: u32 = 4;
 /// 兼容期接受的最低版本；低于此版本的输出整轮丢弃。
@@ -286,6 +286,21 @@ impl SemanticSalienceSignals {
     }
 }
 
+/// 习得风格槽位元数据（`styleMeta`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StyleMeta {
+    /// 风格大类：format / tone / delivery / workflow / boundary。
+    #[serde(default)]
+    pub category: String,
+    /// 作用域：global、channel:<name> 或 scene:<name>。
+    #[serde(default)]
+    pub scope: String,
+    /// 极性：prefer 或 avoid。
+    #[serde(default)]
+    pub polarity: String,
+}
+
 /// 轻量语义显著性评估结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -319,6 +334,9 @@ pub struct SemanticSalienceAssessment {
     /// 用户显式表达的表达风格偏好原文；仅在 style 候选时给出。
     #[serde(default)]
     pub style_candidate: Option<String>,
+    /// 风格槽位元数据（v5 起可选）；未给出时由确定性规则归类。
+    #[serde(default)]
+    pub style_meta: Option<StyleMeta>,
 }
 
 impl SemanticSalienceAssessment {
@@ -333,7 +351,11 @@ impl SemanticSalienceAssessment {
         let reason_required =
             drift < PERSONA_DRIFT_GUARD_BASIS_POINTS || self.drift_reason.is_some();
         let style_ok = self.style_candidate.as_deref().is_none_or(|candidate| {
-            !candidate.trim().is_empty() && candidate.chars().count() <= STYLE_CANDIDATE_MAX_CHARS
+            !candidate.trim().is_empty()
+                && candidate.chars().count() <= STYLE_CANDIDATE_MAX_CHARS
+                && self
+                    .candidate_types
+                    .contains(&SemanticMemoryCandidateType::Style)
         });
         reason_ok && reason_required && style_ok
     }

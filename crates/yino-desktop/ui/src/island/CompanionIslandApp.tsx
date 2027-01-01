@@ -548,8 +548,6 @@ export const CompanionIslandApp: React.FC = () => {
         setDragOver(false);
         if (event.dataTransfer.files.length > 0) void handleDropFiles(event.dataTransfer.files);
       }}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
       className={`h-full w-full ${tucked ? 'p-0' : 'p-[18px]'} flex ${
         expanded && fillHeight ? 'items-stretch justify-stretch' : 'items-center justify-center'
       } overflow-clip`}
@@ -668,6 +666,8 @@ export const CompanionIslandApp: React.FC = () => {
           stage={stage}
           bubbleRef={bubbleRef}
           onFanLabelVisibleChange={onFanLabelVisibleChange}
+          onHoverEnter={onMouseEnter}
+          onHoverLeave={onMouseLeave}
           onDraggingChange={setDragging}
           onExpandChat={revealChatDrawer}
           onStartCall={handleStartCall}

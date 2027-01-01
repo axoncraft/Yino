@@ -325,11 +325,12 @@ impl BackendPool {
     pub(super) async fn synth_cue_16k(
         &mut self,
         text: &str,
+        style: Option<&str>,
         generation: u64,
         signal_rx: &mut watch::Receiver<TtsSignal>,
     ) -> Result<Vec<u8>, ()> {
         let mut session = self
-            .open_turn(text, None, generation, signal_rx)
+            .open_turn(text, style, generation, signal_rx)
             .await
             .map_err(|_| ())?;
         if tokio::select! {

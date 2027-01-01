@@ -90,7 +90,12 @@ fn settled_input<'a>(
         persona_drift_bp: None,
         drift_reason: None,
         scene_audience: scene,
+        channel: "cli",
         signals: None,
+        style_outcome: None,
+        voice_style_applied: None,
+        voice_style_broken_mid_turn: None,
+        memory_touch_card_uri: None,
     }
 }
 
@@ -187,6 +192,7 @@ mod anti_assessment {
                 persona_drift_bp: Some(0),
                 drift_reason: None,
                 style_candidate: Some(text.to_owned()),
+                style_meta: None,
             })
         }
     }
@@ -213,7 +219,12 @@ fn settled_input_with_signals<'a>(
         persona_drift_bp: None,
         drift_reason: None,
         scene_audience: None,
+        channel: "cli",
         signals: Some(signals),
+        style_outcome: None,
+        voice_style_applied: None,
+        voice_style_broken_mid_turn: None,
+        memory_touch_card_uri: None,
     }
 }
 
@@ -256,19 +267,41 @@ fn rule_layer_fills_fatigue_when_assessment_is_absent() {
 }
 
 #[test]
-fn assessment_fatigue_always_wins_over_rule_advice() {
+fn objective_heavy_fatigue_cannot_be_downgraded_by_model() {
     let (root, config_path) = settle_fixture();
     let signals = dense_late_night_signals();
     let mut input = settled_input_with_signals(&config_path, TurnFinalStatus::Completed, &signals);
-    input.user_fatigue = Some("low");
+    input.user_fatigue = Some("normal");
 
     settle_persona_turn(&input);
 
     assert_eq!(
         load_owner_state(root.path()).fatigue_level,
-        yino_persona::FatigueLevel::Low,
-        "模型判定优先，规则层不得覆盖"
+        yino_persona::FatigueLevel::High,
+        "规则层判定客观高疲劳时不得被模型 normal 降级"
     );
+}
+
+#[test]
+fn fatigue_arbiter_matrix_preserves_heavy_floor_and_light_signal() {
+    use yino_persona::FatigueLevel::{High, Low, Normal};
+    let models = [None, Some(Low), Some(Normal), Some(High)];
+    let rules = [None, Some(Low), Some(Normal), Some(High)];
+    for model in models {
+        for rule in rules {
+            let (resolved, tag) = resolve_fatigue(model, rule);
+            if rule == Some(High) {
+                assert_eq!(resolved, Some(High), "Heavy 下界不得被降级: {model:?}");
+            }
+            if model == Some(Normal) && rule == Some(Low) {
+                assert_eq!(resolved, Some(Low));
+                assert_eq!(tag, "rule_keep_light");
+            }
+            if model.is_none() {
+                assert_eq!(resolved, rule);
+            }
+        }
+    }
 }
 
 #[test]
@@ -380,6 +413,8 @@ fn style_candidate_is_recorded_then_published_into_stable_segment() {
     capture_style_candidate(
         &config_path,
         DisclosurePolicy::PrivateOnly,
+        Some("private"),
+        "cli",
         Some(&assessment.0),
         Some("user:turn-7"),
     );
@@ -409,6 +444,8 @@ fn style_candidate_is_dropped_when_evidence_misses_the_user_message() {
     capture_style_candidate(
         &config_path,
         DisclosurePolicy::PrivateOnly,
+        Some("private"),
+        "cli",
         Some(&assessment.0),
         Some("user:turn-7"),
     );
@@ -427,6 +464,8 @@ fn style_candidate_is_dropped_for_group_rounds() {
     capture_style_candidate(
         &config_path,
         DisclosurePolicy::Workspace,
+        Some("private"),
+        "cli",
         Some(&assessment.0),
         Some("user:turn-7"),
     );
@@ -434,6 +473,26 @@ fn style_candidate_is_dropped_for_group_rounds() {
     assert!(
         !persona_store_path(root.path()).exists(),
         "群聊轮不得采集风格"
+    );
+}
+
+#[test]
+fn style_candidate_is_dropped_when_scene_audience_is_group() {
+    let (root, config_path) = style_fixture();
+    let assessment = assessment_with_style("user:turn-7", "少用寒暄");
+
+    capture_style_candidate(
+        &config_path,
+        DisclosurePolicy::PrivateOnly,
+        Some("group"),
+        "feishu",
+        Some(&assessment.0),
+        Some("user:turn-7"),
+    );
+
+    assert!(
+        !persona_store_path(root.path()).exists(),
+        "即使披露域为 PrivateOnly，scene_audience=group 也必须拒绝写风格"
     );
 }
 

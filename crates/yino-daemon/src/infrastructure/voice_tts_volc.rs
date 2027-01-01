@@ -128,7 +128,11 @@ type WsStream = futures_util::stream::SplitStream<
 /// # Errors
 ///
 /// 连接失败、服务端报错、超时或未产出音频时返回对应原因。
-pub(super) async fn synth_wav(cfg: &VolcTtsConfig, text: &str) -> Result<Vec<u8>, TtsError> {
+pub(super) async fn synth_wav(
+    cfg: &VolcTtsConfig,
+    text: &str,
+    style: Option<&str>,
+) -> Result<Vec<u8>, TtsError> {
     let request = build_request(cfg)?;
     ensure_rustls_crypto_provider();
     let connected = tokio::time::timeout(
@@ -165,7 +169,7 @@ pub(super) async fn synth_wav(cfg: &VolcTtsConfig, text: &str) -> Result<Vec<u8>
     tokio::time::timeout(
         WS_SEND_TIMEOUT,
         sink.send(Message::Binary(
-            start_session_frame(&session_id, &cfg.speaker, cfg.speech_rate, None).into(),
+            start_session_frame(&session_id, &cfg.speaker, cfg.speech_rate, style).into(),
         )),
     )
     .await
@@ -678,7 +682,7 @@ mod tests {
             speaker: super::DEFAULT_TTS_SPEAKER.to_owned(),
             speech_rate: 0,
         };
-        let wav = super::synth_wav(&config, "你好，这是语音合成测试。")
+        let wav = super::synth_wav(&config, "你好，这是语音合成测试。", None)
             .await
             .expect("合成应当成功");
         assert_eq!(&wav[0..4], b"RIFF", "必须是 RIFF 容器");

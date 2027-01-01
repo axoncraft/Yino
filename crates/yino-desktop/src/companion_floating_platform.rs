@@ -23,10 +23,10 @@ pub const COLLAPSED_REF_HEIGHT: f64 =
     ASSISTANT_ORB_SIZE + ASSISTANT_BUBBLE_EXTRA_H + WINDOW_SHADOW_PAD * 2.0;
 /// 收起态球体四向基础外扩（48px 球半径 24 + 流光环余量 4，逻辑像素）。
 pub const COLLAPSED_ORB_EXTENT: f64 = 28.0;
-/// 扇形展开时扇形侧内容外扩（覆盖三键、光环与焦点环，逻辑像素）。
-pub const COLLAPSED_FAN_SIDE_EXTENT: f64 = 92.0;
-/// 浮动标签可见时扇形侧内容外扩（覆盖缩放 1.14 后的标签左端，逻辑像素）。
-pub const COLLAPSED_FAN_LABEL_EXTENT: f64 = 138.0;
+/// 扇形展开时扇形侧内容外扩（覆盖三键、spring 过冲峰值 83.87 与未缩放边界，逻辑像素）。
+pub const COLLAPSED_FAN_SIDE_EXTENT: f64 = 86.0;
+/// 浮动标签可见时扇形侧内容外扩（覆盖未缩放外侧标签 120.44 逻辑像素）。
+pub const COLLAPSED_FAN_LABEL_EXTENT: f64 = 124.0;
 /// 扇形展开时上下内容外扩（覆盖上下卫星球缩放后的光环，逻辑像素）。
 pub const COLLAPSED_FAN_VERTICAL_EXTENT: f64 = 78.0;
 
@@ -48,8 +48,8 @@ fn reference_bounds(work_area: WorkAreaRect) -> (f64, f64, f64, f64) {
 
 /// 收起态可见内容相对球心的四向外扩 `(left, right, top, bottom)`（不含阴影安全边距）。
 ///
-/// 轻气泡外扩不依赖 `fan_open`，且标签外扩只在 `fan_open` 时生效，保证逐边单调性：
-/// 非悬停外框严格包含于悬停外框，杜绝悬停展开后因窗口缩小而反复触发 mouseleave 的振荡。
+/// 扇形展开时头顶轻气泡隐藏，不再沿用气泡宽高；悬停命中区仅绑主球与扇形走廊（不含气泡与 18px 阴影留白），
+/// 因此收起气泡宽幅不会引发 mouseleave 振荡。标签外扩仅在 `fan_open && fan_label` 时生效。
 #[must_use]
 pub fn collapsed_stage_extents(
     pos: FreePosition,
@@ -64,11 +64,10 @@ pub fn collapsed_stage_extents(
         fan_side_ext = fan_side_ext.max(COLLAPSED_FAN_SIDE_EXTENT);
         top_ext = COLLAPSED_FAN_VERTICAL_EXTENT;
         bottom_ext = COLLAPSED_FAN_VERTICAL_EXTENT;
-    }
-    if spec.fan_open && spec.fan_label {
-        fan_side_ext = fan_side_ext.max(COLLAPSED_FAN_LABEL_EXTENT);
-    }
-    if let (Some(bw), Some(bh)) = (spec.bubble_width, spec.bubble_height)
+        if spec.fan_label {
+            fan_side_ext = fan_side_ext.max(COLLAPSED_FAN_LABEL_EXTENT);
+        }
+    } else if let (Some(bw), Some(bh)) = (spec.bubble_width, spec.bubble_height)
         && bw.is_finite()
         && bw > 0.0
         && bh.is_finite()
@@ -500,19 +499,38 @@ mod tests {
                     fan_label: true,
                     ..bubble
                 };
-                let e_idle = collapsed_stage_extents(pos, bubble);
+                let e_bubble = collapsed_stage_extents(pos, bubble);
                 let e_fan = collapsed_stage_extents(pos, fan);
                 let e_label = collapsed_stage_extents(pos, label);
-                assert!(e_fan.0 >= e_idle.0 && e_fan.1 >= e_idle.1);
-                assert!(e_fan.2 >= e_idle.2 && e_fan.3 >= e_idle.3);
+                // 扇形展开时气泡隐藏，外框不再受历史气泡宽幅撑大；label 仍严格包含 fan。
+                let e_fan_bare = collapsed_stage_extents(
+                    pos,
+                    CollapsedFrameSpec {
+                        fan_open: true,
+                        ..CollapsedFrameSpec::default()
+                    },
+                );
+                assert_eq!(e_fan, e_fan_bare);
                 assert!(e_label.0 >= e_fan.0 && e_label.1 >= e_fan.1);
                 assert!(e_label.2 >= e_fan.2 && e_label.3 >= e_fan.3);
 
-                let f_idle = compute_assistant_frame(area, pos, collapsed_mode(bubble));
+                if bw.is_none() {
+                    assert!(e_fan.0 >= e_bubble.0 && e_fan.1 >= e_bubble.1);
+                    assert!(e_fan.2 >= e_bubble.2 && e_fan.3 >= e_bubble.3);
+                }
+
                 let f_fan = compute_assistant_frame(area, pos, collapsed_mode(fan));
-                assert!(f_fan.x <= f_idle.x && f_fan.y <= f_idle.y);
-                assert!(f_fan.x + f_fan.width >= f_idle.x + f_idle.width - 1.0);
-                assert!(f_fan.y + f_fan.height >= f_idle.y + f_idle.height - 1.0);
+                let f_label = compute_assistant_frame(area, pos, collapsed_mode(label));
+                let f_bubble = compute_assistant_frame(area, pos, collapsed_mode(bubble));
+                assert!(f_label.x <= f_fan.x && f_label.y <= f_fan.y);
+                assert!(f_label.x + f_label.width >= f_fan.x + f_fan.width - 1.0);
+                assert!(f_label.y + f_label.height >= f_fan.y + f_fan.height - 1.0);
+                // 跨子态球心恒定，缩窗时鼠标留在主球上不触发 mouseleave 振荡。
+                let (bubble_cx, bubble_cy) = collapsed_orb_center(area, pos, false);
+                assert!((f_fan.x + WINDOW_SHADOW_PAD + e_fan.0 - bubble_cx).abs() <= 1.0);
+                assert!((f_fan.y + WINDOW_SHADOW_PAD + e_fan.2 - bubble_cy).abs() <= 1.0);
+                assert!((f_bubble.x + WINDOW_SHADOW_PAD + e_bubble.0 - bubble_cx).abs() <= 1.0);
+                assert!((f_bubble.y + WINDOW_SHADOW_PAD + e_bubble.2 - bubble_cy).abs() <= 1.0);
             }
         }
     }
@@ -532,8 +550,19 @@ mod tests {
                 ..CollapsedFrameSpec::default()
             }),
         );
-        assert_eq!(fan.width, 92.0 + 28.0 + 36.0);
+        assert_eq!(fan.width, 86.0 + 28.0 + 36.0);
         assert_eq!(fan.height, 78.0 + 78.0 + 36.0);
+        let fan_with_hidden_bubble = compute_assistant_frame(
+            area,
+            pos,
+            collapsed_mode(CollapsedFrameSpec {
+                fan_open: true,
+                bubble_width: Some(192.0),
+                bubble_height: Some(46.0),
+                ..CollapsedFrameSpec::default()
+            }),
+        );
+        assert_eq!(fan_with_hidden_bubble, fan);
         let label = compute_assistant_frame(
             area,
             pos,
@@ -543,7 +572,7 @@ mod tests {
                 ..CollapsedFrameSpec::default()
             }),
         );
-        assert_eq!(label.width, 138.0 + 28.0 + 36.0);
+        assert_eq!(label.width, 124.0 + 28.0 + 36.0);
     }
 
     #[test]

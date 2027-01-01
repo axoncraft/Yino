@@ -143,6 +143,8 @@ impl LibraryRuntime {
                         time_range: None,
                         max_tokens: None,
                         modality: None,
+                        tags: None,
+                        since_ms: None,
                     },
                     None,
                     crate::shared_vector_store(),

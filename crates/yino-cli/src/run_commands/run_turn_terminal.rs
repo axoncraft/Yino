@@ -119,7 +119,7 @@ pub(crate) fn complete_turn(
 /// 收口一轮失败的对话。
 ///
 /// 失败轮不入治理队列，因此人格结算在这里直接完成，保证失败转移在生产路径可达。
-/// 用户中断与真正的失败分开记账：前者按「本轮被中断」，后者才累加失败连击。
+/// 用户中断与真正的失败分开记账：前者跳过人格结算与记忆反馈（只落终态），后者才累加失败连击。
 ///
 /// 去向决定这一段落进哪里：回到调用方表面的一轮落轮次失败记录并做人格结算；
 /// 交给执行子会话的一轮只把失败写进它自己的终态事件，不替主 turn 做人格决定。
@@ -181,23 +181,36 @@ pub(crate) fn fail_turn(
                 }
                 (None, None)
             } else {
-                let part_id = format!("failed:{timestamp}");
-                super::run_persona_settlement::settle_persona_turn(
-                    &super::run_persona_settlement::PersonaSettlementInput {
-                        config_path,
-                        session_id: &request.session_id,
-                        assistant_part_id: &part_id,
-                        disclosure: request.goal_disclosure_policy,
-                        final_status: yino_persona::TurnFinalStatus::Failed,
-                        user_affect: None,
-                        user_fatigue: None,
-                        persona_drift_bp: None,
-                        drift_reason: None,
-                        scene_audience: None,
-                        // 失败路径没有轨迹也没有评估：不给信号，结算退回旧行为。
-                        signals: None,
-                    },
-                );
+                if spec.profile.accounting.governance {
+                    let part_id = format!("failed:{timestamp}");
+                    super::run_persona_settlement::settle_persona_turn(
+                        &super::run_persona_settlement::PersonaSettlementInput {
+                            config_path,
+                            session_id: &request.session_id,
+                            assistant_part_id: &part_id,
+                            disclosure: request.goal_disclosure_policy,
+                            final_status: yino_persona::TurnFinalStatus::Failed,
+                            user_affect: None,
+                            user_fatigue: None,
+                            persona_drift_bp: None,
+                            drift_reason: None,
+                            scene_audience: Some(
+                                super::run_agent_identity::persona_audience(
+                                    request.goal_transport_context.as_ref(),
+                                    request.goal_disclosure_policy,
+                                )
+                                .as_token(),
+                            ),
+                            channel: request.client_channel.as_str(),
+                            // 失败路径没有轨迹也没有评估：不给信号，结算退回旧行为。
+                            signals: None,
+                            style_outcome: None,
+                            voice_style_applied: None,
+                            voice_style_broken_mid_turn: None,
+                            memory_touch_card_uri: None,
+                        },
+                    );
+                }
                 if let Err(persistence_error) =
                     persist_failed_run(config_path, request, &error, partial_response, &failure)
                 {

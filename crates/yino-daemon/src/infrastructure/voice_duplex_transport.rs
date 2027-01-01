@@ -199,7 +199,12 @@ impl HostTransport for DuplexVoiceTransport {
             }
             Control::CueSpeak(cue) => {
                 if let Some(tts) = self.tts.as_ref() {
-                    tts.cue_speak(cue.cue_id, cue.kind.clone(), cue.text.clone());
+                    tts.cue_speak(
+                        cue.cue_id,
+                        cue.kind.clone(),
+                        cue.text.clone(),
+                        cue.style.clone(),
+                    );
                 }
                 Ok(())
             }

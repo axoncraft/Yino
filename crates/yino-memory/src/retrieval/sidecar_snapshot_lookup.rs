@@ -9,6 +9,9 @@ use yino_memory_mmap::layout::{InvertedEntry, TagBitmapEntry, UriEntry, cast_sli
 
 use super::sidecar_snapshot::{IndexSnapshot, bitmap_to_words};
 
+/// 动态位字掩码缓存上限，防止多会话多样标签查询导致内存无限增长。
+const DYNAMIC_WORDS_CACHE_CAP: usize = 1_024;
+
 /// 惰性缓存的定长 `u64` 位字掩码（首次查询时才构建，冷启动期零分配）。
 #[derive(Debug)]
 pub(crate) struct HotWordMasks {
@@ -59,7 +62,9 @@ impl IndexSnapshot {
             let word_len = self.record_count.div_ceil(64);
             Arc::new(bitmap_to_words(&bm, word_len))
         });
-        if let Ok(mut guard) = cache.dynamic_words.write() {
+        if let Ok(mut guard) = cache.dynamic_words.write()
+            && guard.len() < DYNAMIC_WORDS_CACHE_CAP
+        {
             guard.insert(key.to_owned(), words.clone());
         }
         words
@@ -147,6 +152,75 @@ impl IndexSnapshot {
             return RoaringBitmap::deserialize_from(&mut Cursor::new(raw)).ok();
         }
         None
+    }
+
+    /// 大小写不敏感的标签位字掩码：合并该标签全部大小写变体的位图并缓存 `u64` 字掩码（含负向结果缓存）。
+    ///
+    /// 侧车 `bitmaps.bin` 按写入原大小写建键，只查小写键会漏掉混合大小写标签；这里对标签目录做
+    /// ASCII 大小写不敏感扫描，结果写入 `dynamic_words` 缓存，后续同标签查询零反序列化。
+    pub(crate) fn tag_mask_words_ci(&self, lower_tag: &str) -> Option<Arc<Vec<u64>>> {
+        let cache_key = format!("\x1ftag_ci:{lower_tag}");
+        let cache = self.hot_word_masks();
+        if let Ok(guard) = cache.dynamic_words.read()
+            && let Some(hit) = guard.get(&cache_key)
+        {
+            return hit.clone();
+        }
+        let entries = cast_slice_at::<TagBitmapEntry>(
+            self.m_bmp.as_slice(),
+            self.bmp_tag_entries_offset,
+            self.bmp_tag_count,
+        )
+        .ok()?;
+        let bmp_bytes = self.m_bmp.as_slice();
+        let mut merged = RoaringBitmap::new();
+        let mut found = false;
+        for te in entries {
+            let tl = te.tag_len as usize;
+            let Some(p_start) = self
+                .bmp_tag_payload_offset
+                .checked_add(te.payload_offset as usize)
+            else {
+                continue;
+            };
+            let Some(p_end) = p_start.checked_add(te.payload_len as usize) else {
+                continue;
+            };
+            let Some(p) = bmp_bytes.get(p_start..p_end) else {
+                continue;
+            };
+            let Some(tag_bytes) = p.get(..tl) else {
+                continue;
+            };
+            if !tag_bytes.eq_ignore_ascii_case(lower_tag.as_bytes()) {
+                continue;
+            }
+            let Some(len_slice) = p.get(tl..tl + 4) else {
+                continue;
+            };
+            let bmp_len = read_u32_le(len_slice) as usize;
+            let Some(raw) = p.get(tl + 4..tl + 4 + bmp_len) else {
+                continue;
+            };
+            if let Ok(bm) = RoaringBitmap::deserialize_from(&mut Cursor::new(raw)) {
+                merged |= bm;
+                found = true;
+            }
+        }
+        let words = if found {
+            Some(Arc::new(bitmap_to_words(
+                &merged,
+                self.record_count.div_ceil(64),
+            )))
+        } else {
+            None
+        };
+        if let Ok(mut guard) = cache.dynamic_words.write()
+            && guard.len() < DYNAMIC_WORDS_CACHE_CAP
+        {
+            guard.insert(cache_key, words.clone());
+        }
+        words
     }
 
     /// 在 `inverted.bin` 上按词元哈希二分查找并返回 12B posting 切片（零拷贝 O(log V)）。

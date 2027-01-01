@@ -3,8 +3,12 @@
 //! 每次偏离基线都必须带可审计的 cause；群聊场景只读不写；子代理不产生事件。
 
 use crate::{
-    constants::{PERSONA_DRIFT_GUARD_BP, WARMTH_DELTA_FRUSTRATED, WARMTH_DELTA_POSITIVE},
+    constants::{
+        FAILURE_STREAK_RESET_MS, PERSONA_DRIFT_GUARD_BP, WARMTH_DELTA_FRUSTRATED,
+        WARMTH_DELTA_POSITIVE,
+    },
     domain::{
+        pad::{impulse_for_turn, transition_pad, warmth_regress_toward_zero},
         persona_event::{PersonaEvent, TurnFinalStatus},
         persona_state::{FatigueLevel, PersonaState, UserAffect},
         scene_frame::Audience,
@@ -90,11 +94,17 @@ fn settle(
     final_status: TurnFinalStatus,
     input: &crate::domain::persona_event::TurnSettledInput,
 ) -> (PersonaState, String) {
-    // 规则层观测值可能跨进程重启接续，取较大值对齐：否则重启后
-    // 「连续第 N 次失败」会从 1 重新数，连带把收敛语气的判据一起打回原形。
+    // 空闲超过 2 小时后先清零历史连败，避免隔天单次失败接续昨天计数；
+    // 未超时时与规则层观测值取较大值对齐，保留跨进程重启的连续失败上下文。
+    let base_streak = if state.revision > 0
+        && input.now_ms.saturating_sub(state.updated_at_ms) >= FAILURE_STREAK_RESET_MS
+    {
+        0
+    } else {
+        state.failure_streak
+    };
     let failure_streak = if final_status.is_failure() {
-        state
-            .failure_streak
+        base_streak
             .saturating_add(1)
             .max(input.observed_failure_streak.unwrap_or(0))
     } else {
@@ -111,9 +121,30 @@ fn settle(
         UserAffect::Frustrated => i16::from(WARMTH_DELTA_FRUSTRATED),
         UserAffect::Neutral | UserAffect::Urgent | UserAffect::Unknown => 0,
     };
-    let warmth_offset = PersonaState::clamped_offset(decayed + delta);
+    let raw_warmth = decayed + delta;
+    let regressed = if delta == 0 {
+        i16::from(warmth_regress_toward_zero(
+            i8::try_from(decayed).unwrap_or(0),
+        ))
+    } else {
+        raw_warmth
+    };
     let fatigue_level = decayed_fatigue(state, input);
     let drift_guard = guard_for(input);
+    // 漂移纠偏触发时温度额外向 0 收敛一半，避免刚漂移还继续加热。
+    let adjusted_warmth = if drift_guard.is_some() {
+        regressed / 2
+    } else {
+        regressed
+    };
+    let warmth_offset = PersonaState::clamped_offset(adjusted_warmth);
+    let elapsed_ms = input.now_ms.saturating_sub(state.updated_at_ms);
+    let (mood, emotion) = transition_pad(
+        state.mood_vector(),
+        state.emotion_vector(),
+        elapsed_ms,
+        impulse_for_turn(input.user_affect, final_status, fatigue_level),
+    );
     let cause = cause_for(
         final_status,
         input.user_affect,
@@ -128,10 +159,16 @@ fn settle(
         familiarity,
         user_affect: input.user_affect,
         fatigue_level,
+        mood_p: mood.p,
+        mood_a: mood.a,
+        mood_d: mood.d,
+        emotion_p: emotion.p,
+        emotion_a: emotion.a,
+        emotion_d: emotion.d,
         failure_streak,
         drift_guard,
         last_cause: cause.clone(),
-        updated_at_ms: input.now_ms,
+        updated_at_ms: state.updated_at_ms.max(input.now_ms),
     };
     (next, cause)
 }
@@ -156,23 +193,7 @@ fn decayed_fatigue(
     if let Some(level) = input.fatigue_level {
         return level;
     }
-    let elapsed_ms = input.now_ms.saturating_sub(state.updated_at_ms);
-    let half_lives = elapsed_ms as f64 / crate::constants::FATIGUE_HALF_LIFE_MS as f64;
-    let factor = 0.5_f64.powf(half_lives);
-    let baseline = 1.0;
-    let severity = match state.fatigue_level {
-        FatigueLevel::Low => 0.0,
-        FatigueLevel::Normal => 1.0,
-        FatigueLevel::High => 2.0,
-    };
-    let decayed = baseline + (severity - baseline) * factor;
-    if decayed < 0.5 {
-        FatigueLevel::Low
-    } else if decayed < 1.5 {
-        FatigueLevel::Normal
-    } else {
-        FatigueLevel::High
-    }
+    state.decayed_fatigue_level(input.now_ms)
 }
 
 fn cause_for(

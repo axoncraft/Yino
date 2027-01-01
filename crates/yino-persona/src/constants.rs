@@ -34,6 +34,9 @@ pub const FAMILIARITY_MAX: u8 = 100;
 /// 连续失败或中断达到该次数即进入 incident 模式。
 pub const INCIDENT_FAILURE_STREAK: u8 = 2;
 
+/// 失败连击空闲清零阈值，单位毫秒，取 2 小时。
+pub const FAILURE_STREAK_RESET_MS: u64 = 2 * 60 * 60 * 1_000;
+
 /// 表达漂移触发下一轮纠偏的阈值，单位 basis point。
 pub const PERSONA_DRIFT_GUARD_BP: u16 = 7_000;
 
@@ -69,3 +72,45 @@ pub const PERSONA_READ_BUSY_TIMEOUT_MS: u64 = 200;
 
 /// 结算写路径的 SQLite busy 等待上限；轮前只读路径见 `PERSONA_READ_BUSY_TIMEOUT_MS`。
 pub const PERSONA_WRITE_BUSY_TIMEOUT_MS: u64 = 2_000;
+
+/// 建库与 schema 迁移的跨进程互斥锁等待上限，单位毫秒。
+pub const PERSONA_MIGRATE_LOCK_TIMEOUT_MS: u64 = 30_000;
+
+/// PAD 单维下限（基点）。
+pub const PAD_MIN: i16 = -10_000;
+/// PAD 单维上限（基点）。
+pub const PAD_MAX: i16 = 10_000;
+/// 快态情绪半衰期，单位毫秒，取 20 分钟。
+pub const EMOTION_HALF_LIFE_MS: u64 = 20 * 60 * 1_000;
+/// 慢态心境半衰期，单位毫秒，取 6 小时。
+pub const MOOD_HALF_LIFE_MS: u64 = 6 * 60 * 60 * 1_000;
+/// 慢态心境向快态情绪靠拢的惯性系数（基点，1800 即 0.18）。
+pub const MOOD_ALPHA_BP: i64 = 1_800;
+/// 慢态偏离基线的最小显著半径，低于该值一律归为 `steady`。
+pub const MOOD_STEADY_RADIUS_BP: i16 = 1_500;
+/// 习得风格语义合并的 bigram Jaccard 阈值（基点，5500 即 0.55）。
+pub const STYLE_JACCARD_MERGE_THRESHOLD_BP: u32 = 5_500;
+/// 单个 `scene:*` 槽位允许保留的最大已发布条数。
+pub const MAX_PUBLISHED_PER_SCENE_SLOT: usize = 2;
+/// 风格首次入库默认置信度（基点）。
+pub const STYLE_INITIAL_CONFIDENCE_BP: u16 = 6_000;
+/// 同语义风格再次命中时的置信度增量（基点）。
+pub const STYLE_HIT_CONFIDENCE_STEP_BP: u16 = 1_500;
+/// 风格有效分的置信度半衰期（30 天，单位毫秒）。
+pub const STYLE_SCORE_HALF_LIFE_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
+/// 共同记忆轻触的同一卡片冷却期（7 天，单位毫秒）。
+pub const MEMORY_TOUCH_COOLDOWN_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+/// 共同记忆轻触的最低检索分数（基点）。
+pub const MEMORY_TOUCH_MIN_SCORE_BP: u16 = 3_200;
+/// 共同记忆轻触要求的最低熟悉度。
+pub const MEMORY_TOUCH_MIN_FAMILIARITY: u8 = 15;
+/// 共同记忆轻触的空闲重逢间隔（6 小时，单位毫秒）。
+pub const MEMORY_TOUCH_IDLE_GAP_MS: u64 = 6 * 60 * 60 * 1_000;
+/// `stance` 字段最大字节数。
+pub const STANCE_MAX_BYTES: usize = 180;
+/// `cause` 字段在动态段中的最大字节数。
+pub const CAUSE_RENDER_MAX_BYTES: usize = 120;
+/// `guard` 字段在动态段中的最大字节数。
+pub const GUARD_RENDER_MAX_BYTES: usize = 150;
+/// `tone_hint` 字段最大字节数。
+pub const TONE_HINT_MAX_BYTES: usize = 32;

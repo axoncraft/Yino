@@ -302,12 +302,19 @@ fn retire_marks_style_unavailable_and_is_idempotent() {
         .add_pending_style("owner-a", "少用寒暄", "e", 1_000)
         .unwrap();
     store.publish_style_if_due("owner-a", 2_000).unwrap();
+    let before_rev = store.published_style("owner-a").unwrap().revision;
     let style_id = store.published_style("owner-a").unwrap().entries[0]
         .style_id
         .clone();
 
     assert!(store.retire_style("owner-a", &style_id).unwrap());
+    let after_rev = store.published_style("owner-a").unwrap().revision;
+    assert_eq!(after_rev, before_rev + 1, "手动退役必须递增发布版本号");
     assert!(!store.retire_style("owner-a", &style_id).unwrap());
+    assert_eq!(
+        store.published_style("owner-a").unwrap().revision,
+        after_rev
+    );
     assert_eq!(store.published_style("owner-a").unwrap().entries.len(), 0);
 }
 
@@ -376,11 +383,21 @@ fn same_millisecond_distinct_styles_do_not_collide_and_order_deterministically()
     assert_eq!(first.revision, 1);
     assert_eq!(first.entries.len(), 2);
     assert_eq!(first.entries, second.entries, "同毫秒条目排序必须确定");
-    assert!(first.entries[0].style_id > first.entries[1].style_id);
+    assert!(
+        (
+            &first.entries[0].category,
+            &first.entries[0].scope,
+            &first.entries[0].style_id
+        ) < (
+            &first.entries[1].category,
+            &first.entries[1].scope,
+            &first.entries[1].style_id
+        )
+    );
 }
 
 #[test]
-fn published_style_orders_by_published_at_then_style_id_desc() {
+fn published_style_orders_by_category_scope_then_style_id() {
     let dir = tempfile::tempdir().expect("临时目录");
     let mut store = open_temp(&dir);
 
@@ -410,6 +427,109 @@ fn published_style_orders_by_published_at_then_style_id_desc() {
 
     let published = store.published_style("owner-a").unwrap();
     assert_eq!(published.revision, 2);
-    assert_eq!(published.entries[0].text, "创建较早但后发布");
-    assert_eq!(published.entries[1].text, "创建较晚但先发布");
+    assert_eq!(published.entries.len(), 2);
+    let keys: Vec<_> = published
+        .entries
+        .iter()
+        .map(|entry| (&entry.category, &entry.scope, &entry.style_id))
+        .collect();
+    assert!(keys[0] <= keys[1]);
+    assert_eq!(published, store.published_style("owner-a").unwrap());
+}
+
+#[test]
+fn fresh_schema_includes_fatigue_level_without_alter_table() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let store = open_temp(&dir);
+    let mut statement = store
+        .connection
+        .prepare("PRAGMA table_info(persona_state)")
+        .expect("读取表结构");
+    let columns: Vec<String> = statement
+        .query_map([], |row| row.get(1))
+        .expect("遍历列")
+        .collect::<Result<_, _>>()
+        .expect("解析列");
+    assert!(columns.iter().any(|column| column == "fatigue_level"));
+}
+
+#[test]
+fn open_read_only_rejects_writes() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let _writer = open_temp(&dir);
+    let path = dir.path().join("persona.sqlite3");
+
+    let mut read_only = PersonaStore::open_read_only(&path).expect("只读打开应成功");
+    let error = read_only
+        .add_pending_style("owner-a", "不得写入只读库", "e://ro", 1_000)
+        .expect_err("只读连接必须拒绝写入");
+    assert!(matches!(error, PersonaStoreError::Storage(_)));
+}
+
+#[test]
+fn concurrent_add_pending_style_deduplicates_atomically() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("persona.sqlite3");
+    let _init = PersonaStore::open(&path).expect("初始化库");
+
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+    let handles: Vec<_> = (0..4)
+        .map(|idx| {
+            let path = path.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let mut store = PersonaStore::open(&path).expect("打开库");
+                barrier.wait();
+                store
+                    .add_pending_style(
+                        "owner-a",
+                        "结论先行少废话",
+                        &format!("e://t-{idx}"),
+                        10_000 + idx,
+                    )
+                    .expect("并发写入不应失败")
+            })
+        })
+        .collect();
+    let inserted: usize = handles
+        .into_iter()
+        .map(|handle| usize::from(handle.join().expect("线程成功")))
+        .sum();
+    assert_eq!(inserted, 1, "并发重复风格只允许插入一条");
+}
+
+#[test]
+fn sixteen_concurrent_settlements_apply_without_conflict() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("persona.sqlite3");
+    PersonaStore::open(&path).expect("建库");
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(16));
+    let handles = (0..16u64)
+        .map(|index| {
+            let path = path.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let mut store = PersonaStore::open(&path).expect("打开人格库");
+                barrier.wait();
+                store
+                    .settle(
+                        "owner-a",
+                        &settled(1_000 + index),
+                        Audience::Private,
+                        &format!("job16-{index}"),
+                    )
+                    .expect("16 路并发结算应全部成功")
+            })
+        })
+        .collect::<Vec<_>>();
+    for handle in handles {
+        assert!(matches!(
+            handle.join().expect("线程不应 panic"),
+            SettlementOutcome::Applied { .. }
+        ));
+    }
+
+    let store = PersonaStore::open(&path).expect("复读人格库");
+    assert_eq!(store.load_state("owner-a").unwrap().unwrap().revision, 16);
+    assert_eq!(store.transition_count("owner-a").unwrap(), 16);
 }

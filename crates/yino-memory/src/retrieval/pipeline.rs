@@ -19,6 +19,30 @@ use crate::retrieval::{MemoryHybridHit, MemoryHybridQuery};
 use crate::scope::MEMORY_GLOBAL_NAMESPACE_REF;
 use crate::storage::stats_wal::{global_stats, merge_card_stats};
 
+/// 查询标签归一化：与写入侧 `normalize_tags` 同口径拆分、剥 `#`、截 32 字，再转小写去重排序。
+///
+/// 返回 `None` 表示未传标签过滤；返回 `Some(vec![])` 表示显式给了标签但全部为空/无效，应返回空结果。
+pub(crate) fn normalize_query_tags(raw: &Option<Vec<String>>) -> Option<Vec<String>> {
+    raw.as_ref().map(|tags| {
+        let mut cleaned: Vec<String> = tags
+            .iter()
+            .flat_map(|tag| tag.split([',', '，', ' ']))
+            .map(|piece| piece.trim().trim_start_matches('#'))
+            .filter(|piece| !piece.is_empty())
+            .map(|piece| {
+                piece
+                    .chars()
+                    .take(32)
+                    .collect::<String>()
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        cleaned.sort();
+        cleaned.dedup();
+        cleaned
+    })
+}
+
 /// 侧车 + Overlay 七步混合检索入口（热路径零文件系统调用、零全表克隆、零卡片正文深拷贝）。
 pub fn search_sidecar(
     lib: &LibraryRuntime,
@@ -63,6 +87,32 @@ pub fn search_sidecar(
             None => mask_words.fill(0),
         }
     }
+    // 标签位图剪枝：归一化后大小写不敏感 ANY 命中（128 截断前先收敛候选位图）
+    let tag_filter = normalize_query_tags(&query.tags);
+    if let Some(tags) = tag_filter.as_ref() {
+        if tags.is_empty() {
+            return Vec::new();
+        }
+        let mut tag_union = vec![0_u64; word_len];
+        for tag in tags {
+            if let Some(words) = snap.tag_mask_words_ci(tag) {
+                for (dst, src) in tag_union.iter_mut().zip(words.iter()) {
+                    *dst |= *src;
+                }
+            }
+        }
+        for (dst, src) in mask_words.iter_mut().zip(tag_union.iter()) {
+            *dst &= *src;
+        }
+    }
+
+    let eff_start = match (query.time_range, query.since_ms) {
+        (Some((s, _)), Some(sm)) => Some(s.max(sm)),
+        (Some((s, _)), None) => Some(s),
+        (None, Some(sm)) => Some(sm),
+        (None, None) => None,
+    };
+    let eff_end = query.time_range.map(|(_, e)| e);
 
     let ov = lib.overlay.load_full();
     if !ov.removed_uris.is_empty() || !ov.upserts.is_empty() {
@@ -76,7 +126,7 @@ pub fn search_sidecar(
         }
     }
 
-    let need_row_filter = query.scope.is_some() || query.time_range.is_some();
+    let need_row_filter = query.scope.is_some() || eff_start.is_some() || eff_end.is_some();
     if need_row_filter {
         let want_hash = query.scope.as_ref().and_then(|sc| {
             sc.user_ref
@@ -118,7 +168,7 @@ pub fn search_sidecar(
                 None => mask_words.fill(0),
             }
         }
-        if let Some((s, e)) = query.time_range {
+        if eff_start.is_some() || eff_end.is_some() {
             let updated_ats = snap.updated_ats();
             for (wi, dst) in mask_words.iter_mut().enumerate() {
                 let mut w = *dst;
@@ -130,7 +180,7 @@ pub fn search_sidecar(
                         break;
                     }
                     let ts = updated_ats.get(row).copied().unwrap_or(0) as i64;
-                    if ts < s || ts > e {
+                    if eff_start.is_some_and(|s| ts < s) || eff_end.is_some_and(|e| ts > e) {
                         *dst &= !(1_u64 << bit);
                     }
                 }
@@ -153,9 +203,13 @@ pub fn search_sidecar(
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .is_none_or(|m| oc.card.modality.eq_ignore_ascii_case(m))
-                && query.time_range.is_none_or(|(s, e)| {
-                    let ts = oc.card.updated_at_ms as i64;
-                    ts >= s && ts <= e
+                && eff_start.is_none_or(|s| (oc.card.updated_at_ms as i64) >= s)
+                && eff_end.is_none_or(|e| (oc.card.updated_at_ms as i64) <= e)
+                && tag_filter.as_ref().is_none_or(|tags| {
+                    oc.card
+                        .tags
+                        .iter()
+                        .any(|t| tags.iter().any(|want| want.eq_ignore_ascii_case(t.trim())))
                 })
                 && scope_matches_str(
                     &oc.card.namespace_ref,

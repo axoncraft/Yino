@@ -61,6 +61,7 @@ test('倍率按 basis points 换算，零与负数被拒绝', () => {
 test('规则时间与多久以前按本地日历读', () => {
     const now = new Date(2026, 9, 21, 16, 30, 0).getTime();
     assert.equal(formatRuleTime(new Date(2026, 9, 21, 9, 5).getTime(), now), '10/21 09:05');
+    assert.equal(formatRuleTime(new Date(2025, 9, 21, 9, 5).getTime(), now), '2025年10月21日 09:05');
     assert.equal(formatRuleTime(0), '无记录');
     assert.equal(formatAgo(now - 30_000, now), '刚刚');
     assert.equal(formatAgo(now - 25 * 60_000, now), '25 分钟前');

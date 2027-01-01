@@ -504,30 +504,9 @@ fn doctor_mcp_check() -> DoctorCheck {
     }
 }
 
-/// 人格检查：动态风格引擎人格库健康状态。
-fn doctor_persona_check() -> DoctorCheck {
-    let Ok(config_path) = yino_config::ConfigLoader::default_user_config_path() else {
-        return DoctorCheck::failed(DOCTOR_CHECK_PERSONA, "无法解析用户配置路径");
-    };
-    let Ok(root) = yino_config::runtime_yino_root_path(&config_path) else {
-        return DoctorCheck::failed(DOCTOR_CHECK_PERSONA, "无法解析 Yino 运行根目录");
-    };
-    let store_path = yino_persona::infrastructure::persona_store_path(&root);
-    let library = if store_path.exists() {
-        match yino_persona::infrastructure::PersonaStore::open_read_only(&store_path) {
-            Ok(_) => "人格库就绪",
-            Err(error) => {
-                return DoctorCheck::failed(DOCTOR_CHECK_PERSONA, format!("人格库不可用：{error}"));
-            }
-        }
-    } else {
-        "人格库尚未创建"
-    };
-    DoctorCheck::ok(
-        DOCTOR_CHECK_PERSONA,
-        format!("动态风格引擎就绪 · {library}"),
-    )
-}
+#[path = "doctor_persona_check.rs"]
+mod doctor_persona_check;
+use doctor_persona_check::doctor_persona_check;
 
 #[path = "doctor_memory_check.rs"]
 mod doctor_memory_check;

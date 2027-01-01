@@ -150,8 +150,8 @@ impl TtsStreamHandle {
         accepted
     }
 
-    /// 请求合成或从内存缓存发送一条慢工具口语 `cue`。
-    pub(super) fn cue_speak(&self, cue_id: u32, kind: String, text: String) {
+    /// 请求合成或从内存缓存发送一条带可选语气提示的慢工具口语 `cue`。
+    pub(super) fn cue_speak(&self, cue_id: u32, kind: String, text: String, style: Option<String>) {
         let generation = self.signal_tx.borrow().generation;
         let accepted = {
             let mut q = self
@@ -162,6 +162,7 @@ impl TtsStreamHandle {
                 cue_id,
                 kind,
                 text,
+                style,
                 generation,
             })
         };
@@ -324,13 +325,22 @@ fn run_worker(
                     cue_id,
                     kind,
                     text,
+                    style,
                     generation,
                 } => {
                     let cur = *state.signal_rx.borrow();
                     if cur.shutdown || generation != cur.generation {
                         continue;
                     }
-                    handle_cue(&mut state, cue_id, &kind, &text, generation).await;
+                    handle_cue(
+                        &mut state,
+                        cue_id,
+                        &kind,
+                        &text,
+                        style.as_deref(),
+                        generation,
+                    )
+                    .await;
                 }
                 TtsCommand::Cancel => {}
             }
@@ -348,135 +358,177 @@ async fn run_turn(
     first_style: Option<String>,
 ) -> (bool, bool) {
     state.emit.reset();
-    let mut session = match state
-        .pool
-        .open_turn(
-            &first_text,
-            first_style.as_deref(),
-            generation,
-            &mut state.signal_rx,
-        )
-        .await
-    {
-        Ok(session) => session,
-        Err("cancelled") => {
-            state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
-            return (!state.signal_rx.borrow().shutdown, true);
-        }
-        Err(code) => {
-            state.emit.send_error_once(code, "speaking");
-            state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
-            return (!state.signal_rx.borrow().shutdown, true);
-        }
-    };
-
     let now = tokio::time::Instant::now();
     let max_deadline = now + MAX_TURN_SYNTH_DURATION;
-    let mut idle_deadline = (now + STREAM_IDLE_TIMEOUT).min(max_deadline);
     let mut text_finished = false;
     let mut seq = 0u32;
     let mut keep_running = !state.signal_rx.borrow().shutdown;
-    let mut reusable = false;
     let mut early_aborted = true;
     let mut cancel_rx = state.signal_rx.clone();
     let mut cmd_signal_rx = state.signal_rx.clone();
+    let mut next_open = Some((first_text, first_style));
 
-    loop {
-        let cur = *cancel_rx.borrow();
-        if cur.shutdown {
-            keep_running = false;
-            break;
-        }
-        if cur.generation != generation {
-            state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
-            break;
-        }
-        let remaining = idle_deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            state.emit.send_error_once("tts_failed", "speaking");
-            state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
-            break;
-        }
-        tokio::select! {
-            biased;
-            _ = wait_cancelled(&mut cancel_rx, generation) => {
-                keep_running = !cancel_rx.borrow().shutdown;
+    'segment: while let Some((seg_text, seg_style)) = next_open.take() {
+        let mut session = match state
+            .pool
+            .open_turn(
+                &seg_text,
+                seg_style.as_deref(),
+                generation,
+                &mut state.signal_rx,
+            )
+            .await
+        {
+            Ok(session) => session,
+            Err("cancelled") => {
+                state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
+                keep_running = !state.signal_rx.borrow().shutdown;
+                break 'segment;
+            }
+            Err(code) => {
+                state.emit.send_error_once(code, "speaking");
+                state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
+                keep_running = !state.signal_rx.borrow().shutdown;
+                break 'segment;
+            }
+        };
+        let active_style = seg_style;
+        let mut pending_segment: Option<(String, Option<String>)> = None;
+        let mut segment_draining = false;
+        let mut idle_deadline =
+            (tokio::time::Instant::now() + STREAM_IDLE_TIMEOUT).min(max_deadline);
+        let mut reusable = false;
+        let mut switch_segment = false;
+
+        loop {
+            let cur = *cancel_rx.borrow();
+            if cur.shutdown {
+                keep_running = false;
                 break;
             }
-            _ = tokio::time::sleep(remaining) => {
+            if cur.generation != generation {
+                state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
+                break;
+            }
+            let remaining = idle_deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
                 state.emit.send_error_once("tts_failed", "speaking");
                 state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
                 break;
             }
-            event = session.next_event() => match event {
-                BackendEvent::Audio(chunk) => {
-                    idle_deadline = (tokio::time::Instant::now() + STREAM_IDLE_TIMEOUT).min(max_deadline);
-                    state.emit.push_pcm(epoch, &chunk, &mut seq);
-                }
-                BackendEvent::Finished => {
-                    state.emit.flush_pcm(epoch, &mut seq);
-                    if !state.emit.produced_audio() {
-                        state.emit.send_error_once("tts_failed", "speaking");
-                    }
-                    state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
-                    reusable = text_finished;
-                    early_aborted = false;
+            tokio::select! {
+                biased;
+                _ = wait_cancelled(&mut cancel_rx, generation) => {
+                    keep_running = !cancel_rx.borrow().shutdown;
                     break;
                 }
-                BackendEvent::Failed => {
+                _ = tokio::time::sleep(remaining) => {
                     state.emit.send_error_once("tts_failed", "speaking");
                     state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
                     break;
                 }
-                BackendEvent::Closed => {
-                    state.emit.flush_pcm(epoch, &mut seq);
-                    state.emit.send_error_once("tts_failed", "speaking");
-                    state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
-                    break;
-                }
-            },
-            cmd = recv_cmd(&state.cmd_queue, &state.cmd_notify, &mut cmd_signal_rx), if !text_finished => match cmd {
-                Some(TtsCommand::Speak { epoch: e, text, generation: g, .. }) if e == epoch && g == generation => {
-                    idle_deadline = (tokio::time::Instant::now() + STREAM_IDLE_TIMEOUT).min(max_deadline);
-                    if session.send_text(&text).await.is_err() {
+                event = session.next_event() => match event {
+                    BackendEvent::Audio(chunk) => {
+                        idle_deadline = (tokio::time::Instant::now() + STREAM_IDLE_TIMEOUT).min(max_deadline);
+                        state.emit.push_pcm(epoch, &chunk, &mut seq);
+                    }
+                    BackendEvent::Finished => {
+                        state.emit.flush_pcm(epoch, &mut seq);
+                        if let Some(next) = pending_segment.take() {
+                            reusable = true;
+                            next_open = Some(next);
+                            switch_segment = true;
+                            break;
+                        }
+                        if !state.emit.produced_audio() {
+                            state.emit.send_error_once("tts_failed", "speaking");
+                        }
+                        state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
+                        reusable = text_finished;
+                        early_aborted = false;
+                        break;
+                    }
+                    BackendEvent::Failed => {
                         state.emit.send_error_once("tts_failed", "speaking");
                         state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
                         break;
                     }
-                }
-                Some(TtsCommand::FinishTurn { epoch: e, generation: g }) if e == epoch && g == generation => {
-                    text_finished = true;
-                    idle_deadline = (tokio::time::Instant::now() + STREAM_IDLE_TIMEOUT).min(max_deadline);
-                    if session.send_finish().await.is_err() {
+                    BackendEvent::Closed => {
+                        state.emit.flush_pcm(epoch, &mut seq);
                         state.emit.send_error_once("tts_failed", "speaking");
                         state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
                         break;
                     }
+                },
+                cmd = recv_cmd(&state.cmd_queue, &state.cmd_notify, &mut cmd_signal_rx), if !text_finished && !segment_draining => match cmd {
+                    Some(TtsCommand::Speak { epoch: e, text, style, generation: g }) if e == epoch && g == generation => {
+                        idle_deadline = (tokio::time::Instant::now() + STREAM_IDLE_TIMEOUT).min(max_deadline);
+                        if super::voice_style_policy::tts_segment_style_reusable(&style, &active_style) {
+                            if session.send_text(&text).await.is_err() {
+                                state.emit.send_error_once("tts_failed", "speaking");
+                                state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
+                                break;
+                            }
+                        } else {
+                            pending_segment = Some((text, style));
+                            segment_draining = true;
+                            if session.send_finish().await.is_err() {
+                                state.emit.send_error_once("tts_failed", "speaking");
+                                state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
+                                break;
+                            }
+                        }
+                    }
+                    Some(TtsCommand::FinishTurn { epoch: e, generation: g }) if e == epoch && g == generation => {
+                        text_finished = true;
+                        idle_deadline = (tokio::time::Instant::now() + STREAM_IDLE_TIMEOUT).min(max_deadline);
+                        if session.send_finish().await.is_err() {
+                            state.emit.send_error_once("tts_failed", "speaking");
+                            state.emit.send_control(TtsStreamEvent::AudioEnd { epoch });
+                            break;
+                        }
+                    }
+                    Some(other @ TtsCommand::Speak { .. }) => {
+                        state.stashed = Some(other);
+                        text_finished = true;
+                        let _ = session.send_finish().await;
+                    }
+                    Some(TtsCommand::Cancel) => break,
+                    None => {
+                        keep_running = false;
+                        break;
+                    }
+                    Some(TtsCommand::Warmup(reply)) => { let _ = reply.send(Ok(0)); }
+                    Some(TtsCommand::FinishTurn { .. } | TtsCommand::CueSpeak { .. }) => {}
                 }
-                Some(other @ TtsCommand::Speak { .. }) => {
-                    state.stashed = Some(other);
-                    text_finished = true;
-                    let _ = session.send_finish().await;
-                }
-                Some(TtsCommand::Cancel) => break,
-                None => {
-                    keep_running = false;
-                    break;
-                }
-                Some(TtsCommand::Warmup(reply)) => { let _ = reply.send(Ok(0)); }
-                Some(TtsCommand::FinishTurn { .. } | TtsCommand::CueSpeak { .. }) => {}
             }
+        }
+        session
+            .recycle(&mut state.pool, reusable && keep_running)
+            .await;
+        if !switch_segment || !keep_running {
+            break 'segment;
         }
     }
     state.emit.reset();
-    session
-        .recycle(&mut state.pool, reusable && keep_running)
-        .await;
     (keep_running, early_aborted)
 }
 
-async fn handle_cue(state: &mut WorkerState, cue_id: u32, kind: &str, text: &str, generation: u64) {
-    let cache_key = format!("{kind}\0{text}");
+async fn handle_cue(
+    state: &mut WorkerState,
+    cue_id: u32,
+    kind: &str,
+    text: &str,
+    style: Option<&str>,
+    generation: u64,
+) {
+    let resolved_style = style
+        .or_else(|| super::gateway_voice_tts::cue_default_style(kind))
+        .and_then(super::voice_tone::resolve_style_hint);
+    let cache_key = format!(
+        "{kind}\0{}\0{text}",
+        resolved_style.as_deref().unwrap_or("")
+    );
     if let Some(cached) = state.cue_cache.get(&cache_key) {
         state.emit.emit_cue_chunks(cue_id, cached);
         return;
@@ -494,7 +546,12 @@ async fn handle_cue(state: &mut WorkerState, cue_id: u32, kind: &str, text: &str
     }
     let synthesized = state
         .pool
-        .synth_cue_16k(text, generation, &mut state.signal_rx)
+        .synth_cue_16k(
+            text,
+            resolved_style.as_deref(),
+            generation,
+            &mut state.signal_rx,
+        )
         .await;
     let cur = *state.signal_rx.borrow();
     if cur.shutdown || cur.generation != generation {
@@ -523,3 +580,7 @@ async fn handle_cue(state: &mut WorkerState, cue_id: u32, kind: &str, text: &str
 #[cfg(test)]
 #[path = "voice_tts_stream_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "voice_tts_stream_style_tests.rs"]
+mod style_tests;

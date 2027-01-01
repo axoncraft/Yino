@@ -57,6 +57,8 @@ mod voice_duplex_transport;
 mod voice_front_brain;
 #[path = "voice_pcm_resample.rs"]
 mod voice_pcm_resample;
+#[path = "voice_style_policy.rs"]
+pub mod voice_style_policy;
 #[path = "voice_tone.rs"]
 mod voice_tone;
 #[path = "voice_tts_dashscope.rs"]
@@ -88,11 +90,11 @@ pub use voice_front_brain::{
     AsrCorrectionRequest, FrontBrainHandoffSnapshot, FrontBrainMessage, FrontBrainPendingQuestion,
     FrontBrainRequest, FrontBrainRole, FrontBrainToolCall, FrontBrainToolSpec,
     FrontBrainTurnOutput, TOOL_ANSWER_QUESTION, TOOL_CANCEL_HANDOFF, TOOL_COMPACT_CONTEXT,
-    TOOL_HANDOFF_TO_AGENT, TOOL_QUERY_HANDOFF, VoiceFrontBrain, VoiceSessionControl,
-    build_asr_correction_system_prompt, build_front_brain_system_prompt,
-    build_front_brain_system_prompt_with_tone_tags, format_front_brain_handoff_snapshot,
-    format_front_brain_session_context, format_front_brain_session_context_with_terms,
-    front_brain_tools,
+    TOOL_HANDOFF_TO_AGENT, TOOL_QUERY_HANDOFF, VoiceFrontBrain, VoiceFrontTurnSettlement,
+    VoicePersonaTurnContext, VoiceSessionControl, build_asr_correction_system_prompt,
+    build_front_brain_system_prompt, build_front_brain_system_prompt_with_tone_tags,
+    format_front_brain_handoff_snapshot, format_front_brain_session_context,
+    format_front_brain_session_context_with_terms, front_brain_tools,
 };
 pub use voice_tts_dashscope::DashscopeTtsConfig;
 pub use voice_tts_volc::VolcTtsConfig;

@@ -83,7 +83,7 @@ fn nullable_optional_fields_parse_as_absent() {
         "reason": "纯查询，没有可复用结论",
         "userAffect": null,
         "userFatigue": null,
-        "personaDrift": 0,
+        "personaDriftBp": 0,
         "driftReason": null,
         "styleCandidate": null
     });
@@ -124,6 +124,7 @@ fn forged_evidence_ref_is_conservatively_rejected() {
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     })
     .unwrap();
 
@@ -158,6 +159,7 @@ fn reflection_cards_carry_the_folded_v3_specificity() {
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     };
 
     // 地点桶必须是自己造出来的临时仓库，不能借用跑测试这台机器的目录：
@@ -246,6 +248,7 @@ fn assessment() -> SemanticSalienceAssessment {
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     }
 }
 /// provider 失败必须留痕降级，而不是静默丢成空结果：主回合不受影响。

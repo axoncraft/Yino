@@ -80,7 +80,11 @@ fn dashscope_rate(speech_rate: i32) -> f64 {
 /// # Errors
 ///
 /// 握手失败、服务端报错、首包/整体超时或未产出音频时返回对应错误码。
-pub(super) async fn synth_wav(cfg: &DashscopeTtsConfig, text: &str) -> Result<Vec<u8>, TtsError> {
+pub(super) async fn synth_wav(
+    cfg: &DashscopeTtsConfig,
+    text: &str,
+    style: Option<&str>,
+) -> Result<Vec<u8>, TtsError> {
     let request = build_request(cfg)?;
     ensure_rustls_crypto_provider();
     let (mut socket, _) = tokio::time::timeout(
@@ -94,7 +98,7 @@ pub(super) async fn synth_wav(cfg: &DashscopeTtsConfig, text: &str) -> Result<Ve
     const WS_SEND_TIMEOUT: Duration = Duration::from_secs(5);
     const WS_CLOSE_TIMEOUT: Duration = Duration::from_millis(800);
     let task_id = Uuid::new_v4().simple().to_string();
-    let run_task = run_task_payload(&task_id, cfg, None);
+    let run_task = run_task_payload(&task_id, cfg, style);
     tokio::time::timeout(WS_SEND_TIMEOUT, socket.send(Message::Text(run_task.into())))
         .await
         .map_err(|_| TtsError::Timeout)?

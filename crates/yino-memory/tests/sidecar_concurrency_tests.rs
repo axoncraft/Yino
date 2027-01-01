@@ -189,6 +189,8 @@ fn concurrent_search_write_archive_and_compaction_stay_consistent() {
                     time_range: None,
                     max_tokens: None,
                     modality: None,
+                    tags: None,
+                    since_ms: None,
                 },
                 None,
                 hub.vector_store(),

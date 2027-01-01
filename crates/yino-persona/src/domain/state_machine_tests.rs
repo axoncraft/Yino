@@ -345,3 +345,41 @@ fn observed_failure_streak_never_pulls_the_counter_backwards() {
 
     assert_eq!(next.failure_streak, 5, "陈旧观测不得把连败数拉回去");
 }
+
+#[test]
+fn failure_streak_decays_after_idle_reset_window() {
+    let state = PersonaState {
+        revision: 3,
+        failure_streak: 4,
+        updated_at_ms: 10_000,
+        ..PersonaState::baseline(10_000)
+    };
+    let one_hour_later = 10_000 + crate::constants::FAILURE_STREAK_RESET_MS / 2;
+    let accumulated = apply(
+        &state,
+        &settled(
+            TurnFinalStatus::Failed,
+            UserAffect::Neutral,
+            0,
+            None,
+            one_hour_later,
+        ),
+    );
+    assert_eq!(
+        accumulated.state.failure_streak, 5,
+        "1 小时内失败应继续累加"
+    );
+
+    let reset_window_elapsed = 10_000 + crate::constants::FAILURE_STREAK_RESET_MS + 1;
+    let reset = apply(
+        &state,
+        &settled(
+            TurnFinalStatus::Failed,
+            UserAffect::Neutral,
+            0,
+            None,
+            reset_window_elapsed,
+        ),
+    );
+    assert_eq!(reset.state.failure_streak, 1, "超过 2 小时后失败应重置为 1");
+}

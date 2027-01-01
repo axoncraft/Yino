@@ -75,6 +75,8 @@ impl MemoryHub {
                 time_range,
                 max_tokens: None,
                 modality,
+                tags: None,
+                since_ms: None,
             },
         )
     }
@@ -130,6 +132,8 @@ impl MemoryHub {
                 time_range,
                 max_tokens,
                 modality: None,
+                tags: None,
+                since_ms: None,
             },
         )
     }
@@ -179,6 +183,8 @@ impl MemoryHub {
                         // 跨库合并后统一执行一次 Token 背包装箱，避免单库阶段提前误裁高分跨库候选。
                         max_tokens: None,
                         modality: filters.modality.clone(),
+                        tags: filters.tags.clone(),
+                        since_ms: filters.since_ms,
                     },
                     query_embedding,
                     &self.vectors,

@@ -226,7 +226,12 @@ fn dashscope_duplex_tts_streams_audio_and_caches_cue() {
     assert!(handle.warmup(Duration::from_secs(2)).is_ok());
 
     // 两次同一 kind 的 cue：第一次走云端并缓存，第二次直接命中内存缓存。
-    handle.cue_speak(1, "thinking".to_owned(), "稍等，我处理一下".to_owned());
+    handle.cue_speak(
+        1,
+        "thinking".to_owned(),
+        "稍等，我处理一下".to_owned(),
+        None,
+    );
     let mut got_status = false;
     let mut cue1_bytes = 0usize;
     while let Some(ev) = handle.recv_timeout(Duration::from_secs(2)) {
@@ -245,7 +250,12 @@ fn dashscope_duplex_tts_streams_audio_and_caches_cue() {
     assert!(got_status);
     assert_eq!(cue1_bytes, 200);
 
-    handle.cue_speak(2, "thinking".to_owned(), "稍等，我处理一下".to_owned());
+    handle.cue_speak(
+        2,
+        "thinking".to_owned(),
+        "稍等，我处理一下".to_owned(),
+        None,
+    );
     let mut cue2_bytes = 0usize;
     while let Some(ev) = handle.recv_timeout(Duration::from_secs(2)) {
         if let TtsStreamEvent::CueAudio { cue_id: 2, pcm, .. } = ev {

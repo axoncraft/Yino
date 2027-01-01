@@ -1,5 +1,6 @@
 //! Post-run governance 持久化 worker。
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{path::Path, sync::Arc, thread, time::Duration};
 
 use serde::{Deserialize, Serialize};
@@ -9,8 +10,7 @@ use yino_memory::MemoryTurnHit;
 use yino_session_runtime::TurnPerformanceRecorder;
 
 use super::{
-    RunAgentIdentity, RunCommand, RunRequest, RunRequestBuildOptions, RunRequestSession,
-    RunStartupSnapshot,
+    RunCommand, RunRequest, RunRequestBuildOptions, RunRequestSession, RunStartupSnapshot,
     run_execution::RunResponse,
     run_memory_autonomy::apply_memory_autonomy_feedback,
     run_memory_citation::record_cited_memory_usage,
@@ -126,10 +126,34 @@ impl DurableGovernancePayload {
                 .map(DurableMemoryRecall::from_event),
             memory_usefulness: job.memory_usefulness.clone(),
             persona_disclosure: Some(job.request.goal_disclosure_policy),
-            agent_identity: Some(agent_identity_token(job.request.goal_disclosure_policy)),
-            persona_scene: Some(persona_scene_snapshot(&job.request)),
+            agent_identity: Some(super::run_governance_settlement::agent_identity_token(
+                job.request.goal_disclosure_policy,
+            )),
+            persona_scene: Some(super::run_governance_settlement::persona_scene_snapshot(
+                &job.request,
+            )),
             client_channel: Some(job.request.client_channel.as_str().to_owned()),
         }
+    }
+
+    pub(super) fn disclosure_or_workspace(&self) -> yino_domain::DisclosurePolicy {
+        self.persona_disclosure
+            .unwrap_or(yino_domain::DisclosurePolicy::Workspace)
+    }
+
+    pub(super) fn scene_audience(&self) -> Option<&str> {
+        self.persona_scene
+            .as_ref()
+            .and_then(|scene| scene.get("audience"))
+            .and_then(serde_json::Value::as_str)
+    }
+
+    pub(super) fn session_id(&self) -> &str {
+        &self.session_record.session_id
+    }
+
+    pub(super) fn assistant_part_id(&self) -> &str {
+        &self.session_record.assistant_part_id
     }
 }
 
@@ -145,59 +169,6 @@ fn payload_client_channel(
             .and_then(serde_json::Value::as_str)
     });
     yino_client_identity::ClientChannel::parse(token)
-}
-
-/// 由载荷里的身份记号还原执行身份；缺失时保守按主代理私有处理。
-fn payload_agent_identity(payload: &DurableGovernancePayload) -> RunAgentIdentity {
-    match payload.agent_identity.as_deref() {
-        Some("primary_workspace") => RunAgentIdentity::PrimaryWorkspace,
-        _ => RunAgentIdentity::PrimaryPrivate,
-    }
-}
-
-/// 执行身份记号：私聊即主代理私有身份，其余按主代理受限身份处理。
-fn agent_identity_token(disclosure: yino_domain::DisclosurePolicy) -> String {
-    if disclosure == yino_domain::DisclosurePolicy::PrivateOnly {
-        "primary_private".to_owned()
-    } else {
-        "primary_workspace".to_owned()
-    }
-}
-
-/// 渠道记号，与人格场景帧的取值保持一致。
-fn client_channel_token(channel: yino_client_identity::ClientChannel) -> &'static str {
-    match channel {
-        yino_client_identity::ClientChannel::Tui => "tui",
-        yino_client_identity::ClientChannel::Desktop => "desktop",
-        yino_client_identity::ClientChannel::App => "app",
-        // 人格场景中后台驱动的入口按命令行处理，轮次来源由 origin_channel 承担。
-        yino_client_identity::ClientChannel::Cli
-        | yino_client_identity::ClientChannel::Webhook
-        | yino_client_identity::ClientChannel::Cron
-        | yino_client_identity::ClientChannel::Goal => "cli",
-    }
-}
-
-/// 轮前场景帧快照：只记录轮前已经确定的事实，不引入模型推断。
-fn persona_scene_snapshot(request: &super::RunRequest) -> serde_json::Value {
-    use chrono::Timelike as _;
-    let hour = u8::try_from(chrono::Local::now().hour()).unwrap_or(0);
-    let daypart = match hour % 24 {
-        0..=5 => "late_night",
-        6..=11 => "morning",
-        12..=17 => "afternoon",
-        _ => "evening",
-    };
-    serde_json::json!({
-        "channel": client_channel_token(request.client_channel),
-        "audience": super::run_agent_identity::persona_audience(
-            request.goal_transport_context.as_ref(),
-            request.goal_disclosure_policy,
-        )
-        .as_token(),
-        "daypart": daypart,
-        "hasWorkspace": request.startup.workspace_root.is_some(),
-    })
 }
 
 impl DurableMemoryRecall {
@@ -288,26 +259,60 @@ pub(super) fn serialize_governance_job(job: &PostRunGovernanceJob) -> Result<Str
         .map_err(|_| "governance payload 序列化失败".to_owned())
 }
 
+/// 审计压缩节流间隔：5 分钟内至多扫描一次已过期 payload。
+const GOVERNANCE_COMPACT_INTERVAL_MS: u64 = 5 * 60 * 1_000;
+static LAST_COMPACT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// 非阻塞治理消费单次结果。
+pub(crate) struct GovernanceWorkerTick {
+    /// 本批已完成的任务数。
+    pub(crate) completed: usize,
+    /// 若队列空但存在未到期重试任务，返回距最近一次重试的等待毫秒数。
+    pub(crate) next_retry_delay_ms: Option<u64>,
+}
+
 pub(crate) fn run_governance_worker(config_path: &Path) -> Result<usize, String> {
-    run_governance_queue(config_path, execute_claimed_payload, true)
+    Ok(run_governance_queue(config_path, execute_claimed_payload, true)?.completed)
+}
+
+/// 供 Daemon 常驻双路 Worker 调用的非阻塞消费入口（不在队列内 sleep，交由条件变量等待）。
+pub(crate) fn run_governance_worker_nonblocking(
+    config_path: &Path,
+) -> Result<GovernanceWorkerTick, String> {
+    run_governance_queue(config_path, execute_claimed_payload, false)
+}
+
+fn should_run_compact(now_ms: u64) -> bool {
+    let last = LAST_COMPACT_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(last) < GOVERNANCE_COMPACT_INTERVAL_MS {
+        return false;
+    }
+    LAST_COMPACT_MS
+        .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
 }
 
 fn run_governance_queue(
     config_path: &Path,
     mut execute: impl FnMut(&str) -> Result<(), String>,
     wait_for_retry: bool,
-) -> Result<usize, String> {
+) -> Result<GovernanceWorkerTick, String> {
     let mut queue = GovernanceQueue::open(config_path)?;
+    let entry_now_ms = yino_time::unix_now_ms();
+    if should_run_compact(entry_now_ms) {
+        queue.compact_expired_payloads(entry_now_ms)?;
+    }
     let mut completed = 0;
     let mut claims = 0;
+    let mut next_retry_delay_ms = None;
     while claims < GOVERNANCE_WORKER_BATCH_SIZE {
         let now_ms = yino_time::unix_now_ms();
-        queue.compact_expired_payloads(now_ms)?;
         let Some(job) = queue.claim_next(now_ms)? else {
             let Some(delay_ms) = queue.next_queued_delay_ms(now_ms)? else {
                 break;
             };
             if !wait_for_retry {
+                next_retry_delay_ms = Some(delay_ms);
                 break;
             }
             thread::sleep(Duration::from_millis(delay_ms));
@@ -333,7 +338,10 @@ fn run_governance_queue(
             }
         }
     }
-    Ok(completed)
+    Ok(GovernanceWorkerTick {
+        completed,
+        next_retry_delay_ms,
+    })
 }
 
 fn execute_claimed_payload(payload_json: &str) -> Result<(), String> {
@@ -435,39 +443,12 @@ fn execute_governance_payload(
         }
         return Ok(());
     }
-    let assessment = self_iteration.semantic_assessment.as_ref();
-    // 评估出的用户状态要回写进轨迹信号序列：下一轮读回它，才能看出状态演进而非单点。
-    super::run_post_run_artifacts::append_turn_affect(
+    let channel = payload_client_channel(payload);
+    super::run_governance_settlement::settle_governance_persona(
+        payload,
+        channel.as_str(),
+        &self_iteration,
         &mut turn_trace,
-        assessment.and_then(|item| item.user_affect.as_deref()),
-    );
-    let disclosure = payload
-        .persona_disclosure
-        .unwrap_or(yino_domain::DisclosurePolicy::Workspace);
-    super::run_persona_settlement::capture_style_candidate(
-        &payload.config_path,
-        disclosure,
-        assessment,
-        self_iteration.user_message_ref.as_deref(),
-    );
-    super::run_persona_settlement::settle_persona_turn(
-        &super::run_persona_settlement::PersonaSettlementInput {
-            config_path: &payload.config_path,
-            session_id: &payload.session_record.session_id,
-            assistant_part_id: &payload.session_record.assistant_part_id,
-            disclosure,
-            final_status: yino_persona::TurnFinalStatus::Completed,
-            user_affect: assessment.and_then(|item| item.user_affect.as_deref()),
-            user_fatigue: assessment.and_then(|item| item.user_fatigue.as_deref()),
-            persona_drift_bp: assessment.and_then(|item| item.persona_drift_bp),
-            drift_reason: assessment.and_then(|item| item.drift_reason.as_deref()),
-            scene_audience: payload
-                .persona_scene
-                .as_ref()
-                .and_then(|scene| scene.get("audience"))
-                .and_then(serde_json::Value::as_str),
-            signals: Some(&turn_trace.signals),
-        },
     );
     if let Err(error) = record_runtime_quality(
         payload,
@@ -504,7 +485,7 @@ pub(super) fn run_governance_worker_with_request(
     config: &yino_config::YinoConfig,
     request: &RunRequest,
 ) -> Result<usize, String> {
-    run_governance_queue(
+    Ok(run_governance_queue(
         config_path,
         |payload_json| {
             let payload = parse_governance_payload(payload_json)?;
@@ -512,7 +493,8 @@ pub(super) fn run_governance_worker_with_request(
             execute_governance_payload(&payload, &session_record, config, request)
         },
         false,
-    )
+    )?
+    .completed)
 }
 
 fn rebuild_request(
@@ -546,7 +528,9 @@ fn rebuild_request(
             cancel_token: None,
             subagent_event_bus: None,
             subagent_session_sinks: None,
-            agent_identity: payload_agent_identity(payload),
+            agent_identity: super::run_governance_settlement::payload_agent_identity(
+                payload.agent_identity.as_deref(),
+            ),
             performance,
             workspace_snapshot_prewarm: None,
         },

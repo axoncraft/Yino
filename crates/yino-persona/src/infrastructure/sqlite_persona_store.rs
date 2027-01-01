@@ -1,7 +1,7 @@
 //! `persona.sqlite3`：人格状态、转移日志与习得风格的持久化。
 //!
-//! 建库范式与运行态账本一致：首次建库在 IMMEDIATE 事务内完成，schema 身份不符即
-//! 快速失败，不做运行时迁移扫描。
+//! 首次建库与 v1 到 v2 原地迁移在跨进程迁移锁内串行完成（DDL 与数据升级在 IMMEDIATE 事务内，
+//! 迁移前先备份 `.v1.bak`），已就绪 v2 库走无锁快速路径，未知 schema 身份快速失败。
 
 use std::{fmt, path::Path, time::Duration};
 
@@ -17,56 +17,22 @@ use crate::{
     },
 };
 
+#[path = "sqlite_persona_codec.rs"]
+mod sqlite_persona_codec;
+use sqlite_persona_codec::{
+    RawStateRow, decode_state, event_now_ms, prune_transitions, to_i64, verify_schema_identity,
+};
+#[path = "sqlite_persona_migrate.rs"]
+mod sqlite_persona_migrate;
 #[path = "sqlite_persona_read.rs"]
 mod sqlite_persona_read;
 #[path = "sqlite_persona_style.rs"]
 mod sqlite_persona_style;
+#[path = "sqlite_persona_touch.rs"]
+mod sqlite_persona_touch;
 
 /// 人格库 schema 身份。
-pub const PERSONA_SCHEMA_IDENTITY: &str = "yino-persona-v1";
-
-const SCHEMA_DDL: &str = "
-    CREATE TABLE IF NOT EXISTS persona_schema_identity (identity TEXT PRIMARY KEY NOT NULL);
-    CREATE TABLE IF NOT EXISTS persona_state (
-        owner_id TEXT PRIMARY KEY NOT NULL,
-        revision INTEGER NOT NULL,
-        warmth_offset INTEGER NOT NULL,
-        familiarity INTEGER NOT NULL,
-        user_affect TEXT NOT NULL,
-        failure_streak INTEGER NOT NULL,
-        drift_guard TEXT,
-        last_cause TEXT NOT NULL,
-        updated_at_ms INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS persona_transitions (
-        transition_id TEXT PRIMARY KEY NOT NULL,
-        owner_id TEXT NOT NULL,
-        from_revision INTEGER NOT NULL,
-        to_revision INTEGER NOT NULL,
-        event_json TEXT NOT NULL,
-        cause TEXT NOT NULL,
-        idempotency_key TEXT NOT NULL UNIQUE,
-        occurred_at_ms INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS persona_transitions_owner_time
-        ON persona_transitions(owner_id, occurred_at_ms DESC);
-    CREATE TABLE IF NOT EXISTS persona_learned_style (
-        style_id TEXT PRIMARY KEY NOT NULL,
-        owner_id TEXT NOT NULL,
-        text TEXT NOT NULL,
-        evidence_ref TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('pending','published','retired')),
-        created_at_ms INTEGER NOT NULL,
-        published_at_ms INTEGER
-    );
-    CREATE INDEX IF NOT EXISTS persona_learned_style_owner_status
-        ON persona_learned_style(owner_id, status, created_at_ms DESC);
-    CREATE TABLE IF NOT EXISTS persona_style_publication (
-        owner_id TEXT PRIMARY KEY NOT NULL,
-        revision INTEGER NOT NULL,
-        published_at_ms INTEGER NOT NULL
-    );
-";
+pub const PERSONA_SCHEMA_IDENTITY: &str = "yino-persona-v2";
 
 /// 人格库错误。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +56,10 @@ pub enum PersonaStoreError {
 impl fmt::Display for PersonaStoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::SchemaMismatch { found } if found == "yino-persona-v1" => write!(
+                formatter,
+                "人格库仍为 v1 未升级（需要 {PERSONA_SCHEMA_IDENTITY}），请通过写路径打开自动迁移"
+            ),
             Self::SchemaMismatch { found } => write!(
                 formatter,
                 "人格库 schema 身份不符（{found}），需要 {PERSONA_SCHEMA_IDENTITY}"
@@ -147,6 +117,21 @@ pub struct StyleEntry {
     pub text: String,
     /// 发布时间，Unix 毫秒。
     pub published_at_ms: Option<u64>,
+    /// 风格大类。
+    pub category: String,
+    /// 风格作用域。
+    pub scope: String,
+}
+
+/// 各状态习得风格条数统计。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StyleStatusCounts {
+    /// 已发布条数。
+    pub published: u64,
+    /// 待发布条数。
+    pub pending: u64,
+    /// 已退役条数。
+    pub retired: u64,
 }
 
 /// 已发布习得风格集合。
@@ -197,20 +182,29 @@ impl PersonaStore {
     ///
     /// # Errors
     ///
-    /// 目录不可建、数据库不可打开、schema 身份不符或 DDL 失败时返回
+    /// 目录不可建、数据库不可打开、迁移锁等待超时、schema 身份不符或 DDL 失败时返回
     /// [`PersonaStoreError`]。
     pub fn open(path: &Path) -> Result<Self, PersonaStoreError> {
+        Self::open_with_busy_timeout(path, crate::constants::PERSONA_WRITE_BUSY_TIMEOUT_MS)
+    }
+
+    /// 以指定 `busy_timeout_ms` 打开或创建人格库（供首字敏感路径缩短写锁等待）。
+    ///
+    /// # Errors
+    ///
+    /// 目录不可建、数据库不可打开、迁移锁等待超时、schema 身份不符或 DDL 失败时返回
+    /// [`PersonaStoreError`]。
+    pub fn open_with_busy_timeout(
+        path: &Path,
+        busy_timeout_ms: u64,
+    ) -> Result<Self, PersonaStoreError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|error| PersonaStoreError::Storage(error.to_string()))?;
         }
         let mut connection = Connection::open(path)?;
-        connection.busy_timeout(Duration::from_millis(
-            crate::constants::PERSONA_WRITE_BUSY_TIMEOUT_MS,
-        ))?;
-        ensure_wal(&connection)?;
-        ensure_schema(&mut connection)?;
-        ensure_fatigue_column(&connection)?;
+        connection.busy_timeout(Duration::from_millis(busy_timeout_ms))?;
+        sqlite_persona_migrate::ensure_schema_v2(&mut connection, path)?;
         Ok(Self { connection })
     }
 
@@ -227,39 +221,126 @@ impl PersonaStore {
         audience: Audience,
         idempotency_key: &str,
     ) -> Result<SettlementOutcome, PersonaStoreError> {
-        for _ in 0..SETTLEMENT_RETRY_LIMIT {
-            if self.is_applied(idempotency_key)? {
-                return Ok(SettlementOutcome::AlreadyApplied);
-            }
-            let current = self.load_state(owner_id)?;
-            let now_ms = event_now_ms(event);
-            let base = current
-                .clone()
-                .unwrap_or_else(|| PersonaState::baseline(now_ms));
-            let transition =
-                transition(&base, event, audience).map_err(PersonaStoreError::Domain)?;
-            if !transition.changed {
-                return Ok(SettlementOutcome::Unchanged);
-            }
-            match self.write_settlement(
-                owner_id,
-                &base,
-                &transition.state,
-                &transition.cause,
-                event,
-                idempotency_key,
-            )? {
-                true => {
-                    return Ok(SettlementOutcome::Applied {
-                        state: transition.state,
-                        cause: transition.cause,
-                    });
+        if matches!(event, PersonaEvent::TurnSettled(_)) && audience.is_group() {
+            return Ok(SettlementOutcome::Unchanged);
+        }
+        if self.is_applied(idempotency_key)? {
+            return Ok(SettlementOutcome::AlreadyApplied);
+        }
+        for attempt in 0..SETTLEMENT_RETRY_LIMIT {
+            let result = self.settle_in_immediate_tx(owner_id, event, audience, idempotency_key);
+            match result {
+                Ok(outcome) => return Ok(outcome),
+                Err(err)
+                    if is_transient_sqlite_busy(&err) && attempt + 1 < SETTLEMENT_RETRY_LIMIT =>
+                {
+                    continue;
                 }
-                false => continue,
+                Err(err) => return Err(err),
             }
         }
         Err(PersonaStoreError::Conflict {
             attempts: SETTLEMENT_RETRY_LIMIT,
+        })
+    }
+
+    fn settle_in_immediate_tx(
+        &mut self,
+        owner_id: &str,
+        event: &PersonaEvent,
+        audience: Audience,
+        idempotency_key: &str,
+    ) -> Result<SettlementOutcome, PersonaStoreError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let already: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM persona_transitions WHERE idempotency_key = ?1)",
+            params![idempotency_key],
+            |row| row.get(0),
+        )?;
+        if already {
+            transaction.commit()?;
+            return Ok(SettlementOutcome::AlreadyApplied);
+        }
+        let now_ms = event_now_ms(event);
+        let base = sqlite_persona_read::load_state_from_conn(&transaction, owner_id)?
+            .unwrap_or_else(|| PersonaState::baseline(now_ms));
+        let transition = transition(&base, event, audience).map_err(PersonaStoreError::Domain)?;
+        if !transition.changed {
+            transaction.commit()?;
+            return Ok(SettlementOutcome::Unchanged);
+        }
+        let next = &transition.state;
+        let event_json = serde_json::to_string(event)
+            .map_err(|error| PersonaStoreError::Storage(error.to_string()))?;
+        transaction.execute(
+            "INSERT INTO persona_state (
+                owner_id, revision, warmth_offset, familiarity, user_affect,
+                fatigue_level, mood_p, mood_a, mood_d, emotion_p, emotion_a, emotion_d,
+                failure_streak, drift_guard, last_cause, updated_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT(owner_id) DO UPDATE SET
+                revision = excluded.revision,
+                warmth_offset = excluded.warmth_offset,
+                familiarity = excluded.familiarity,
+                user_affect = excluded.user_affect,
+                fatigue_level = excluded.fatigue_level,
+                mood_p = excluded.mood_p,
+                mood_a = excluded.mood_a,
+                mood_d = excluded.mood_d,
+                emotion_p = excluded.emotion_p,
+                emotion_a = excluded.emotion_a,
+                emotion_d = excluded.emotion_d,
+                failure_streak = excluded.failure_streak,
+                drift_guard = excluded.drift_guard,
+                last_cause = excluded.last_cause,
+                updated_at_ms = excluded.updated_at_ms",
+            params![
+                owner_id,
+                to_i64(next.revision)?,
+                i64::from(next.warmth_offset),
+                i64::from(next.familiarity),
+                next.user_affect.as_token(),
+                next.fatigue_level.as_token(),
+                i64::from(next.mood_p),
+                i64::from(next.mood_a),
+                i64::from(next.mood_d),
+                i64::from(next.emotion_p),
+                i64::from(next.emotion_a),
+                i64::from(next.emotion_d),
+                i64::from(next.failure_streak),
+                next.drift_guard,
+                next.last_cause,
+                to_i64(next.updated_at_ms)?,
+            ],
+        )?;
+        let inserted = transaction.execute(
+            "INSERT INTO persona_transitions (
+                transition_id, owner_id, from_revision, to_revision,
+                event_json, cause, idempotency_key, occurred_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(idempotency_key) DO NOTHING",
+            params![
+                format!("{owner_id}:{idempotency_key}"),
+                owner_id,
+                to_i64(base.revision)?,
+                to_i64(next.revision)?,
+                event_json,
+                &transition.cause,
+                idempotency_key,
+                to_i64(next.updated_at_ms)?,
+            ],
+        )?;
+        if inserted == 0 {
+            transaction.rollback()?;
+            return Ok(SettlementOutcome::AlreadyApplied);
+        }
+        prune_transitions(&transaction, owner_id, TRANSITION_RETENTION)?;
+        transaction.commit()?;
+        Ok(SettlementOutcome::Applied {
+            state: transition.state,
+            cause: transition.cause,
         })
     }
 
@@ -368,24 +449,29 @@ impl PersonaStore {
     /// 查询失败时返回 [`PersonaStoreError`]。
     pub fn published_style(&self, owner_id: &str) -> Result<PublishedStyle, PersonaStoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT style_id, text, published_at_ms FROM persona_learned_style
+            "SELECT style_id, text, published_at_ms, category, scope FROM persona_learned_style
              WHERE owner_id = ?1 AND status = 'published'
-             ORDER BY published_at_ms DESC, style_id DESC",
+             ORDER BY category ASC, scope ASC, style_id ASC LIMIT ?2",
         )?;
-        let rows = statement.query_map(params![owner_id], |row| {
+        let limit = i64::try_from(crate::constants::MAX_PUBLISHED_STYLE).unwrap_or(16);
+        let rows = statement.query_map(params![owner_id, limit], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<i64>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
             ))
         })?;
         let mut entries = Vec::new();
         for row in rows {
-            let (style_id, text, published_at_ms) = row?;
+            let (style_id, text, published_at_ms, category, scope) = row?;
             entries.push(StyleEntry {
                 style_id,
                 text,
                 published_at_ms: published_at_ms.and_then(|value| u64::try_from(value).ok()),
+                category,
+                scope,
             });
         }
         let publication: Option<i64> = self
@@ -401,245 +487,20 @@ impl PersonaStore {
             entries,
         })
     }
-
-    /// 返回是否写入成功；`false` 表示 revision 冲突，需要重试。
-    fn write_settlement(
-        &mut self,
-        owner_id: &str,
-        base: &PersonaState,
-        next: &PersonaState,
-        cause: &str,
-        event: &PersonaEvent,
-        idempotency_key: &str,
-    ) -> Result<bool, PersonaStoreError> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let stored: Option<i64> = transaction
-            .query_row(
-                "SELECT revision FROM persona_state WHERE owner_id = ?1",
-                params![owner_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let stored_revision = stored.map_or(0, |value| u64::try_from(value).unwrap_or(0));
-        if stored_revision != base.revision {
-            transaction.rollback()?;
-            return Ok(false);
-        }
-        let event_json = serde_json::to_string(event)
-            .map_err(|error| PersonaStoreError::Storage(error.to_string()))?;
-        transaction.execute(
-            "INSERT INTO persona_state (
-                owner_id, revision, warmth_offset, familiarity, user_affect,
-                fatigue_level, failure_streak, drift_guard, last_cause, updated_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(owner_id) DO UPDATE SET
-                revision = excluded.revision,
-                warmth_offset = excluded.warmth_offset,
-                familiarity = excluded.familiarity,
-                user_affect = excluded.user_affect,
-                fatigue_level = excluded.fatigue_level,
-                failure_streak = excluded.failure_streak,
-                drift_guard = excluded.drift_guard,
-                last_cause = excluded.last_cause,
-                updated_at_ms = excluded.updated_at_ms",
-            params![
-                owner_id,
-                to_i64(next.revision)?,
-                i64::from(next.warmth_offset),
-                i64::from(next.familiarity),
-                next.user_affect.as_token(),
-                next.fatigue_level.as_token(),
-                i64::from(next.failure_streak),
-                next.drift_guard,
-                next.last_cause,
-                to_i64(next.updated_at_ms)?,
-            ],
-        )?;
-        let inserted = transaction.execute(
-            "INSERT INTO persona_transitions (
-                transition_id, owner_id, from_revision, to_revision,
-                event_json, cause, idempotency_key, occurred_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(idempotency_key) DO NOTHING",
-            params![
-                format!("{owner_id}:{idempotency_key}"),
-                owner_id,
-                to_i64(base.revision)?,
-                to_i64(next.revision)?,
-                event_json,
-                cause,
-                idempotency_key,
-                to_i64(next.updated_at_ms)?,
-            ],
-        )?;
-        if inserted == 0 {
-            transaction.rollback()?;
-            return Ok(false);
-        }
-        prune_transitions(&transaction, owner_id, TRANSITION_RETENTION)?;
-        transaction.commit()?;
-        Ok(true)
-    }
 }
 
-fn transition_prune_sql(limit: u32) -> String {
-    format!(
-        "DELETE FROM persona_transitions
-         WHERE owner_id = ?1 AND transition_id NOT IN (
-             SELECT transition_id FROM persona_transitions
-             WHERE owner_id = ?1 ORDER BY occurred_at_ms DESC, transition_id DESC LIMIT {limit}
-         )"
+fn is_transient_sqlite_busy(error: &PersonaStoreError) -> bool {
+    matches!(
+        error,
+        PersonaStoreError::Storage(detail)
+            if detail.contains("database is locked") || detail.contains("database is busy")
     )
-}
-
-fn prune_transitions(
-    transaction: &rusqlite::Transaction<'_>,
-    owner_id: &str,
-    limit: u32,
-) -> Result<(), PersonaStoreError> {
-    transaction.execute(&transition_prune_sql(limit), params![owner_id])?;
-    Ok(())
-}
-
-fn decode_state(
-    raw: (
-        i64,
-        i64,
-        i64,
-        String,
-        i64,
-        Option<String>,
-        String,
-        i64,
-        String,
-    ),
-) -> Result<PersonaState, PersonaStoreError> {
-    let (
-        revision,
-        warmth_offset,
-        familiarity,
-        affect,
-        failure_streak,
-        drift_guard,
-        cause,
-        updated,
-        fatigue,
-    ) = raw;
-    Ok(PersonaState {
-        revision: u64::try_from(revision)
-            .map_err(|error| PersonaStoreError::Storage(error.to_string()))?,
-        warmth_offset: i8::try_from(warmth_offset)
-            .map_err(|error| PersonaStoreError::Storage(error.to_string()))?,
-        familiarity: u8::try_from(familiarity)
-            .map_err(|error| PersonaStoreError::Storage(error.to_string()))?,
-        user_affect: crate::domain::persona_state::UserAffect::parse(&affect),
-        fatigue_level: crate::domain::persona_state::FatigueLevel::parse(&fatigue)
-            .unwrap_or(crate::domain::persona_state::FatigueLevel::Normal),
-        failure_streak: u8::try_from(failure_streak)
-            .map_err(|error| PersonaStoreError::Storage(error.to_string()))?,
-        drift_guard,
-        last_cause: cause,
-        updated_at_ms: u64::try_from(updated)
-            .map_err(|error| PersonaStoreError::Storage(error.to_string()))?,
-    })
-}
-
-fn to_i64(value: u64) -> Result<i64, PersonaStoreError> {
-    i64::try_from(value).map_err(|error| PersonaStoreError::Storage(error.to_string()))
-}
-
-fn event_now_ms(event: &PersonaEvent) -> u64 {
-    match event {
-        PersonaEvent::TurnSettled(input) => input.now_ms,
-        PersonaEvent::Reset { now_ms, .. } => *now_ms,
-    }
-}
-
-fn ensure_wal(connection: &Connection) -> Result<(), PersonaStoreError> {
-    let current: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
-    if !current.eq_ignore_ascii_case("wal") {
-        let _mode: String =
-            connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
-    }
-    Ok(())
-}
-
-/// 旧库补列：`fatigue_level` 缺失时补上并回填 `normal`。
-fn ensure_fatigue_column(connection: &Connection) -> Result<(), PersonaStoreError> {
-    let mut statement = connection.prepare("PRAGMA table_info(persona_state)")?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?;
-    if !columns.iter().any(|column| column == "fatigue_level") {
-        connection.execute(
-            "ALTER TABLE persona_state ADD COLUMN fatigue_level TEXT NOT NULL DEFAULT 'normal'",
-            [],
-        )?;
-    }
-    Ok(())
-}
-
-fn verify_schema_identity(connection: &Connection) -> Result<(), PersonaStoreError> {
-    let identity_table_exists: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='persona_schema_identity')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !identity_table_exists {
-        return Err(PersonaStoreError::SchemaMismatch {
-            found: "缺少身份表".to_owned(),
-        });
-    }
-    let identity: String = connection.query_row(
-        "SELECT identity FROM persona_schema_identity LIMIT 1",
-        [],
-        |row| row.get(0),
-    )?;
-    if identity != PERSONA_SCHEMA_IDENTITY {
-        return Err(PersonaStoreError::SchemaMismatch { found: identity });
-    }
-    Ok(())
-}
-
-fn ensure_schema(connection: &mut Connection) -> Result<(), PersonaStoreError> {
-    let identity_table_exists: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='persona_schema_identity')",
-        [],
-        |row| row.get(0),
-    )?;
-    if identity_table_exists {
-        let identity: String = connection.query_row(
-            "SELECT identity FROM persona_schema_identity LIMIT 1",
-            [],
-            |row| row.get(0),
-        )?;
-        if identity != PERSONA_SCHEMA_IDENTITY {
-            return Err(PersonaStoreError::SchemaMismatch { found: identity });
-        }
-    } else {
-        let tables: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-            [],
-            |row| row.get(0),
-        )?;
-        if tables > 0 {
-            return Err(PersonaStoreError::SchemaMismatch {
-                found: "未知库".to_owned(),
-            });
-        }
-    }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    transaction.execute_batch(SCHEMA_DDL)?;
-    transaction.execute(
-        "INSERT OR IGNORE INTO persona_schema_identity(identity) VALUES(?1)",
-        params![PERSONA_SCHEMA_IDENTITY],
-    )?;
-    transaction.commit()?;
-    Ok(())
 }
 
 #[cfg(test)]
 #[path = "sqlite_persona_store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sqlite_persona_v2_tests.rs"]
+mod v2_tests;

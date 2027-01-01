@@ -7,8 +7,8 @@ use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use super::{
     AuthCommand, CompletionCommand, ConfigCommand, CronCommand, DaemonCommand, DebugCommand,
     DoctorCommand, ExecCommand, ExportCommand, GatewayCommand, LspCommand, McpCommand,
-    MemoryCommand, ModelsCommand, NotifyCommand, PackageCommand, ProvidersCommand, SetupCommand,
-    SkillsCommand, StopCommand, UpgradeCommand, UsageCommand,
+    MemoryCommand, ModelsCommand, NotifyCommand, PackageCommand, PersonaCommand, ProvidersCommand,
+    SetupCommand, SkillsCommand, StopCommand, UpgradeCommand, UsageCommand,
 };
 
 /// Yino CLI 顶层参数。
@@ -140,6 +140,8 @@ pub enum YinoCommand {
     Export(ExportCommand),
     /// 记忆管理。
     Memory(MemoryCommand),
+    /// 人格状态与评测管理。
+    Persona(PersonaCommand),
     /// 通知管理：提交、列出与撤回。
     Notify(NotifyCommand),
     /// 通用后台 Daemon Host 与 Session IPC。
@@ -260,6 +262,7 @@ pub fn plan_invocation(cli: &YinoCli) -> CliInvocation {
         Some(YinoCommand::Package(_)) => CliInvocation::Command { name: "package" },
         Some(YinoCommand::Export(_)) => CliInvocation::Command { name: "export" },
         Some(YinoCommand::Memory(_)) => CliInvocation::Command { name: "memory" },
+        Some(YinoCommand::Persona(_)) => CliInvocation::Command { name: "persona" },
         Some(YinoCommand::Notify(_)) => CliInvocation::Command { name: "notify" },
         Some(YinoCommand::Daemon(_)) => CliInvocation::Command { name: "daemon" },
         Some(YinoCommand::Gateway(_)) => CliInvocation::Command { name: "gateway" },

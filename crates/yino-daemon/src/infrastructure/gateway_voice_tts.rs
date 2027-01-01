@@ -11,6 +11,7 @@ use super::GatewayHttpState;
 use super::gateway_http_response::bearer;
 use super::gateway_voice_provider::{TtsModelLookup, VoiceTtsConfig};
 use super::gateway_voice_ready::{provider_ready, tts_ready};
+use super::voice_tone::{MAX_INSTRUCTION_CHARS, resolve_style_hint};
 use super::voice_tts_dashscope;
 use super::voice_tts_volc;
 use crate::infrastructure::gateway_auth::query_token;
@@ -41,7 +42,13 @@ pub(super) async fn voice_tts(
             return json_response(status, serde_json::json!({"error": error}));
         }
     };
-    synth_response(&state, request.model.as_deref(), &request.text).await
+    synth_response(
+        &state,
+        request.model.as_deref(),
+        &request.text,
+        request.style.as_deref(),
+    )
+    .await
 }
 
 /// 统一短提示语文案。
@@ -53,6 +60,16 @@ fn cue_text(kind: &str) -> Option<&'static str> {
         "reunion" => Some("好久不见"),
         "done" => Some("好了"),
         "error_ack" => Some("出了点问题，我再看一下"),
+        _ => None,
+    }
+}
+
+/// 统一短提示语默认语气标签。
+pub(in crate::infrastructure) fn cue_default_style(kind: &str) -> Option<&'static str> {
+    match kind {
+        "reunion" => Some("warm"),
+        "error_ack" => Some("empathetic"),
+        "done" => Some("cheerful"),
         _ => None,
     }
 }
@@ -87,7 +104,15 @@ pub(super) async fn voice_cue(
         );
     };
     let model = value.get("model").and_then(|value| value.as_str());
-    synth_response(&state, model, text).await
+    let raw_style = value.get("style").and_then(|value| value.as_str());
+    let style = match parse_optional_style(raw_style) {
+        Ok(style) => style,
+        Err((status, error)) => {
+            return json_response(status, serde_json::json!({"error": error}));
+        }
+    }
+    .or_else(|| cue_default_style(kind).and_then(resolve_style_hint));
+    synth_response(&state, model, text, style.as_deref()).await
 }
 
 fn authorize(state: &GatewayHttpState, headers: &HeaderMap, uri: &Uri) -> bool {
@@ -117,7 +142,12 @@ fn json_response(status: StatusCode, value: serde_json::Value) -> Response {
 }
 
 /// 按当前运行态与可选模型路由名分派到对应供应商双向流式 TTS 并按 WAV 下发。
-async fn synth_response(state: &GatewayHttpState, model: Option<&str>, text: &str) -> Response {
+async fn synth_response(
+    state: &GatewayHttpState,
+    model: Option<&str>,
+    text: &str,
+    style: Option<&str>,
+) -> Response {
     let runtime = state.voice_runtime.snapshot();
     let config = match runtime.tts_for_model(model) {
         TtsModelLookup::Found(config) => config,
@@ -131,9 +161,9 @@ async fn synth_response(state: &GatewayHttpState, model: Option<&str>, text: &st
     };
     let started = Instant::now();
     let result = match config {
-        VoiceTtsConfig::Volc(volc) => voice_tts_volc::synth_wav(volc, text).await,
+        VoiceTtsConfig::Volc(volc) => voice_tts_volc::synth_wav(volc, text, style).await,
         VoiceTtsConfig::Dashscope(dashscope) => {
-            voice_tts_dashscope::synth_wav(dashscope, text).await
+            voice_tts_dashscope::synth_wav(dashscope, text, style).await
         }
     };
     match result {
@@ -173,6 +203,18 @@ struct TtsRequest {
     text: String,
     /// 可选目标 TTS 模型路由名；空表示用排序第一的默认 TTS 条目。
     model: Option<String>,
+    /// 可选语气或风格指令（经 `voice_tone` 校验与归一化）。
+    style: Option<String>,
+}
+
+fn parse_optional_style(raw: Option<&str>) -> Result<Option<String>, (StatusCode, &'static str)> {
+    let Some(style) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if style.chars().count() > MAX_INSTRUCTION_CHARS {
+        return Err((StatusCode::BAD_REQUEST, "style_too_long"));
+    }
+    Ok(resolve_style_hint(style))
 }
 
 fn parse_tts_body(body: &Bytes) -> Result<TtsRequest, (StatusCode, &'static str)> {
@@ -191,9 +233,11 @@ fn parse_tts_body(body: &Bytes) -> Result<TtsRequest, (StatusCode, &'static str)
         .get("model")
         .and_then(|value| value.as_str())
         .map(str::to_owned);
+    let style = parse_optional_style(value.get("style").and_then(|value| value.as_str()))?;
     Ok(TtsRequest {
         text: text.to_owned(),
         model,
+        style,
     })
 }
 
@@ -283,6 +327,30 @@ mod tests {
         assert_eq!(cue_text("ack"), Some("嗯，我在听"));
         assert_eq!(cue_text("thinking"), Some("稍等，我处理一下"));
         assert!(cue_text("nope").is_none());
+    }
+
+    #[test]
+    fn tts_body_resolves_and_validates_style() {
+        let req = parse_tts_body(&Bytes::from_static(
+            b"{\"text\":\"\xe4\xbd\xa0\xe5\xa5\xbd\",\"style\":\"warm\"}",
+        ))
+        .expect("合法 style");
+        assert!(req.style.as_deref().is_some_and(|s| s.contains("温和")));
+        let neutral = parse_tts_body(&Bytes::from_static(
+            b"{\"text\":\"\xe4\xbd\xa0\xe5\xa5\xbd\",\"style\":\"neutral\"}",
+        ))
+        .expect("neutral 应归为空");
+        assert!(neutral.style.is_none());
+        let too_long = "轻".repeat(MAX_INSTRUCTION_CHARS + 1);
+        let body = format!("{{\"text\":\"你好\",\"style\":\"{too_long}\"}}");
+        assert_eq!(
+            parse_tts_body(&Bytes::from(body)).err(),
+            Some((StatusCode::BAD_REQUEST, "style_too_long"))
+        );
+        assert_eq!(cue_default_style("reunion"), Some("warm"));
+        assert_eq!(cue_default_style("error_ack"), Some("empathetic"));
+        assert_eq!(cue_default_style("done"), Some("cheerful"));
+        assert_eq!(cue_default_style("interrupted_ack"), None);
     }
 
     #[test]

@@ -12,8 +12,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use yino_agent_runtime::{
-    AgentModelMessage, AgentModelToolCallMetadata, AgentRunProviderTransportInput,
-    AgentRuntimeNoteKind, ModelToolDefinition, ProviderStreamProtocol,
+    AgentModelMessage, AgentRunProviderTransportInput, ModelToolDefinition, ProviderStreamProtocol,
     ProviderStreamingHttpRequestInput, ProviderStreamingHttpRequestRuntime,
     ProviderStreamingTransportInput, ProviderStreamingTransportRuntime, ProviderToolCall,
     RunCancelToken, agent_run_provider_streaming_transport_input, model_routing_key,
@@ -22,11 +21,9 @@ use yino_agent_runtime::{
 use yino_client_identity::ClientChannel;
 use yino_config::{ConfigLoader, REASONING_EFFORT_NONE, ThinkingOffWire, YinoConfig};
 use yino_daemon::{
-    AsrCorrectionRequest, FrontBrainHandoffSnapshot, FrontBrainMessage, FrontBrainRequest,
-    FrontBrainRole, FrontBrainToolCall, FrontBrainToolSpec, FrontBrainTurnOutput, VoiceFrontBrain,
-    VoiceSessionControl, build_front_brain_system_prompt_with_tone_tags,
-    format_front_brain_handoff_snapshot, format_front_brain_session_context_with_terms,
-    front_brain_tools,
+    AsrCorrectionRequest, FrontBrainRequest, FrontBrainToolCall, FrontBrainToolSpec,
+    FrontBrainTurnOutput, VoiceFrontBrain, VoiceSessionControl,
+    build_front_brain_system_prompt_with_tone_tags, front_brain_tools,
 };
 use yino_domain::{ToolCallInput, ToolInputFormat, UserQuestionItem};
 use yino_provider_transport::{
@@ -42,12 +39,15 @@ use crate::run_commands::run_model_routing::{
 use crate::run_commands::run_steer::ActivePrimaryTurnRegistry;
 use crate::user_question::UserQuestionAnswerService;
 
+#[path = "voice_front_brain_context.rs"]
+mod context;
 #[path = "voice_front_brain_correction.rs"]
 mod correction;
 #[path = "voice_front_brain_memory.rs"]
 mod memory_recall;
 #[path = "voice_front_brain_question.rs"]
 mod question;
+pub(crate) use context::build_model_messages;
 use question::{map_spoken_answer_to_items, resolve_target_question};
 
 /// 前脑流式推理超时（仅处理轻对话与 5 个调度/换窗工具）。
@@ -212,6 +212,74 @@ impl VoiceFrontBrain for CliVoiceFrontBrain {
         }
     }
 
+    fn prepare_persona_context(
+        &self,
+        client_channel: ClientChannel,
+        disclosure: yino_domain::DisclosurePolicy,
+        utterance: &str,
+    ) -> yino_daemon::VoicePersonaTurnContext {
+        let Some(assembled) = crate::runtime_persona_context::assemble_voice_persona(
+            &self.config_path,
+            client_channel,
+            disclosure,
+        ) else {
+            return yino_daemon::VoicePersonaTurnContext::default();
+        };
+        let mut tail = assembled.tail;
+        let mut memory_touch_card_uri = None;
+        if !utterance.trim().is_empty()
+            && let Some((ref owner, ref state)) = assembled.owner_and_state
+        {
+            let config = self.current_config();
+            if let Some(touch) = memory_recall::recall_shared_memory_touch_with_state(
+                &self.config_path,
+                &config,
+                utterance,
+                disclosure,
+                client_channel,
+                owner,
+                state,
+            ) {
+                tail.push_str(&touch.tail_block);
+                memory_touch_card_uri = Some(touch.card_uri);
+            }
+        }
+        yino_daemon::VoicePersonaTurnContext {
+            persona_tail: Some(tail),
+            default_tone_hint: Some(assembled.tone_hint.to_owned()),
+            memory_touch_card_uri,
+        }
+    }
+
+    fn on_front_turn_settled(&self, settlement: yino_daemon::VoiceFrontTurnSettlement) {
+        let assistant_part_id = format!("voice:{}", settlement.interaction_id);
+        let final_status = if settlement.succeeded {
+            yino_persona::TurnFinalStatus::Completed
+        } else {
+            yino_persona::TurnFinalStatus::Failed
+        };
+        crate::run_commands::run_persona_settlement::settle_persona_turn(
+            &crate::run_commands::run_persona_settlement::PersonaSettlementInput {
+                config_path: &self.config_path,
+                session_id: &settlement.session_id,
+                assistant_part_id: &assistant_part_id,
+                disclosure: settlement.disclosure,
+                final_status,
+                user_affect: None,
+                user_fatigue: None,
+                persona_drift_bp: None,
+                drift_reason: None,
+                scene_audience: None,
+                channel: settlement.client_channel.as_str(),
+                signals: None,
+                style_outcome: None,
+                voice_style_applied: Some(settlement.voice_style_applied),
+                voice_style_broken_mid_turn: Some(settlement.voice_style_broken_mid_turn),
+                memory_touch_card_uri: settlement.memory_touch_card_uri.as_deref(),
+            },
+        );
+    }
+
     fn stream_turn(
         &self,
         request: FrontBrainRequest,
@@ -233,7 +301,16 @@ impl VoiceFrontBrain for CliVoiceFrontBrain {
             &self.config_path,
             &config,
             &request.user_utterance,
+            request.disclosure,
         );
+        let persona_tail = request.persona_tail_context.clone().or_else(|| {
+            self.prepare_persona_context(
+                request.client_channel,
+                request.disclosure,
+                &request.user_utterance,
+            )
+            .persona_tail
+        });
         let mut messages = build_model_messages(
             &static_system,
             &request.session_id,
@@ -244,12 +321,11 @@ impl VoiceFrontBrain for CliVoiceFrontBrain {
             &request.active_handoffs,
             request.budget_warning.as_deref(),
         );
-        if let Some(mem) = recalled_memory {
-            messages.push(AgentModelMessage::injected_context(
-                "user",
-                format!("[长期记忆提示]\n{mem}"),
-            ));
-        }
+        context::append_voice_dynamic_tail(
+            &mut messages,
+            persona_tail.as_deref(),
+            recalled_memory.as_deref(),
+        );
         let transport_input =
             build_front_brain_transport_input(&balanced, messages, request.client_channel)?;
 
@@ -488,75 +564,6 @@ pub(crate) fn front_brain_reasoning_effort(
         }
         ProviderStreamProtocol::AnthropicMessages => None,
     }
-}
-
-/// 按前缀缓存友好顺序组装前脑模型消息：
-/// 1. 纯静态 `system`（人格 + 固定规则）；
-/// 2. 当前绑定会话上下文（紧跟 `system`，不进 `system` 且同会话多轮前缀单调不变，供 Responses WS `strip_prefix` 增量续链）；
-/// 3. 可选 `ConversationCheckpoint`（换窗后的窗口接续摘要）；
-/// 4. 当前窗口单调追加的对话历史；
-/// 5. 本轮用户语音输入；
-/// 6. 尾部 `cache_excluded` 动态主会话异步委派快照；
-/// 7. 尾部 `cache_excluded` 窗口预算预警注记。
-pub(crate) fn build_model_messages(
-    static_system_prompt: &str,
-    session_id: &str,
-    workspace_terms: &[String],
-    checkpoint: Option<&str>,
-    history: &[FrontBrainMessage],
-    user_utterance: &str,
-    active_handoffs: &[FrontBrainHandoffSnapshot],
-    budget_warning: Option<&str>,
-) -> Vec<AgentModelMessage> {
-    let mut messages = Vec::with_capacity(history.len() + 6);
-    messages.push(AgentModelMessage::context("system", static_system_prompt));
-    if let Some(session_ctx) =
-        format_front_brain_session_context_with_terms(session_id, workspace_terms)
-    {
-        messages.push(AgentModelMessage::injected_context("user", session_ctx));
-    }
-    if let Some(summary) = checkpoint.map(str::trim).filter(|value| !value.is_empty()) {
-        messages.push(AgentModelMessage::conversation_checkpoint(summary));
-    }
-    for item in history {
-        match item.role {
-            FrontBrainRole::User => messages.push(AgentModelMessage::text("user", &item.content)),
-            FrontBrainRole::Assistant => {
-                let mut msg = AgentModelMessage::text("assistant", &item.content);
-                if !item.tool_calls.is_empty() {
-                    let calls = item
-                        .tool_calls
-                        .iter()
-                        .map(|call| AgentModelToolCallMetadata {
-                            id: call.id.clone(),
-                            name: call.name.clone(),
-                            input: ToolCallInput::Json(call.arguments.clone()),
-                        })
-                        .collect();
-                    msg = msg.with_tool_calls(calls);
-                }
-                messages.push(msg);
-            }
-            FrontBrainRole::Tool => {
-                let call_id = item.tool_call_id.as_deref().unwrap_or("call-unknown");
-                messages.push(AgentModelMessage::tool_result(call_id, &item.content, true));
-            }
-        }
-    }
-    messages.push(AgentModelMessage::text("user", user_utterance));
-    if let Some(snapshot) = format_front_brain_handoff_snapshot(active_handoffs) {
-        messages.push(AgentModelMessage::injected_context("user", snapshot));
-    }
-    if let Some(warning) = budget_warning
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        messages.push(AgentModelMessage::runtime_note(
-            AgentRuntimeNoteKind::PayloadBudgetGate,
-            warning,
-        ));
-    }
-    messages
 }
 
 fn build_model_tools(specs: &[FrontBrainToolSpec]) -> Vec<ModelToolDefinition> {

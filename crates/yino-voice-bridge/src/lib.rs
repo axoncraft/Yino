@@ -410,6 +410,22 @@ impl<T: HostTransport> VoiceBridge<T> {
         kind: &str,
         text: &str,
     ) -> Result<(), BridgeError> {
+        self.cue_speak_with_style(cue_id, generation, kind, text, None)
+    }
+
+    /// 下发一条带可选语气提示的慢工具口语 `cue` 请求。
+    ///
+    /// # Errors
+    ///
+    /// 没有会话、文本为空或传输失败。
+    pub fn cue_speak_with_style(
+        &mut self,
+        cue_id: u32,
+        generation: u32,
+        kind: &str,
+        text: &str,
+        style: Option<&str>,
+    ) -> Result<(), BridgeError> {
         if self.state != BridgeState::InSession {
             return Err(BridgeError::NoSession);
         }
@@ -421,6 +437,7 @@ impl<T: HostTransport> VoiceBridge<T> {
             generation,
             kind: kind.to_owned(),
             text: text.to_owned(),
+            style: style.map(str::to_owned),
         }))
     }
 

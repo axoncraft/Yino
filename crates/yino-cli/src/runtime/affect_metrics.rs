@@ -51,14 +51,65 @@ pub(crate) struct AffectSample {
     pub affect_sequence_tail: Vec<String>,
     /// 规则层给出的精力建议：light / normal / heavy；空串表示未介入。
     pub rule_fatigue: String,
+    /// 规则层原始精力建议（与 `rule_fatigue` 同源，显式保留供仲裁回放）。
+    #[serde(default)]
+    pub rule_fatigue_original: String,
+    /// 疲劳仲裁命中的规则：model_used / rule_floor_heavy / rule_keep_light / rule_fallback / none。
+    #[serde(default)]
+    pub fatigue_arbiter_rule: String,
     /// 规则层给出的可读原因。
     pub rule_cause: String,
     /// 本轮最终采用的疲劳档：low / normal / high；空串表示未写入。
     pub resolved_fatigue: String,
-    /// 是否因为评估器给了疲劳档而跳过规则层。
+    /// 是否直接采用评估器给出的疲劳档（未触发规则保底）。
     pub resolved_from_model: bool,
     /// 表达漂移程度，单位基点。
     pub persona_drift_bp: u16,
+    /// 结算后慢态心境标签（steady / bright / focused / protective / subdued）。
+    #[serde(default)]
+    pub mood_label: String,
+    /// 结算后慢态愉悦度基点。
+    #[serde(default)]
+    pub mood_p: i16,
+    /// 结算后慢态唤醒度基点。
+    #[serde(default)]
+    pub mood_a: i16,
+    /// 结算后慢态掌控感基点。
+    #[serde(default)]
+    pub mood_d: i16,
+    /// 结算后快态愉悦度基点。
+    #[serde(default)]
+    pub emotion_p: i16,
+    /// 结算后快态唤醒度基点。
+    #[serde(default)]
+    pub emotion_a: i16,
+    /// 结算后快态掌控感基点。
+    #[serde(default)]
+    pub emotion_d: i16,
+    /// 结算后温度偏移。
+    #[serde(default)]
+    pub warmth_offset: i8,
+    /// 结算后熟悉度。
+    #[serde(default)]
+    pub familiarity: u8,
+    /// 结算后连续失败计数。
+    #[serde(default)]
+    pub failure_streak: u8,
+    /// 结算后漂移纠偏原因。
+    #[serde(default)]
+    pub drift_reason: Option<String>,
+    /// 本轮风格候选处理结果（inserted / merged / skipped）。
+    #[serde(default)]
+    pub style_outcome: Option<String>,
+    /// 本轮语音是否应用了风格提示。
+    #[serde(default)]
+    pub voice_style_applied: Option<bool>,
+    /// 本轮语音是否在句中被中断导致风格未续传。
+    #[serde(default)]
+    pub voice_style_broken_mid_turn: Option<bool>,
+    /// 本轮触发共同记忆轻触的卡片 URI（仅记录是否触发或匿名化引用）。
+    #[serde(default)]
+    pub memory_touch_card_uri: Option<String>,
 }
 
 /// 登记一次人格结算样本；任何失败只告警。
@@ -186,10 +237,27 @@ mod tests {
             affect_sequence_len: 3,
             affect_sequence_tail: vec!["neutral".to_owned(), "frustrated".to_owned()],
             rule_fatigue: "normal".to_owned(),
+            rule_fatigue_original: "normal".to_owned(),
+            fatigue_arbiter_rule: "model_used".to_owned(),
             rule_cause: "近 30 分钟 6 轮，节奏密集".to_owned(),
             resolved_fatigue: "high".to_owned(),
             resolved_from_model: true,
             persona_drift_bp: 120,
+            mood_label: "focused".to_owned(),
+            mood_p: 1200,
+            mood_a: 800,
+            mood_d: 600,
+            emotion_p: 0,
+            emotion_a: 0,
+            emotion_d: 0,
+            warmth_offset: 3,
+            familiarity: 20,
+            failure_streak: 0,
+            drift_reason: None,
+            style_outcome: None,
+            voice_style_applied: None,
+            voice_style_broken_mid_turn: None,
+            memory_touch_card_uri: None,
         }
     }
 

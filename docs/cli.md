@@ -148,4 +148,14 @@ yino sessions resume <id>               # 设置 --continue 的默认目标（�
 yino sessions reset <id>                # 保留会话与历史，只换一段新的运行窗口
 ```
 
-`yino doctor --check persona` 检查动态风格引擎及其人格库健康状态。
+`yino doctor --check persona` 检查动态风格引擎及其人格库健康状态（输出当前心境、疲劳度、习得风格计数与场景配额提示；旧版人格库会提示由写路径自动升级，只读检查本身不迁移数据）。
+
+人格状态与离线评测命令：
+
+```bash
+yino persona status [--json] [--owner <id>]            # 查看人格状态、心境、疲劳度与风格统计；库不存在时不创建库
+yino persona reset --reason <原因> [--owner <id>]      # 重置人格状态至基线（--reason 必填非空并记入审计；库不存在时不创建库）
+yino persona eval [--golden-set <path>]                # 运行 7 项人格与情绪离线门禁评测（默认内置评测集，也可指定 JSON 文件）
+```
+
+`yino persona eval` 全部通过时退出码为 `0`，任一未通过时退出码为 `1`。

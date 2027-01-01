@@ -279,6 +279,7 @@ pub(super) fn assessment_for_outcome(outcome: &TurnOutcomeEnvelope) -> SemanticS
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     }
 }
 

@@ -202,6 +202,8 @@ pub fn hybrid_query_memory_with_embedding(
                     time_range,
                     max_tokens: None,
                     modality: None,
+                    tags: None,
+                    since_ms: None,
                 },
                 embedding.embedding.as_deref(),
                 hub.vector_store(),

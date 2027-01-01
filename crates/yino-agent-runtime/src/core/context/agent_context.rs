@@ -456,14 +456,19 @@ pub fn filter_memory_hits_for_audience(
     hits.iter()
         .filter(|hit| match audience.disclosure() {
             DisclosurePolicy::PrivateOnly => true,
-            DisclosurePolicy::Workspace => !is_global_memory_hit(hit),
-            DisclosurePolicy::Global => is_global_memory_hit(hit),
+            DisclosurePolicy::Workspace => !is_personal_scope_hit(hit),
+            DisclosurePolicy::Global => is_personal_scope_hit(hit),
         })
         .cloned()
         .collect()
 }
 
-fn is_global_memory_hit(hit: &MemoryHybridHit) -> bool {
+/// 判断命中是否属于个人作用域记忆。
+///
+/// 注意：历史常量 `MEMORY_GLOBAL_NAMESPACE_REF` 的字面值为 `"memory-scope:local"`，
+/// 语义上对应无 `user_ref` 的个人作用域卡片（而非对外公共记忆），因此仅允许
+/// `PrivateOnly` 与 `Global` 策略读取，禁止泄露到 `Workspace` / 群聊受众。
+fn is_personal_scope_hit(hit: &MemoryHybridHit) -> bool {
     let record = &hit.record;
     if record.scope == "personal" || is_personal_kind(record.memory_kind) {
         return true;

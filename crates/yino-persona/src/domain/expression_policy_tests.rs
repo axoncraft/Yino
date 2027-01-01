@@ -128,9 +128,11 @@ fn first_matching_rule_wins_over_mode_defaults() {
 }
 
 #[test]
-fn warmth_offset_applies_only_in_casual_mode() {
+fn warmth_offset_applies_full_in_casual_damped_in_focus_and_zero_in_group_or_incident() {
     let state = PersonaState {
         warmth_offset: 10,
+        familiarity: 65,
+        fatigue_level: FatigueLevel::High,
         ..PersonaState::baseline(0)
     };
 
@@ -146,10 +148,61 @@ fn warmth_offset_applies_only_in_casual_mode() {
         &scene(Audience::Private, true, Daypart::Afternoon),
         0,
     );
+    let group = resolve_expression(
+        &core_with(false, Vec::new()),
+        &state,
+        &scene(Audience::Group, false, Daypart::Afternoon),
+        0,
+    );
 
     assert_eq!(casual.mode, PersonaMode::Casual);
     assert_eq!(casual.voice.warmth, 50);
-    assert_eq!(focus.voice.warmth, 40);
+    assert_eq!(casual.voice.formality, 52);
+    assert_eq!(casual.voice.humor, HumorLevel::Off);
+    assert_eq!(casual.voice.verbosity, Verbosity::Concise);
+
+    assert_eq!(focus.mode, PersonaMode::Focus);
+    assert_eq!(focus.voice.warmth, 45);
+    assert_eq!(focus.voice.formality, 55);
+    assert_eq!(focus.voice.humor, HumorLevel::Off);
+    assert_eq!(focus.voice.verbosity, Verbosity::Concise);
+
+    assert_eq!(group.mode, PersonaMode::Group);
+    assert_eq!(group.voice.warmth, 40);
+    assert_eq!(group.voice.formality, 80);
+}
+
+#[test]
+fn fast_emotion_drives_expression_immediately_and_decays_overnight() {
+    let core = core_with(false, Vec::new());
+    let positive = PersonaState {
+        emotion_p: 3_600,
+        emotion_a: 1_200,
+        emotion_d: 600,
+        ..PersonaState::baseline(1_000)
+    };
+    let casual = resolve_expression(
+        &core,
+        &positive,
+        &scene(Audience::Private, false, Daypart::Afternoon),
+        1_000,
+    );
+    assert_eq!(casual.tone_hint, "cheerful");
+    let focus = resolve_expression(
+        &core,
+        &positive,
+        &scene(Audience::Private, true, Daypart::Afternoon),
+        1_000,
+    );
+    assert_eq!(focus.tone_hint, "warm");
+
+    let faded = resolve_expression(
+        &core,
+        &positive,
+        &scene(Audience::Private, true, Daypart::Afternoon),
+        1_000 + 2 * 60 * 60 * 1_000,
+    );
+    assert_eq!(faded.tone_hint, "serious");
 }
 
 #[test]
@@ -195,4 +248,46 @@ fn drift_threshold_constant_matches_contract() {
     assert_eq!(PERSONA_DRIFT_GUARD_BP, 7_000);
     assert!(hides_affect(Audience::Group));
     assert!(!hides_affect(Audience::Private));
+}
+
+#[test]
+fn overnight_read_decays_incident_fatigue_and_mood() {
+    let updated_at = 1_000_000_u64;
+    let state = PersonaState {
+        revision: 5,
+        failure_streak: 3,
+        user_affect: UserAffect::Frustrated,
+        fatigue_level: crate::domain::persona_state::FatigueLevel::High,
+        mood_p: -2_400,
+        mood_a: 400,
+        mood_d: -1_800,
+        updated_at_ms: updated_at,
+        ..PersonaState::baseline(updated_at)
+    };
+    let core = core_with(false, Vec::new());
+
+    let immediate = resolve_expression(
+        &core,
+        &state,
+        &scene(Audience::Private, true, Daypart::Evening),
+        updated_at,
+    );
+    assert_eq!(immediate.mode, PersonaMode::Incident);
+
+    let ten_hours_later = updated_at + 10 * 60 * 60 * 1_000;
+    let next_morning = resolve_expression(
+        &core,
+        &state,
+        &scene(Audience::Private, true, Daypart::Morning),
+        ten_hours_later,
+    );
+    assert_eq!(next_morning.mode, PersonaMode::Focus);
+    assert_eq!(
+        state.decayed_fatigue_level(ten_hours_later),
+        FatigueLevel::Normal
+    );
+    assert_eq!(
+        state.decayed_mood_vector(ten_hours_later).label(),
+        MoodLabel::Steady
+    );
 }

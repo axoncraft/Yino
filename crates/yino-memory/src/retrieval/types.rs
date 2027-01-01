@@ -34,6 +34,10 @@ pub struct MemoryHybridQuery {
     pub max_tokens: Option<usize>,
     /// 可选模态过滤（`text` / `image` / `audio` / `video` / `document`）。
     pub modality: Option<String>,
+    /// 可选标签过滤（任一标签命中即保留，忽略大小写）。
+    pub tags: Option<Vec<String>>,
+    /// 可选起始时间过滤（Unix 毫秒，优先于 `time_range` 起点并与 `time_range` 起点取较大值）。
+    pub since_ms: Option<i64>,
 }
 
 /// 跨作用域合并检索的可选过滤与预算条件。
@@ -47,6 +51,10 @@ pub struct MemorySearchFilters {
     pub max_tokens: Option<usize>,
     /// 可选模态过滤（`text` / `image` / `audio` / `video` / `document`）。
     pub modality: Option<String>,
+    /// 可选标签过滤（任一标签命中即保留，忽略大小写）。
+    pub tags: Option<Vec<String>>,
+    /// 可选起始时间过滤（Unix 毫秒，与 `time_range` 起点取较大值）。
+    pub since_ms: Option<i64>,
 }
 
 /// 检索作用域过滤。

@@ -64,11 +64,12 @@ pub(crate) fn search_in_memory_table(
     vector_store: &MemoryVectorStore,
     snap: &CardTableSnapshot,
 ) -> Vec<MemoryHybridHit> {
+    let tag_filter = super::pipeline::normalize_query_tags(&query.tags);
     let active_cards: Vec<&MemoryCard> = snap
         .cards_by_path
         .values()
         .map(|entry| &entry.0)
-        .filter(|card| matches_filters(card, query, snap))
+        .filter(|card| matches_filters(card, query, snap, &tag_filter))
         .collect();
     if active_cards.is_empty() {
         return Vec::new();
@@ -368,7 +369,12 @@ pub(crate) fn search_in_memory_table(
     }
 }
 
-fn matches_filters(card: &MemoryCard, query: &MemoryHybridQuery, snap: &CardTableSnapshot) -> bool {
+fn matches_filters(
+    card: &MemoryCard,
+    query: &MemoryHybridQuery,
+    snap: &CardTableSnapshot,
+    tag_filter: &Option<Vec<String>>,
+) -> bool {
     if card.archived || snap.is_superseded(card) {
         return false;
     }
@@ -410,6 +416,20 @@ fn matches_filters(card: &MemoryCard, query: &MemoryHybridQuery, snap: &CardTabl
         if ts < start || ts > end {
             return false;
         }
+    }
+    if let Some(since) = query.since_ms
+        && (card.updated_at_ms as i64) < since
+    {
+        return false;
+    }
+    if let Some(tags) = tag_filter.as_ref()
+        && (tags.is_empty()
+            || !card
+                .tags
+                .iter()
+                .any(|t| tags.iter().any(|w| w.eq_ignore_ascii_case(t.trim()))))
+    {
+        return false;
     }
     true
 }

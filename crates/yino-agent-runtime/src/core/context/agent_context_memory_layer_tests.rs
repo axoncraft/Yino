@@ -318,3 +318,52 @@ fn memory_hit(id: u64, origin: MemorySourceOrigin) -> MemoryHybridHit {
         },
     }
 }
+
+#[test]
+fn filter_memory_hits_enforces_three_disclosure_policies() {
+    let mut personal = memory_hit(51, MemorySourceOrigin::ExplicitUserPreference);
+    personal.record.scope = "personal";
+    personal.record.namespace_ref = Some("personal:owner-a".to_owned());
+
+    let mut legacy_personal = memory_hit(52, MemorySourceOrigin::DebuggingExperience);
+    legacy_personal.record.scope = "workspace";
+    legacy_personal.record.memory_kind = yino_domain::MemoryKind::Knowledge;
+    legacy_personal.record.user_ref = None;
+    legacy_personal.record.namespace_ref =
+        Some(yino_memory::MEMORY_GLOBAL_NAMESPACE_REF.to_owned());
+
+    let mut workspace = memory_hit(53, MemorySourceOrigin::DebuggingExperience);
+    workspace.record.scope = "workspace";
+    workspace.record.memory_kind = yino_domain::MemoryKind::Knowledge;
+    workspace.record.namespace_ref = Some("workspace:ws-a".to_owned());
+    workspace.record.user_ref = None;
+
+    let hits = [personal, legacy_personal, workspace];
+    let refs_of = |policy: DisclosurePolicy, kind: AudienceKind| {
+        let audience = AudienceContext::new(kind, policy);
+        crate::filter_memory_hits_for_audience(&hits, &audience)
+            .into_iter()
+            .filter_map(|h| h.record.namespace_ref)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        refs_of(DisclosurePolicy::PrivateOnly, AudienceKind::Private),
+        vec![
+            "personal:owner-a".to_owned(),
+            yino_memory::MEMORY_GLOBAL_NAMESPACE_REF.to_owned(),
+            "workspace:ws-a".to_owned(),
+        ]
+    );
+    assert_eq!(
+        refs_of(DisclosurePolicy::Workspace, AudienceKind::Group),
+        vec!["workspace:ws-a".to_owned()]
+    );
+    assert_eq!(
+        refs_of(DisclosurePolicy::Global, AudienceKind::Group),
+        vec![
+            "personal:owner-a".to_owned(),
+            yino_memory::MEMORY_GLOBAL_NAMESPACE_REF.to_owned(),
+        ]
+    );
+}

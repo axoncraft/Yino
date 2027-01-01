@@ -105,12 +105,29 @@ pub(super) async fn handle_final(turn: FinalTurn<'_>) -> Vec<String> {
         content,
     );
     let context = state.context.clone();
-    let submitted =
-        tokio::task::spawn_blocking(move || context.submit_external_event(envelope)).await;
+    let tone_brain = state.voice_front_brain.as_ref().map(Arc::clone);
+    let tone_channel = super::super::gateway_voice_dual_brain::voice_client_channel_kind(request);
+    let submitted = tokio::task::spawn_blocking(move || {
+        let receipt = context.submit_external_event(envelope)?;
+        let default_style = tone_brain.and_then(|brain| {
+            let ctx = brain.prepare_persona_context(
+                tone_channel,
+                yino_domain::DisclosurePolicy::PrivateOnly,
+                "",
+            );
+            ctx.default_tone_hint
+                .as_deref()
+                .and_then(super::super::voice_tone::resolve_style_hint)
+        });
+        Ok::<_, crate::infrastructure::gateway_kernel::GatewayKernelError>((receipt, default_style))
+    })
+    .await;
     match submitted {
-        Ok(Ok(receipt)) => {
+        Ok(Ok((receipt, default_style))) => {
             let interaction_id = receipt.interaction_id.as_str().to_owned();
             let assigned = voice.submitted(&interaction_id);
+            voice.set_m3_tone_tags(state.voice_runtime.snapshot().default_tone_tags().to_vec());
+            voice.set_default_turn_style(default_style);
             let frame = turn_json(&interaction_id, &assigned, bound_sid.as_str());
             let stop = Arc::new(AtomicBool::new(false));
             if let Some(previous) = subscription.replace(Arc::clone(&stop)) {
@@ -157,7 +174,7 @@ pub(super) fn handle_turn_signal(
             if *epoch != voice.epoch() {
                 return Vec::new();
             }
-            let speaks = voice.on_assistant_delta(text);
+            let speaks = voice.on_m3_assistant_delta(text);
             send_speaks(worker, &speaks);
             Vec::new()
         }

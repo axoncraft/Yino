@@ -67,6 +67,7 @@ fn self_iteration_skips_memory_reflection_for_low_salience_turn() {
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     });
     let plan = SelfIterationRuntime.plan(&input);
 
@@ -145,6 +146,7 @@ fn base_input() -> SelfIterationInput {
             persona_drift_bp: None,
             drift_reason: None,
             style_candidate: None,
+            style_meta: None,
         }),
         turn_outcome,
         reflection_cards: Vec::new(),

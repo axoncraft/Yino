@@ -20,6 +20,7 @@ fn stable_user_preference_qualifies_without_tool_execution() {
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     };
 
     assert!(assessment.qualifies_for_reflection(&envelope));
@@ -74,6 +75,7 @@ fn conservative_skip_requires_no_candidate_or_evidence() {
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     };
 
     assert!(assessment.is_valid_for(&envelope));
@@ -126,6 +128,7 @@ fn experience_assessment(
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     }
 }
 
@@ -163,6 +166,7 @@ fn style_only_never_qualifies_for_memory_reflection() {
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: Some("少用寒暄，结论先行".to_owned()),
+        style_meta: None,
     };
 
     assert!(
@@ -194,6 +198,7 @@ fn style_mixed_with_preference_still_qualifies_through_the_preference() {
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: Some("少用寒暄".to_owned()),
+        style_meta: None,
     };
     assessment.style_candidate = None;
 
@@ -239,6 +244,7 @@ fn procedural_assessment(
         persona_drift_bp: None,
         drift_reason: None,
         style_candidate: None,
+        style_meta: None,
     }
 }
 
@@ -297,8 +303,12 @@ fn version_outside_accepted_window_is_rejected() {
         "低于兼容窗口的版本整轮丢弃"
     );
     assert!(
-        !procedural_assessment(&evidence_ref, 5, 9_000, 9_000).is_valid_for(&envelope),
+        !procedural_assessment(&evidence_ref, 6, 9_000, 9_000).is_valid_for(&envelope),
         "高于当前版本的输出不再被接受"
+    );
+    assert!(
+        procedural_assessment(&evidence_ref, 5, 9_000, 9_000).is_valid_for(&envelope),
+        "v5 在兼容窗口内应被接受"
     );
 }
 

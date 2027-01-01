@@ -506,9 +506,12 @@ pub(crate) fn position_window(
     };
     crate::companion_island_drag::mark_programmatic_move();
     let phys_pos = monitor.physical_position_for(frame);
-    let growing_up_or_left = previous.is_some_and(|prev| {
-        (frame.width > prev.width || frame.height > prev.height)
-            && (frame.x < prev.x || frame.y < prev.y)
+    // 左/上扩张或从左/上收缩时都先移位置再改尺寸，确保锚定球体全程覆盖指针不瞬时失焦。
+    let position_first = previous.is_some_and(|prev| {
+        frame.x < prev.x
+            || frame.y < prev.y
+            || (frame.x > prev.x && frame.width < prev.width)
+            || (frame.y > prev.y && frame.height < prev.height)
     });
     let is_expanded = matches!(mode, IslandSurfaceMode::Expanded { .. });
     let work = monitor.logical_work_area();
@@ -517,7 +520,7 @@ pub(crate) fn position_window(
     let _ = window.run_on_main_thread(move || {
         if is_expanded {
             let _ = win.set_resizable(true);
-            if growing_up_or_left {
+            if position_first {
                 let _ = win.set_position(phys_pos);
                 let _ = win.set_size(LogicalSize::new(frame.width, frame.height));
             } else {
@@ -536,7 +539,7 @@ pub(crate) fn position_window(
             let _ = win.set_min_size(None::<LogicalSize<f64>>);
             let _ = win.set_max_size(None::<LogicalSize<f64>>);
             let _ = win.set_resizable(false);
-            if growing_up_or_left {
+            if position_first {
                 let _ = win.set_position(phys_pos);
                 let _ = win.set_size(LogicalSize::new(frame.width, frame.height));
             } else {

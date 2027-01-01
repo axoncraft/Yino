@@ -25,9 +25,10 @@ use super::gateway_voice_out_frames::state_json;
 use super::gateway_voice_turn::{TurnPhase, VoiceTurn, submit_rejected_json, turn_json};
 use super::gateway_voice_turn_stream::TurnSignal;
 use super::gateway_voice_worker::VoiceWorker;
-use super::voice_front_brain::{FrontBrainHistory, FrontBrainRequest, FrontBrainTurnOutput};
+use super::voice_front_brain::{FrontBrainHistory, FrontBrainTurnOutput};
 use super::voice_tone::{
-    StreamingToneParser, contains_prompt_leak, scrub_prompt_leak, strip_tone_header_with_tone_tags,
+    StreamingToneParser, ToneResolution, contains_prompt_leak, scrub_prompt_leak,
+    strip_tone_header_with_tone_tags,
 };
 
 #[path = "gateway_voice_dual_brain_handoff_events.rs"]
@@ -89,7 +90,7 @@ pub(super) struct HandoffEvent {
     signal: TurnSignal,
 }
 
-struct ActiveFrontTurn {
+pub(super) struct ActiveFrontTurn {
     epoch: u32,
     interaction_id: String,
     session_id: DaemonSessionId,
@@ -101,6 +102,9 @@ struct ActiveFrontTurn {
     tone_parser: StreamingToneParser,
     /// 本轮前脑输出已命中内部提示词痕迹：后续片段不再进字幕与 TTS，终态用兜底语。
     prompt_leak: bool,
+    client_channel: yino_client_identity::ClientChannel,
+    disclosure: yino_domain::DisclosurePolicy,
+    memory_touch_card_uri: Option<String>,
 }
 
 /// 单条语音 WS 会话的双脑编排状态。
@@ -326,18 +330,24 @@ impl DualBrainSession {
         let open_sid = session_id.clone();
         let workspace_id = request.workspace_id.clone();
         let reply_destination = request.reply_destination.clone();
-        let opened = tokio::task::spawn_blocking(move || {
-            context.open_voice_front_turn(
-                &open_sid,
-                &workspace_id,
-                &reply_destination,
-                &timeline_user_text,
-            )
-        })
+        let client_channel = helpers::voice_client_channel_kind(request);
+        let disclosure = yino_domain::DisclosurePolicy::PrivateOnly;
+        let opened = helpers::spawn_open_voice_front_turn(
+            context,
+            open_sid,
+            workspace_id,
+            reply_destination,
+            timeline_user_text,
+            Arc::clone(&front_brain),
+            is_announcement,
+            client_channel,
+            disclosure,
+            prompt_text.clone(),
+        )
         .await;
 
-        let front_iid = match opened {
-            Ok(Ok(id)) => id,
+        let (front_iid, persona_ctx) = match opened {
+            Ok(Ok(pair)) => pair,
             Ok(Err(error)) => {
                 voice.rejected();
                 metrics.record_error("submit_rejected");
@@ -357,65 +367,47 @@ impl DualBrainSession {
         };
 
         let assigned = voice.submitted(&front_iid);
+        voice.set_default_turn_style(
+            persona_ctx
+                .default_tone_hint
+                .as_deref()
+                .and_then(super::voice_tone::resolve_style_hint),
+        );
         let turn_frame = turn_json(&front_iid, &assigned, session_id.as_str());
         let cancel = Arc::new(AtomicBool::new(false));
-        let front_session_id = session_id.as_str().to_owned();
         let voice_runtime = state.voice_runtime.snapshot();
         let active_tone_tags = if request.tts {
             voice_runtime.default_tone_tags().to_vec()
         } else {
             Vec::new()
         };
-        self.active_front = Some(ActiveFrontTurn {
-            epoch: assigned.epoch,
-            interaction_id: front_iid,
-            session_id,
-            utterance: prompt_text.clone(),
-            accumulated: String::new(),
-            cancel: Arc::clone(&cancel),
-            is_announcement,
-            tone_tags: active_tone_tags.clone(),
-            tone_parser: StreamingToneParser::with_tone_tags(&active_tone_tags),
-            prompt_leak: false,
-        });
-
-        let mut front_request = FrontBrainRequest {
-            session_id: front_session_id,
-            workspace_terms: self.workspace_terms.clone(),
-            persona_instructions: String::new(),
-            tone_tags: active_tone_tags,
-            checkpoint: self.history.checkpoint().map(str::to_owned),
-            history: self.history.messages(),
-            active_handoffs: self.handoffs.snapshot(),
-            budget_warning: self.history.budget_warning(),
-            user_utterance: prompt_text,
-            client_channel: helpers::voice_client_channel_kind(request),
-            cancel,
-        };
-        let tx = self.front_tx.clone();
-        let epoch = assigned.epoch;
-        std::thread::spawn(move || {
-            front_request.persona_instructions = voice_runtime.persona_instructions();
-            let delta_tx = tx.clone();
-            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                front_brain.stream_turn(
-                    front_request,
-                    Box::new(move |delta| {
-                        let _ = delta_tx.send(FrontBrainEvent::Delta {
-                            epoch,
-                            text: delta.to_owned(),
-                        });
-                    }),
-                )
-            })) {
-                Ok(outcome) => outcome,
-                Err(_) => {
-                    yino_logger::error("语音前脑线程发生未捕获异常");
-                    Err("语音前脑内部异常".to_owned())
-                }
-            };
-            let _ = tx.send(FrontBrainEvent::Finished { epoch, result });
-        });
+        let (front_request, active_turn) =
+            helpers::build_front_turn_pair(helpers::FrontTurnBuildInput {
+                epoch: assigned.epoch,
+                interaction_id: front_iid,
+                session_id: session_id.clone(),
+                front_session_id: session_id.as_str().to_owned(),
+                prompt_text,
+                is_announcement,
+                active_tone_tags,
+                client_channel,
+                disclosure,
+                persona_ctx,
+                workspace_terms: self.workspace_terms.clone(),
+                checkpoint: self.history.checkpoint().map(str::to_owned),
+                history: self.history.messages(),
+                active_handoffs: self.handoffs.snapshot(),
+                budget_warning: self.history.budget_warning(),
+                cancel,
+            });
+        self.active_front = Some(active_turn);
+        helpers::spawn_front_brain_thread(
+            front_brain,
+            front_request,
+            voice_runtime.persona_instructions(),
+            self.front_tx.clone(),
+            assigned.epoch,
+        );
 
         vec![turn_frame]
     }
@@ -439,8 +431,8 @@ impl DualBrainSession {
                 if active.epoch != epoch || active.cancel.load(Ordering::Acquire) {
                     return Vec::new();
                 }
-                let (resolved, clean) = active.tone_parser.push(&text);
-                if let Some(directive) = resolved {
+                let (resolved, clean) = active.tone_parser.push_with_presence(&text);
+                if let Some(ToneResolution::Explicit(directive)) = resolved {
                     voice.set_turn_style(directive.map(|item| item.instruction));
                 }
                 if !clean.is_empty() {
@@ -515,6 +507,10 @@ impl DualBrainSession {
         }
         let mut extra_frames = Vec::new();
         let mut compacted_in_turn = false;
+        let mut handed_off_in_turn = false;
+        let pre_error_style_applied = voice.effective_turn_style().is_some();
+        let spoken_before_error = !active.accumulated.trim().is_empty();
+        let turn_succeeded = result.is_ok();
         let final_spoken = match result {
             Ok(output) => {
                 metrics.record_front_brain_turn(output.ttft_ms);
@@ -532,6 +528,9 @@ impl DualBrainSession {
                 let mut fallbacks = Vec::new();
                 if let Some(req) = request {
                     for call in output.tool_calls {
+                        if call.name == super::voice_front_brain::TOOL_HANDOFF_TO_AGENT {
+                            handed_off_in_turn = true;
+                        }
                         match execute_tool_call(ToolCallContext {
                             dual: self,
                             call,
@@ -600,14 +599,30 @@ impl DualBrainSession {
                 final_spoken
             };
 
-        let context = state.context.clone();
-        let complete_sid = active.session_id.clone();
-        let complete_iid = active.interaction_id.clone();
-        let complete_text = final_spoken.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            context.complete_voice_front_turn(&complete_sid, &complete_iid, &complete_text)
-        })
-        .await;
+        let voice_style_applied = if turn_succeeded {
+            voice.effective_turn_style().is_some()
+        } else {
+            pre_error_style_applied
+        };
+        let voice_style_broken_mid_turn =
+            pre_error_style_applied && !turn_succeeded && spoken_before_error;
+        let _complete_handle =
+            helpers::spawn_complete_voice_front_turn(helpers::CompleteFrontTurnInput {
+                context: state.context.clone(),
+                session_id: active.session_id,
+                interaction_id: active.interaction_id,
+                final_text: final_spoken.clone(),
+                // 委派给后台主会话的轮次交由主会话治理队列统一评估与结算，避免双结算覆盖情绪。
+                settle_brain: (!active.is_announcement && !handed_off_in_turn)
+                    .then(|| state.voice_front_brain.as_ref().map(Arc::clone))
+                    .flatten(),
+                client_channel: active.client_channel,
+                disclosure: active.disclosure,
+                succeeded: turn_succeeded,
+                voice_style_applied,
+                voice_style_broken_mid_turn,
+                memory_touch_card_uri: active.memory_touch_card_uri,
+            });
 
         // 播报轮同样写回短期历史：否则前脑刚播完委派结论，紧接着的追问就会失忆。
         let history_utterance = if active.is_announcement {

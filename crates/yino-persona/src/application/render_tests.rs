@@ -44,6 +44,8 @@ fn style_entry(index: usize, text: &str) -> StyleEntry {
         style_id: format!("s-{index}"),
         text: text.to_owned(),
         published_at_ms: Some(1_000),
+        category: "format".to_owned(),
+        scope: "global".to_owned(),
     }
 }
 
@@ -113,6 +115,8 @@ fn dynamic_render_stays_within_budget_and_carries_readings() {
     let directive = ExpressionDirective {
         mode: PersonaMode::Casual,
         voice: Voice::new(45, 60, HumorLevel::Subtle, Verbosity::Concise),
+        stance: "结论先行，语气平和自然".to_owned(),
+        tone_hint: "warm",
         cause: "任务完成".to_owned(),
         guard: Some("上一轮过度寒暄".to_owned()),
     };
@@ -131,6 +135,8 @@ fn dynamic_render_omits_absent_optional_lines() {
     let directive = ExpressionDirective {
         mode: PersonaMode::Focus,
         voice: Voice::new(40, 60, HumorLevel::Off, Verbosity::Concise),
+        stance: "目标聚焦，结论先行".to_owned(),
+        tone_hint: "serious",
         cause: "任务完成".to_owned(),
         guard: None,
     };
@@ -262,6 +268,8 @@ fn dynamic_readings_never_appear_in_stable_segment() {
     let directive = ExpressionDirective {
         mode: PersonaMode::Incident,
         voice: Voice::new(50, 70, HumorLevel::Off, Verbosity::Minimal),
+        stance: "短句止损优先，只列已核实事实与下一步".to_owned(),
+        tone_hint: "serious",
         cause: "连续第 2 次失败".to_owned(),
         guard: Some("上一轮过度寒暄".to_owned()),
     };
@@ -284,6 +292,8 @@ fn worst_case_dynamic_segment_stays_within_token_budget() {
     let directive = ExpressionDirective {
         mode: PersonaMode::Incident,
         voice: Voice::new(20, 80, HumorLevel::Off, Verbosity::Detailed),
+        stance: "短句止损优先，只列已核实事实与下一步".to_owned(),
+        tone_hint: "serious",
         cause: "连续第 9 次失败".repeat(8),
         guard: Some("上一轮过度寒暄并且结论后置".repeat(8)),
     };

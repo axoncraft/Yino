@@ -63,6 +63,27 @@ const LONG_TERM_SIGNAL_CUES: &[&str] = &[
     "烦死了",
     "崩溃",
     "算了",
+    "谢谢",
+    "真棒",
+    "太好了",
+    "搞定了",
+    "不错",
+    "舒服",
+    "赞",
+    "给力",
+    "帮大忙",
+    "快点",
+    "急",
+    "卡住",
+    "又错",
+    "咋还",
+    "无语",
+    "烦",
+    "太长",
+    "啰嗦",
+    "说重点",
+    "展开",
+    "太短",
     "prefer",
     "remember",
     "always",
@@ -75,8 +96,20 @@ const LONG_TERM_SIGNAL_CUES: &[&str] = &[
     "exhausted",
     "tired",
     "frustrated",
+    "thanks",
+    "thank",
+    "nice",
+    "awesome",
+    "great",
+    "perfect",
+    "hurry",
+    "stuck",
+    "annoying",
+    "urgent",
+    "short",
+    "brief",
 ];
-const SEMANTIC_SALIENCE_SYSTEM_PROMPT: &str = "你是 YINO 的轻量语义显著性评估器。只判断随附 turn outcome 是否包含值得跨会话复用的长期信息，不执行工具、不延续任务、不依据关键词或正则做判断。执行事实只能来自 runtimeVerified=true 的 evidence；assistantOutcomeSummary 不能单独证明执行。用户明确、稳定、可复用的画像或偏好可引用 userMessageRef；experience、knowledge、procedure 必须同时有运行时执行证据。普通任务、临时状态和一次性事实必须 shouldReflect=false，此时 candidateTypes 与 evidenceRefs 必须为空。specificity 判断本轮结论是否指向具体对象（文件、命令、符号、字段）：泛泛而谈写低分，能说出确切对象才写高分。userAffect 判断用户在本轮表达出的状态，证据不足写 unknown。personaDrift 判断助手回复偏离人格底色的程度（0 至 10000 基点），正常遵循基线时写 0。用户疲劳度写进 userFatigue（low / normal / high）：从措辞、时段与连轴转迹象判断，拿不准填 normal。用户明确表达对说话方式、措辞、语气或详略的偏好时，candidateTypes 使用 style，并把这条偏好本身写进 styleCandidate（不超过 120 字），不要把判断理由写进去。personaDrift 达到 7000 时必须同时给出 driftReason（不超过 80 字），说明偏在哪。只输出符合 schema 的 JSON。";
+const SEMANTIC_SALIENCE_SYSTEM_PROMPT: &str = "你是 YINO 的轻量语义显著性评估器。只判断随附 turn outcome 是否包含值得跨会话复用的长期信息，不执行工具、不延续任务、不依据关键词或正则做判断。执行事实只能来自 runtimeVerified=true 的 evidence；assistantOutcomeSummary 不能单独证明执行。用户明确、稳定、可复用的画像或偏好可引用 userMessageRef；experience、knowledge、procedure 必须同时有运行时执行证据。普通任务、临时状态和一次性事实必须 shouldReflect=false，此时 candidateTypes 与 evidenceRefs 必须为空。signals 全部 8 个字段（identityRelevance、stability、futureUtility、novelty、correctionStrength、verificationStrength、scopeConfidence、specificity）取值必须为 0 至 10000 的基点整数（0=完全无关，3000=弱相关，7000=强相关，10000=极其确定）。specificity 判断本轮结论是否指向具体对象（文件、命令、符号、字段）：泛泛而谈写低分，能说出确切对象才写高分。userAffect 判断用户在本轮表达出的状态，证据不足写 unknown。personaDriftBp 判断助手回复偏离人格底色的程度（0 至 10000 基点），正常遵循基线时写 0。用户疲劳度写进 userFatigue（low / normal / high）：只有存在明确措辞或节律证据才填 low / high，证据不足填 null，不要习惯性填 normal。用户明确表达对说话方式、措辞、语气或详略的偏好时，即使没有其他长期记忆要写入，也必须设 shouldReflect=true、candidateTypes 包含 style、evidenceRefs 包含 userMessageRef，并把这条偏好本身写进 styleCandidate（不超过 120 字），不要把判断理由写进去；styleCandidate 非 null 时同时给出 styleMeta（category 取 format/tone/delivery/workflow/boundary，scope 取 global 或 channel:feishu、scene:session_title 等受控值，polarity 取 prefer 或 avoid），styleCandidate 为 null 时 styleMeta 也写 null。personaDriftBp 达到 7000 时必须同时给出 driftReason（不超过 80 字），说明偏在哪。只输出符合 schema 的 JSON。";
 
 /// 语义评估的最大尝试次数：格式类失败重试一次，仍不合法才整轮丢弃。
 const SEMANTIC_SALIENCE_MAX_ATTEMPTS: u32 = 2;
@@ -158,7 +191,7 @@ pub(super) fn assess_semantic_salience(
 }
 
 /// 本地零 Token 前置快筛：判断本轮是否有必要调用快速模型做语义显著度评估。
-pub(super) fn should_skip_semantic_salience_locally(
+pub(crate) fn should_skip_semantic_salience_locally(
     envelope: &TurnOutcomeEnvelope,
 ) -> Option<&'static str> {
     if envelope.final_status != yino_agent_runtime::TurnFinalStatus::Completed {
@@ -177,7 +210,7 @@ pub(super) fn should_skip_semantic_salience_locally(
     None
 }
 
-fn user_message_may_carry_long_term_signal(user_intent_summary: &str) -> bool {
+pub(crate) fn user_message_may_carry_long_term_signal(user_intent_summary: &str) -> bool {
     if user_intent_summary.chars().count() >= SEMANTIC_SALIENCE_SHORT_USER_MSG_CHARS {
         return true;
     }
@@ -224,7 +257,7 @@ pub(super) fn parse_semantic_assessment(
 /// 契约按 Provider **严格模式**写：`strict: true` 的网关（tokenplus 等）要求 `required`
 /// 覆盖 `properties` 的每一个键，缺键会被直接拒收为 400 `invalid_json_schema`，整轮评估
 /// 变成白跑。因此「可选」只能用 nullable 表达，不能靠「不写进 required」表达。
-pub(super) fn semantic_salience_output_schema() -> serde_json::Value {
+pub(crate) fn semantic_salience_output_schema() -> serde_json::Value {
     let signal = serde_json::json!({ "type": "integer", "minimum": 0, "maximum": 10_000 });
     serde_json::json!({
         "type": "object",
@@ -255,15 +288,29 @@ pub(super) fn semantic_salience_output_schema() -> serde_json::Value {
             "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
             "userAffect": { "type": ["string", "null"], "enum": ["neutral", "positive", "frustrated", "urgent", "unknown", null] },
             "userFatigue": { "type": ["string", "null"], "enum": ["low", "normal", "high", null] },
-            "personaDrift": { "type": "integer", "minimum": 0, "maximum": 10_000 },
+            "personaDriftBp": { "type": "integer", "minimum": 0, "maximum": 10_000 },
             "driftReason": { "type": ["string", "null"], "minLength": 1, "maxLength": 80 },
-            "styleCandidate": { "type": ["string", "null"], "minLength": 1, "maxLength": 120 }
+            "styleCandidate": { "type": ["string", "null"], "minLength": 1, "maxLength": 120 },
+            "styleMeta": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "properties": {
+                    "category": { "type": "string", "enum": ["format", "tone", "delivery", "workflow", "boundary"] },
+                    "scope": { "type": "string", "minLength": 1, "maxLength": 64 },
+                    "polarity": { "type": "string", "enum": ["prefer", "avoid"] }
+                },
+                "required": ["category", "scope", "polarity"]
+            }
         },
-        "required": ["schemaVersion", "shouldReflect", "candidateTypes", "signals", "evidenceRefs", "reason", "userAffect", "userFatigue", "personaDrift", "driftReason", "styleCandidate"]
+        "required": ["schemaVersion", "shouldReflect", "candidateTypes", "signals", "evidenceRefs", "reason", "userAffect", "userFatigue", "personaDriftBp", "driftReason", "styleCandidate", "styleMeta"]
     })
 }
 
 /// 语义评估的系统提示：判定口径与 schema 一起构成完整契约。
-pub(super) fn semantic_salience_system_prompt() -> String {
+pub(crate) fn semantic_salience_system_prompt() -> String {
     format!("{SEMANTIC_SALIENCE_SYSTEM_PROMPT}{SEMANTIC_SALIENCE_DECISION_GUIDE}")
 }
+
+#[cfg(test)]
+#[path = "run_semantic_salience_contract_tests.rs"]
+mod contract_tests;

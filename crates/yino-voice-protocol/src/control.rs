@@ -254,6 +254,9 @@ pub struct CueSpeak {
     pub kind: String,
     /// 文本。
     pub text: String,
+    /// 可选语气或风格提示（向后兼容旧帧）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
 }
 
 /// `cueStatus` 消息。
@@ -410,6 +413,13 @@ impl Control {
             Self::CueSpeak(message) => {
                 if message.text.chars().count() > CUE_MAX_CHARS {
                     return Err(invalid("text"));
+                }
+                if message
+                    .style
+                    .as_deref()
+                    .is_some_and(|style| style.chars().count() > 120)
+                {
+                    return Err(invalid("style"));
                 }
                 if !matches!(
                     message.kind.as_str(),

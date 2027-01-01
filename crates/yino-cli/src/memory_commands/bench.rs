@@ -168,6 +168,8 @@ pub(crate) fn run_bench_in_dir(
         limit: 8,
         max_tokens: Some(800),
         modality: None,
+        tags: None,
+        since_ms: None,
         now_ms: ts + cards as u64,
     };
     let fq_start = Instant::now();
@@ -186,6 +188,8 @@ pub(crate) fn run_bench_in_dir(
             limit: 8,
             max_tokens: Some(800),
             modality: None,
+            tags: None,
+            since_ms: None,
             now_ms: ts + cards as u64,
         };
         let start = Instant::now();

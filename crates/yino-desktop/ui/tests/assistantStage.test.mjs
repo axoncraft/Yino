@@ -56,9 +56,9 @@ test('静息无气泡舞台收为 56 内容宽（外框 92x92）且球居中', (
 
 test('扇形展开紧贴三键，标签仅在可见时扩展扇形侧且左右镜像对称', () => {
   const leftFan = computeAssistantStage({ fanOpen: true, fanSide: 'left' });
-  assert.equal(leftFan.contentWidth, 92 + 28);
+  assert.equal(leftFan.contentWidth, 86 + 28);
   assert.equal(leftFan.contentHeight, 78 + 78);
-  assert.equal(leftFan.orbLeft, 92 - 24);
+  assert.equal(leftFan.orbLeft, 86 - 24);
 
   const rightFan = computeAssistantStage({ fanOpen: true, fanSide: 'right' });
   assert.equal(rightFan.orbLeft, 28 - 24);
@@ -73,11 +73,11 @@ test('扇形展开紧贴三键，标签仅在可见时扩展扇形侧且左右�
   assert.equal(hiddenLabel.contentWidth, 56, '非扇形展开时标签标记不得撑大窗口');
 
   const shownLabel = computeAssistantStage({ fanOpen: true, fanLabel: true, fanSide: 'left' });
-  assert.equal(shownLabel.contentWidth, 138 + 28);
+  assert.equal(shownLabel.contentWidth, 124 + 28);
   assert.ok(contains(shownLabel, leftFan));
 });
 
-test('任意气泡尺寸下非悬停外框严格包含于悬停与标签外框，杜绝悬停振荡', () => {
+test('扇形展开忽略隐藏气泡尺寸且标签严格包含扇形，无气泡时逐边单调', () => {
   for (const fanSide of ['left', 'right']) {
     for (const [bw, bh] of [
       [null, null],
@@ -97,6 +97,7 @@ test('任意气泡尺寸下非悬停外框严格包含于悬停与标签外框�
         bubbleHeight: bh,
         fanSide,
       });
+      const fanBare = computeAssistantStage({ fanOpen: true, fanSide });
       const label = computeAssistantStage({
         fanOpen: true,
         fanLabel: true,
@@ -104,7 +105,10 @@ test('任意气泡尺寸下非悬停外框严格包含于悬停与标签外框�
         bubbleHeight: bh,
         fanSide,
       });
-      assert.ok(contains(fan, idle), `fan 必须包含 idle (${fanSide}, ${bw}, ${bh})`);
+      assert.deepEqual(fan, fanBare, `fan 展开时气泡隐藏，不得撑大窗口 (${fanSide}, ${bw}, ${bh})`);
+      if (bw === null) {
+        assert.ok(contains(fan, idle), `无气泡时 fan 必须包含 idle (${fanSide})`);
+      }
       assert.ok(contains(label, fan), `label 必须包含 fan (${fanSide}, ${bw}, ${bh})`);
     }
   }

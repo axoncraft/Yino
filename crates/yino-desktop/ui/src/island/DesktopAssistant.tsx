@@ -58,6 +58,8 @@ export interface DesktopAssistantProps {
   stage: AssistantStage;
   bubbleRef?: React.RefObject<HTMLDivElement | null>;
   onFanLabelVisibleChange?: (visible: boolean) => void;
+  onHoverEnter?: () => void;
+  onHoverLeave?: () => void;
   onDraggingChange: (dragging: boolean) => void;
   onExpandChat: () => void;
   onStartCall: () => void;
@@ -86,6 +88,8 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = React.memo(({
   stage,
   bubbleRef,
   onFanLabelVisibleChange,
+  onHoverEnter,
+  onHoverLeave,
   onDraggingChange,
   onExpandChat,
   onStartCall,
@@ -164,6 +168,8 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = React.memo(({
   if (tucked) {
     return (
       <div
+        onMouseEnter={onHoverEnter}
+        onMouseLeave={onHoverLeave}
         onContextMenu={(event) => {
           event.preventDefault();
           onOpenNativeMenu();
@@ -231,77 +237,114 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = React.memo(({
         style={{ left: stage.orbLeft, top: stage.orbTop }}
         className={`absolute w-12 h-12 transition-[transform,opacity] duration-[170ms] ease-[var(--ease-spring-smooth)] ${glideClass}`}
       >
-        {/* 静态四分之一圆轨道导轨：仅动 opacity 与 transform */}
-        <svg
-          aria-hidden="true"
-          width="140"
-          height="140"
-          viewBox="0 0 140 140"
-          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${
-            fanSide === 'left' ? 'right-[24px] origin-right' : 'left-[24px] origin-center -scale-x-100'
-          } transition-[opacity,transform] duration-200 ease-[var(--ease-spring-smooth)] ${
-            fanOpen ? 'opacity-100 scale-100' : 'opacity-0 scale-75'
-          }`}
+        {/* 悬停命中区：仅覆盖主球、扇形按钮与紧凑走廊，不含头顶气泡与 18px 透明阴影区 */}
+        <div
+          onMouseEnter={onHoverEnter}
+          onMouseLeave={onHoverLeave}
+          className="relative w-12 h-12"
         >
-          <path
-            d="M 140 10 A 60 60 0 0 0 80 70 A 60 60 0 0 0 140 130"
-            fill="none"
-            stroke="var(--color-island-border)"
-            strokeWidth="1"
-            strokeDasharray="3 4"
-          />
-        </svg>
-
-        {/* 三枚左侧扇形放射卫星能力球 */}
-        {actions.map((item) => {
-          const x = item.dx * dirSign;
-          const y = item.dy;
-          return (
+          {fanOpen && (
             <div
-              key={item.id}
-              style={{
-                transform: fanOpen
-                  ? `translate3d(${x}px, ${y}px, 0) scale(1)`
-                  : 'translate3d(0, 0, 0) scale(0.45)',
-                transitionDelay: fanOpen ? `${item.delayMs}ms` : '0ms',
-              }}
-              className={`absolute top-1/2 left-1/2 -ml-[18px] -mt-[18px] z-10 transition-[transform,opacity] duration-[220ms] ease-[var(--ease-spring-tactile)] ${
-                fanOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              aria-hidden="true"
+              className={`absolute -top-[44px] h-[136px] w-[104px] z-0 ${
+                fanSide === 'left' ? 'right-0' : 'left-0'
               }`}
-            >
-              <button
-                type="button"
-                aria-label={item.label}
-                title={item.title}
-                tabIndex={fanOpen ? 0 : -1}
-                onClick={item.onClick}
-                onMouseEnter={() => onFanLabelVisibleChange?.(true)}
-                onMouseLeave={() => onFanLabelVisibleChange?.(false)}
-                onFocus={() => onFanLabelVisibleChange?.(true)}
-                onBlur={() => onFanLabelVisibleChange?.(false)}
-                className={`island-fan-btn group/fan relative w-9 h-9 rounded-full flex items-center justify-center bg-island-panel text-text-secondary hairline border-island-border shadow-island transition-[transform,background-color,color,border-color] duration-150 ease-[var(--ease-spring-tactile)] hover:scale-[1.14] hover:bg-primary hover:text-primary-foreground hover:border-primary focus-visible:scale-[1.14] focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:border-primary active:scale-95 ${FOCUS_RING}`}
+            />
+          )}
+
+          {/* 静态四分之一圆轨道导轨：仅动 opacity 与 transform */}
+          <svg
+            aria-hidden="true"
+            width="140"
+            height="140"
+            viewBox="0 0 140 140"
+            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${
+              fanSide === 'left' ? 'right-[24px] origin-right' : 'left-[24px] origin-center -scale-x-100'
+            } transition-[opacity,transform] duration-200 ease-[var(--ease-spring-smooth)] ${
+              fanOpen ? 'opacity-100 scale-100' : 'opacity-0 scale-75'
+            }`}
+          >
+            <path
+              d="M 140 10 A 60 60 0 0 0 80 70 A 60 60 0 0 0 140 130"
+              fill="none"
+              stroke="var(--color-island-border)"
+              strokeWidth="1"
+              strokeDasharray="3 4"
+            />
+          </svg>
+
+          {/* 三枚左侧扇形放射卫星能力球 */}
+          {actions.map((item) => {
+            const x = item.dx * dirSign;
+            const y = item.dy;
+            return (
+              <div
+                key={item.id}
+                style={{
+                  transform: fanOpen
+                    ? `translate3d(${x}px, ${y}px, 0) scale(1)`
+                    : 'translate3d(0, 0, 0) scale(0.45)',
+                  transitionDelay: fanOpen ? `${item.delayMs}ms` : '0ms',
+                }}
+                className={`absolute top-1/2 left-1/2 -ml-[18px] -mt-[18px] w-9 h-9 z-10 transition-[transform,opacity] duration-[220ms] ease-[var(--ease-spring-tactile)] ${
+                  fanOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                }`}
               >
+                <button
+                  type="button"
+                  aria-label={item.label}
+                  title={item.title}
+                  tabIndex={fanOpen ? 0 : -1}
+                  onClick={item.onClick}
+                  onMouseEnter={() => onFanLabelVisibleChange?.(true)}
+                  onMouseLeave={() => onFanLabelVisibleChange?.(false)}
+                  onFocus={() => onFanLabelVisibleChange?.(true)}
+                  onBlur={() => onFanLabelVisibleChange?.(false)}
+                  className={`island-fan-btn peer/fan relative w-9 h-9 rounded-full flex items-center justify-center bg-island-panel text-text-secondary hairline border-island-border shadow-island transition-[transform,background-color,color,border-color] duration-150 ease-[var(--ease-spring-tactile)] hover:scale-[1.14] hover:bg-primary hover:text-primary-foreground hover:border-primary focus-visible:scale-[1.14] focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:border-primary active:scale-95 ${FOCUS_RING}`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="island-fan-halo pointer-events-none absolute -inset-1 rounded-full bg-focus-soft"
+                  />
+                  <span className="relative z-10 flex items-center justify-center">{item.icon}</span>
+                </button>
                 <span
                   aria-hidden="true"
-                  className="island-fan-halo pointer-events-none absolute -inset-1 rounded-full bg-focus-soft"
-                />
-                <span className="relative z-10 flex items-center justify-center">{item.icon}</span>
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-primary text-primary-foreground px-2 py-0.5 text-micro font-medium shadow-lift opacity-0 transition-[opacity,transform] duration-150 ease-[var(--ease-spring-smooth)] group-hover/fan:opacity-100 group-focus-visible/fan:opacity-100 ${
+                  className={`pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-primary text-primary-foreground px-1.5 py-0.5 text-micro font-medium shadow-lift opacity-0 transition-[opacity,transform] duration-150 ease-[var(--ease-spring-smooth)] peer-hover/fan:opacity-100 peer-focus-visible/fan:opacity-100 ${
                     fanSide === 'left'
-                      ? 'right-[calc(100%+8px)] translate-x-1.5 group-hover/fan:translate-x-0 group-focus-visible/fan:translate-x-0'
-                      : 'left-[calc(100%+8px)] -translate-x-1.5 group-hover/fan:translate-x-0 group-focus-visible/fan:translate-x-0'
+                      ? 'right-[calc(100%+8px)] translate-x-1.5 peer-hover/fan:translate-x-0 peer-focus-visible/fan:translate-x-0'
+                      : 'left-[calc(100%+8px)] -translate-x-1.5 peer-hover/fan:translate-x-0 peer-focus-visible/fan:translate-x-0'
                   }`}
                 >
                   {item.label}
                 </span>
-              </button>
-            </div>
-          );
-        })}
+              </div>
+            );
+          })}
 
-        {/* 头顶状态轻气泡：跟随实时状态机，展开扇形能力球时淡出并暂停动效 */}
+          {/* 48px 主悬浮球 */}
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label={`${name} 悬浮球：${statusLine}`}
+            onClick={handleActivate}
+            onKeyDown={handleKeyDown}
+            className={`relative z-20 ${ORB_SIZE_CLASS} rounded-full bg-island-surface hairline border-island-border hover:border-border-strong shadow-island flex items-center justify-center cursor-pointer transition-transform duration-150 ${
+              hovered ? 'scale-[1.04]' : 'scale-100'
+            } ${FOCUS_RING}`}
+          >
+            {working && active && <OrbOrbitRing insetClass="-inset-[4px]" strokeWidth={2.4} showHalo />}
+            <BrandOrb
+              size="md"
+              mood={mood}
+              showStatusDot
+              wakeListening={wakeListening}
+              animate={active}
+            />
+          </div>
+        </div>
+
+        {/* 头顶状态轻气泡：置于悬停命中区外，避免悬停阅读时误展开扇形并隐藏气泡 */}
         {activeBubble !== null && (
           <AssistantStatusBubble
             bubble={activeBubble}
@@ -313,27 +356,6 @@ export const DesktopAssistant: React.FC<DesktopAssistantProps> = React.memo(({
             onKeyDown={handleKeyDown}
           />
         )}
-
-        {/* 48px 主悬浮球 */}
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label={`${name} 悬浮球：${statusLine}`}
-          onClick={handleActivate}
-          onKeyDown={handleKeyDown}
-          className={`relative z-20 ${ORB_SIZE_CLASS} rounded-full bg-island-surface hairline border-island-border hover:border-border-strong shadow-island flex items-center justify-center cursor-pointer transition-transform duration-150 ${
-            hovered ? 'scale-[1.04]' : 'scale-100'
-          } ${FOCUS_RING}`}
-        >
-          {working && active && <OrbOrbitRing insetClass="-inset-[4px]" strokeWidth={2.4} showHalo />}
-          <BrandOrb
-            size="md"
-            mood={mood}
-            showStatusDot
-            wakeListening={wakeListening}
-            animate={active}
-          />
-        </div>
       </div>
     </div>
   );

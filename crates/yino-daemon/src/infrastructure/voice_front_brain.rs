@@ -162,6 +162,10 @@ pub struct FrontBrainRequest {
     pub workspace_terms: Vec<String>,
     /// 从内置人格内核渲染得到的语音提示（静态前缀，用于保住前缀缓存）。
     pub persona_instructions: String,
+    /// 当前语音回合的对外披露策略（记忆与人格动态尾段据此严格隔离）。
+    pub disclosure: yino_domain::DisclosurePolicy,
+    /// 可选的人格动态尾段（空时由前脑适配器按 `disclosure` 只读装配，不影响静态前缀缓存）。
+    pub persona_tail_context: Option<String>,
     /// 当前生效 TTS 模型配置的语气标签清单（静态前缀，留空则不注入语气控制说明）。
     pub tone_tags: Vec<String>,
     /// 上一次换窗压缩留下的交接摘要（进入新窗口起始 checkpoint）。
@@ -204,6 +208,38 @@ pub struct FrontBrainToolSpec {
     pub parameters: serde_json::Value,
 }
 
+/// 单轮语音前脑的人格动态上下文装配结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VoicePersonaTurnContext {
+    /// 可追加至消息尾部的动态人格尾段（含共同记忆轻触块）。
+    pub persona_tail: Option<String>,
+    /// 封闭集合默认语气标签（`warm/cheerful/serious/empathetic/urgent/neutral`）。
+    pub default_tone_hint: Option<String>,
+    /// 本轮触发共同记忆轻触的卡片 URI。
+    pub memory_touch_card_uri: Option<String>,
+}
+
+/// 单轮语音前脑结算事实，用于写回人格状态与情绪遥测。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceFrontTurnSettlement {
+    /// 绑定的主会话 ID。
+    pub session_id: String,
+    /// 本轮语音交互 ID。
+    pub interaction_id: String,
+    /// 客户端渠道。
+    pub client_channel: yino_client_identity::ClientChannel,
+    /// 对外披露策略。
+    pub disclosure: yino_domain::DisclosurePolicy,
+    /// 本轮前脑是否成功完成。
+    pub succeeded: bool,
+    /// 本轮语音是否应用了非中性风格提示。
+    pub voice_style_applied: bool,
+    /// 本轮是否在句中失败导致风格中断。
+    pub voice_style_broken_mid_turn: bool,
+    /// 本轮触发共同记忆轻触的卡片 URI。
+    pub memory_touch_card_uri: Option<String>,
+}
+
 /// 语音前脑端口：负责超低延迟流式响应、轻量委派调度与连接/前缀预热。
 pub trait VoiceFrontBrain: Send + Sync {
     /// 当前是否具备可用的前台模型（`[voice].front_model` 或回退默认模型）与有效凭据。
@@ -221,6 +257,19 @@ pub trait VoiceFrontBrain: Send + Sync {
     ) {
         self.prewarm(persona_instructions, tone_tags);
     }
+
+    /// 轮前只读装配人格动态尾段、默认语气标签与可选共同记忆轻触（纯本地读取，不发起网络请求）。
+    fn prepare_persona_context(
+        &self,
+        _client_channel: yino_client_identity::ClientChannel,
+        _disclosure: yino_domain::DisclosurePolicy,
+        _utterance: &str,
+    ) -> VoicePersonaTurnContext {
+        VoicePersonaTurnContext::default()
+    }
+
+    /// 单轮语音前脑收口后回调，用于写回人格状态与情绪遥测。
+    fn on_front_turn_settled(&self, _settlement: VoiceFrontTurnSettlement) {}
 
     /// 对 ASR 定稿文本做轻量同音错字与中英术语纠偏；失败或未启用时返回 `None` 沿用原文。
     fn correct_asr_transcript(&self, _request: AsrCorrectionRequest) -> Option<String> {

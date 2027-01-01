@@ -40,6 +40,9 @@ yino memory export --output <path.zip>                # 导出个人库 Markdown
 yino memory forget <MEMORY_ID>                          # 移入 .trash/ 回收目录（30 天内可人工恢复）
 yino memory archive <MEMORY_ID> [--unarchive]           # 归档 / 取消归档
 yino memory bench [--cards <n>] [--dim <d>] [--queries <q>]  # 在临时目录运行混合检索基准并输出分位数
+yino persona status [--json] [--owner <id>]         # 查看心境、疲劳度与习得风格统计；库不存在不建库
+yino persona reset --reason <原因> [--owner <id>]   # 重置人格至基线（--reason 必填非空，空白原因退出码 2）
+yino persona eval [--golden-set <path>]             # 运行 7 项人格离线门禁；全过退出码 0，失败退出码 1
 
 yino daemon install|uninstall|start|stop|restart
 yino daemon status                                  # 只输出 installed / running
@@ -106,6 +109,7 @@ yino upgrade [--manifest-url <url>] [--download] [--apply] [--rollback] [--outpu
 | 继续最近会话或指定会话 | `yino sessions list` → `yino run --continue "<后续要求>"` | 或用 `yino run --session <id> "<后续要求>"`；ID 从 `sessions list` 取得，错误 ID 会失败而不会新建。 |
 | 查找某次运行失败原因 | `yino sessions list` → `yino sessions show <SESSION_ID>` → `yino sessions read <SESSION_ID>` | 用 `yino sessions doctor --help` 查看流诊断参数；只有用户要求恢复、分叉或删除时才运行写操作。 |
 | Memory 搜索为空或索引可疑 | `yino memory stats` → `yino memory doctor` → `yino memory search "<查询>"` | 先分清 store 状态、漂移检查与召回结果；不要用删除或重建数据来绕过异常。 |
+| 人格心境异常、习得风格超标或需评测 | `yino persona status --json` → `yino doctor --check persona` | 先确认心境、疲劳度与风格配额提示；`yino persona reset --reason <原因>` 属于写操作，先取得用户授权；离线契约验证运行 `yino persona eval`。 |
 | Daemon 显示运行但任务卡住 | `yino daemon status` → `yino daemon health` → `yino doctor --check daemon` | 重点看 lease 与执行积压；`status` 只回答是否注册/运行，不代表 Worker 健康。重启前先检查影响中的任务并取得授权。 |
 | Cron 是否已配置、是否暂停、上次结果如何 | `yino cron list` → `yino cron list --search <关键词>` → `yino cron inspect <JOB_ID>` | 修改前运行对应 `yino cron <create|update|pause|resume|remove> --help`；`run` / `tick` 会触发任务执行。 |
 | 创建 Agent / 脚本定时巡检并唤醒会话 | `yino cron list` → `yino cron create --help` | 两类任务、切换类型与 `--wake` 示例见 [运行操作](operations.md#创建-agent-型与脚本型任务)。 |

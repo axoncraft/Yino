@@ -10,7 +10,7 @@ use yino_voice::{Verbosity, render::render_for_speech};
 /// 语气控制头缓冲长度上限（字节）：超过则按普通正文立即放行，避免阻塞首包。
 const MAX_HEADER_BYTES: usize = 160;
 /// 映射后发给云端 TTS 的单条风格指令最大字符数。
-const MAX_INSTRUCTION_CHARS: usize = 120;
+pub(super) const MAX_INSTRUCTION_CHARS: usize = 120;
 
 /// 解析后的单轮语音合成风格指令。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,7 +21,17 @@ pub(super) struct VoiceToneDirective {
     pub(super) instruction: String,
 }
 
+/// 语气头判定结果：区分「模型显式输出了 `[tone:...]`（含 `[tone:neutral]`）」与「未输出语气头」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ToneResolution {
+    /// 模型显式输出了语气头；`None` 表示显式要求中性。
+    Explicit(Option<VoiceToneDirective>),
+    /// 开头未出现语气头，可沿用人格默认 `tone_hint`。
+    Absent,
+}
+
 /// 前脑回复头部的流式语气解析器（每轮语音回合创建一个实例）。
+#[derive(Debug)]
 pub(super) struct StreamingToneParser {
     buffer: String,
     resolved: bool,
@@ -58,6 +68,16 @@ impl StreamingToneParser {
     ///
     /// 返回的风格决策仅在解析器从「待定」切换为「已定」那一刻为 `Some(...)`，后续恒为 `None`。
     pub(super) fn push(&mut self, delta: &str) -> (Option<Option<VoiceToneDirective>>, String) {
+        let (resolution, clean) = self.push_with_presence(delta);
+        let mapped = resolution.map(|res| match res {
+            ToneResolution::Explicit(directive) => directive,
+            ToneResolution::Absent => None,
+        });
+        (mapped, clean)
+    }
+
+    /// 喂入一段增量文本，区分显式 `[tone:...]` 与缺省无语气头。
+    pub(super) fn push_with_presence(&mut self, delta: &str) -> (Option<ToneResolution>, String) {
         if delta.is_empty() {
             return (None, String::new());
         }
@@ -94,7 +114,7 @@ impl StreamingToneParser {
             .map(|item| item.instruction.as_str())
     }
 
-    fn try_resolve(&mut self) -> (Option<Option<VoiceToneDirective>>, String) {
+    fn try_resolve(&mut self) -> (Option<ToneResolution>, String) {
         let trimmed = trim_leading_ws(&self.buffer);
         if trimmed.is_empty() {
             if self.buffer.len() >= 16 {
@@ -144,15 +164,15 @@ impl StreamingToneParser {
         self.directive = directive.clone();
         self.skip_leading_ws = rest.is_empty();
         self.buffer.clear();
-        (Some(directive), rest)
+        (Some(ToneResolution::Explicit(directive)), rest)
     }
 
-    fn resolve_plain(&mut self) -> (Option<Option<VoiceToneDirective>>, String) {
+    fn resolve_plain(&mut self) -> (Option<ToneResolution>, String) {
         self.resolved = true;
         self.directive = None;
         self.skip_leading_ws = false;
         let out = std::mem::take(&mut self.buffer);
-        (Some(None), out)
+        (Some(ToneResolution::Absent), out)
     }
 }
 
@@ -418,6 +438,15 @@ fn unwrap_outer_brackets(raw: &str) -> &str {
     trimmed
 }
 
+/// 将 HTTP `/tts` 或 `cue` 的风格标签/说明归一化为 TTS 风格指令。
+pub(super) fn resolve_style_hint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    parse_directive_inner(trimmed, &[]).map(|directive| directive.instruction)
+}
+
 fn parse_directive_inner(
     inner: &str,
     configured_meanings: &[(String, String)],
@@ -504,6 +533,11 @@ const PROMPT_LEAK_MARKERS: &[&str] = &[
     "不要提及内部流程",
     "以下是此前语音对话的近况",
     "[语音近况]",
+    "[人格动态状态]",
+    "[已发布偏好]",
+    "[共同记忆]",
+    "stance:",
+    "tone_hint:",
     "（进度播报）",
     "结果摘要：",
 ];

@@ -12,29 +12,39 @@ use yino_persona::{
 };
 
 /// 一轮的结算输入。
-pub(super) struct PersonaSettlementInput<'a> {
+pub(crate) struct PersonaSettlementInput<'a> {
     /// Yino 配置文件路径，用于解析运行根。
-    pub(super) config_path: &'a Path,
+    pub(crate) config_path: &'a Path,
     /// 会话标识。
-    pub(super) session_id: &'a str,
+    pub(crate) session_id: &'a str,
     /// 助手消息片段标识。
-    pub(super) assistant_part_id: &'a str,
+    pub(crate) assistant_part_id: &'a str,
     /// 本轮受众信任域。
-    pub(super) disclosure: DisclosurePolicy,
+    pub(crate) disclosure: DisclosurePolicy,
     /// 本轮终态。
-    pub(super) final_status: TurnFinalStatus,
+    pub(crate) final_status: TurnFinalStatus,
     /// 评估器推断出的用户状态。
-    pub(super) user_affect: Option<&'a str>,
+    pub(crate) user_affect: Option<&'a str>,
     /// 评估器推断出的用户疲劳度。
-    pub(super) user_fatigue: Option<&'a str>,
+    pub(crate) user_fatigue: Option<&'a str>,
     /// 表达漂移程度。
-    pub(super) persona_drift_bp: Option<u16>,
+    pub(crate) persona_drift_bp: Option<u16>,
     /// 漂移原因。
-    pub(super) drift_reason: Option<&'a str>,
+    pub(crate) drift_reason: Option<&'a str>,
     /// 轮前场景帧记录的受众记号；存在时以其为准。
-    pub(super) scene_audience: Option<&'a str>,
+    pub(crate) scene_audience: Option<&'a str>,
+    /// 入口渠道记号，用于解析同源 owner 身份。
+    pub(crate) channel: &'a str,
     /// 本轮零模型客观信号；规则层开关关闭或未采集时为空。
-    pub(super) signals: Option<&'a yino_agent_runtime::ExplicitSignals>,
+    pub(crate) signals: Option<&'a yino_agent_runtime::ExplicitSignals>,
+    /// 本轮风格候选处理结果（inserted / merged / skipped）。
+    pub(crate) style_outcome: Option<&'a str>,
+    /// 本轮语音是否应用了非中性风格提示。
+    pub(crate) voice_style_applied: Option<bool>,
+    /// 本轮语音是否在句中失败导致风格中断。
+    pub(crate) voice_style_broken_mid_turn: Option<bool>,
+    /// 本轮触发共同记忆轻触的卡片 URI。
+    pub(crate) memory_touch_card_uri: Option<&'a str>,
 }
 
 /// 评估器缺席时的客观兜底：模型不给情绪判定时，用连续受挫与连续失败补齐。
@@ -69,7 +79,7 @@ fn fallback_affect(
 }
 
 /// 结算一轮的人格状态；任何失败只记日志，不影响治理任务结论。
-pub(super) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
+pub(crate) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
     let Ok(root) = super::run_session_store::resolved_yino_root(input.config_path) else {
         yino_logger::warning("persona_settlement: 无法解析 Yino 根目录");
         return;
@@ -79,7 +89,7 @@ pub(super) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
         yino_logger::debug("persona_settlement: 非私聊轮只读，跳过结算与发布");
         return;
     }
-    let owner = crate::runtime_principal_context::load_run_principal(&root, "cli")
+    let owner = crate::runtime_principal_context::load_run_principal(&root, input.channel)
         .ok()
         .flatten()
         .map(|principal| principal.owner_id.as_str().to_owned());
@@ -88,10 +98,21 @@ pub(super) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
         return;
     };
     let path = persona_store_path(&root);
-    let Ok(mut store) = PersonaStore::open(&path) else {
-        yino_logger::warning("persona_settlement: 人格库不可用");
-        return;
+    let mut store = match PersonaStore::open(&path) {
+        Ok(store) => store,
+        Err(error) => {
+            yino_logger::warning(&format!("persona_settlement: 人格库不可用：{error}"));
+            return;
+        }
     };
+    settle_persona_turn_with_store(input, &owner, &mut store);
+}
+
+pub(super) fn settle_persona_turn_with_store(
+    input: &PersonaSettlementInput<'_>,
+    owner: &str,
+    store: &mut PersonaStore,
+) {
     // 规则层只补评估器没给的那部分：有模型判定时一律以模型为准，
     // 单开关关闭后这里退化成 `None`，行为与改动前完全一致。
     let rule_advice = rule_advice_for(input.signals);
@@ -101,11 +122,14 @@ pub(super) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
             advice.fatigue, advice.cause
         ));
     }
-    // 评估器判定优先：有模型给出的疲劳档时不再用规则层兜底。
+    // 客观保真仲裁：规则层判定 Heavy 时不得被模型 Normal/Low/None 降级；
+    // 规则层判定 Light 且模型给出习惯性 Normal 时保留 Light。
     let model_fatigue = input
         .user_fatigue
         .and_then(yino_persona::FatigueLevel::parse);
-    let resolved_fatigue = model_fatigue.or_else(|| rule_fatigue(rule_advice.as_ref()));
+    let rule_fatigue_level = rule_fatigue(rule_advice.as_ref());
+    let (resolved_fatigue, fatigue_arbiter_rule) =
+        resolve_fatigue(model_fatigue, rule_fatigue_level);
     let event = PersonaEvent::TurnSettled(TurnSettledInput {
         final_status: input.final_status,
         user_affect: fallback_affect(input.user_affect.map(UserAffect::parse), input.signals),
@@ -124,23 +148,29 @@ pub(super) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
         input.assistant_part_id,
         input.final_status,
     );
-    // 先结算再登记遥测：样本里带上结算结果，失败轮与重放轮才能与正常轮区分。
-    let settlement = match store.settle(&owner, &event, Audience::Private, &idempotency_key) {
-        Ok(outcome) => {
-            let label = match &outcome {
-                SettlementOutcome::Applied { .. } => "applied",
-                SettlementOutcome::AlreadyApplied => "alreadyApplied",
-                SettlementOutcome::Unchanged => "unchanged",
-            };
-            yino_logger::debug(&format!("persona_settlement: {outcome:?}"));
-            label
-        }
-        Err(error) => {
-            yino_logger::warning(&format!("persona_settlement: {error}"));
-            "failed"
-        }
-    };
-    // 认知遥测：登记评估器标签、规则层建议与结算结果，全部取自已有字段，不额外推断。
+    // 先结算再登记遥测：直接复用 Applied 返回的 state，避免二次 load_state。
+    let (settlement, latest_state) =
+        match store.settle(owner, &event, Audience::Private, &idempotency_key) {
+            Ok(SettlementOutcome::Applied { state, cause }) => {
+                yino_logger::debug(&format!(
+                    "persona_settlement: Applied rev={} cause={cause}",
+                    state.revision
+                ));
+                ("applied", Some(state))
+            }
+            Ok(SettlementOutcome::AlreadyApplied) => {
+                yino_logger::debug("persona_settlement: AlreadyApplied");
+                ("alreadyApplied", store.load_state(owner).ok().flatten())
+            }
+            Ok(SettlementOutcome::Unchanged) => {
+                yino_logger::debug("persona_settlement: Unchanged");
+                ("unchanged", store.load_state(owner).ok().flatten())
+            }
+            Err(error) => {
+                yino_logger::warning(&format!("persona_settlement: {error}"));
+                ("failed", store.load_state(owner).ok().flatten())
+            }
+        };
     crate::runtime_affect_metrics::record(
         input.config_path,
         crate::runtime_affect_metrics::AffectSample {
@@ -165,6 +195,11 @@ pub(super) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
                 .as_ref()
                 .map(|advice| fatigue_label(advice.fatigue).to_owned())
                 .unwrap_or_default(),
+            rule_fatigue_original: rule_advice
+                .as_ref()
+                .map(|advice| fatigue_label(advice.fatigue).to_owned())
+                .unwrap_or_default(),
+            fatigue_arbiter_rule: fatigue_arbiter_rule.to_owned(),
             rule_cause: rule_advice
                 .as_ref()
                 .map(|advice| advice.cause.clone())
@@ -172,12 +207,33 @@ pub(super) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
             resolved_fatigue: resolved_fatigue
                 .map(|level| level.as_token().to_owned())
                 .unwrap_or_default(),
-            resolved_from_model: model_fatigue.is_some(),
+            resolved_from_model: fatigue_arbiter_rule == "model_used",
             persona_drift_bp: input.persona_drift_bp.unwrap_or(0),
+            mood_label: latest_state.as_ref().map_or_else(String::new, |state| {
+                state.mood_vector().label().as_token().to_owned()
+            }),
+            mood_p: latest_state.as_ref().map_or(0, |state| state.mood_p),
+            mood_a: latest_state.as_ref().map_or(0, |state| state.mood_a),
+            mood_d: latest_state.as_ref().map_or(0, |state| state.mood_d),
+            emotion_p: latest_state.as_ref().map_or(0, |state| state.emotion_p),
+            emotion_a: latest_state.as_ref().map_or(0, |state| state.emotion_a),
+            emotion_d: latest_state.as_ref().map_or(0, |state| state.emotion_d),
+            warmth_offset: latest_state.as_ref().map_or(0, |state| state.warmth_offset),
+            familiarity: latest_state.as_ref().map_or(0, |state| state.familiarity),
+            failure_streak: latest_state
+                .as_ref()
+                .map_or(0, |state| state.failure_streak),
+            drift_reason: latest_state
+                .as_ref()
+                .and_then(|state| state.drift_guard.clone()),
+            style_outcome: input.style_outcome.map(ToOwned::to_owned),
+            voice_style_applied: input.voice_style_applied,
+            voice_style_broken_mid_turn: input.voice_style_broken_mid_turn,
+            memory_touch_card_uri: input.memory_touch_card_uri.map(ToOwned::to_owned),
         },
     );
-    // 发布受 24 小时限频保护：窗口内直接返回 None，不会额外写库。
-    match store.publish_style_if_due(&owner, yino_time::unix_now_ms()) {
+    // 发布受 24 小时限频保护：窗口内只读预检直接返回 None，不会额外抢写锁。
+    match store.publish_style_if_due(owner, yino_time::unix_now_ms()) {
         Ok(Some(revision)) => yino_logger::debug(&format!(
             "persona_settlement: 习得风格已发布，revision={revision}"
         )),
@@ -188,39 +244,70 @@ pub(super) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
 
 /// 记录评估器给出的表达风格候选；只接受 `style` 候选且要求有证据引用。
 ///
-/// 只接受 `style` 候选、只接受私聊轮、只接受 `styleCandidate` 字段（不是 `reason`），
-/// 还要过敏感内容与不可违背项去重。条目不直接生效：先入 pending，等发布窗口到点才进稳定段。
+/// 返回 `"inserted"` / `"merged"` / `"skipped"`，非风格候选返回 `None`。
+#[cfg(test)]
 pub(super) fn capture_style_candidate(
     config_path: &Path,
     disclosure: DisclosurePolicy,
+    scene_audience: Option<&str>,
+    channel: &str,
     assessment: Option<&yino_agent_runtime::SemanticSalienceAssessment>,
     user_message_ref: Option<&str>,
-) {
-    let Some(assessment) = assessment else {
-        return;
-    };
-    // 群聊轮不采集风格，避免私聊稳定段被群聊内容污染。
-    if disclosure != DisclosurePolicy::PrivateOnly {
-        return;
+) -> Option<&'static str> {
+    let assessment = assessment?;
+    if !persona_write_allowed(disclosure, scene_audience) {
+        return None;
     }
     if !assessment
         .candidate_types
         .contains(&yino_agent_runtime::SemanticMemoryCandidateType::Style)
     {
-        return;
+        return None;
+    }
+    if assessment.style_candidate.is_none() {
+        return Some("skipped");
+    }
+    let Some(evidence_ref) = select_user_evidence(&assessment.evidence_refs, user_message_ref)
+    else {
+        return Some("skipped");
+    };
+    let Ok(root) = super::run_session_store::resolved_yino_root(config_path) else {
+        return Some("skipped");
+    };
+    let owner = crate::runtime_principal_context::load_run_principal(&root, channel)
+        .ok()
+        .flatten()
+        .map(|principal| principal.owner_id.as_str().to_owned());
+    let Some(owner) = owner else {
+        return Some("skipped");
+    };
+    let Ok(mut store) = PersonaStore::open(&persona_store_path(&root)) else {
+        return Some("skipped");
+    };
+    capture_style_candidate_with_store(&owner, &mut store, Some(assessment), Some(evidence_ref))
+}
+
+pub(super) fn capture_style_candidate_with_store(
+    owner: &str,
+    store: &mut PersonaStore,
+    assessment: Option<&yino_agent_runtime::SemanticSalienceAssessment>,
+    user_message_ref: Option<&str>,
+) -> Option<&'static str> {
+    let assessment = assessment?;
+    if !assessment
+        .candidate_types
+        .contains(&yino_agent_runtime::SemanticMemoryCandidateType::Style)
+    {
+        return None;
     }
     let Some(candidate) = assessment.style_candidate.as_deref() else {
         yino_logger::debug("persona_settlement: style 候选缺少 styleCandidate，忽略");
-        return;
+        return Some("skipped");
     };
-    // 证据必须引用本轮用户消息，不能用其他引用顶替。
     let Some(evidence_ref) = select_user_evidence(&assessment.evidence_refs, user_message_ref)
     else {
         yino_logger::debug("persona_settlement: style 候选未引用本轮用户消息，忽略");
-        return;
-    };
-    let Ok(root) = super::run_session_store::resolved_yino_root(config_path) else {
-        return;
+        return Some("skipped");
     };
     let invariants = yino_persona::PersonaCore::builtin_default().invariants;
     let Ok(text) = yino_persona::application::style_candidate::validate_style_candidate(
@@ -228,22 +315,33 @@ pub(super) fn capture_style_candidate(
         &invariants,
     ) else {
         yino_logger::debug("persona_settlement: 风格候选未通过校验，丢弃");
-        return;
+        return Some("skipped");
     };
-    let owner = crate::runtime_principal_context::load_run_principal(&root, "cli")
-        .ok()
-        .flatten()
-        .map(|principal| principal.owner_id.as_str().to_owned());
-    let Some(owner) = owner else {
-        return;
-    };
-    let Ok(mut store) = PersonaStore::open(&persona_store_path(&root)) else {
-        return;
-    };
-    match store.add_pending_style(&owner, &text, evidence_ref, yino_time::unix_now_ms()) {
-        Ok(true) => yino_logger::debug("persona_settlement: 已记录待发布风格"),
-        Ok(false) => {}
-        Err(error) => yino_logger::warning(&format!("persona_settlement: 记录风格失败：{error}")),
+    let slot_hint =
+        assessment
+            .style_meta
+            .as_ref()
+            .map(|meta| yino_persona::domain::style_slot::StyleMeta {
+                category: meta.category.clone(),
+                scope: meta.scope.clone(),
+                polarity: meta.polarity.clone(),
+            });
+    match store.add_pending_style_with_slot(
+        owner,
+        &text,
+        evidence_ref,
+        slot_hint.as_ref(),
+        yino_time::unix_now_ms(),
+    ) {
+        Ok(true) => {
+            yino_logger::debug("persona_settlement: 已记录待发布风格");
+            Some("inserted")
+        }
+        Ok(false) => Some("merged"),
+        Err(error) => {
+            yino_logger::warning(&format!("persona_settlement: 记录风格失败：{error}"));
+            Some("skipped")
+        }
     }
 }
 
@@ -259,7 +357,7 @@ pub(super) fn settlement_idempotency_key(
 /// 本轮是否允许写人格状态与习得风格。
 ///
 /// 群聊只读：轮前场景帧记为 group，或披露边界不是私聊，都不写。
-pub(super) fn persona_write_allowed(
+pub(crate) fn persona_write_allowed(
     disclosure: DisclosurePolicy,
     scene_audience: Option<&str>,
 ) -> bool {
@@ -300,6 +398,27 @@ fn rule_fatigue(
         yino_agent_runtime::FatigueAdvice::Light => Some(yino_persona::FatigueLevel::Low),
         yino_agent_runtime::FatigueAdvice::Normal => Some(yino_persona::FatigueLevel::Normal),
         yino_agent_runtime::FatigueAdvice::Heavy => Some(yino_persona::FatigueLevel::High),
+    }
+}
+
+/// 客观疲劳保真仲裁：返回最终疲劳档与命中规则标签。
+pub(crate) fn resolve_fatigue(
+    model: Option<yino_persona::FatigueLevel>,
+    rule: Option<yino_persona::FatigueLevel>,
+) -> (Option<yino_persona::FatigueLevel>, &'static str) {
+    use yino_persona::FatigueLevel;
+    match (model, rule) {
+        (Some(FatigueLevel::High), _) => (Some(FatigueLevel::High), "model_used"),
+        (Some(FatigueLevel::Low), Some(FatigueLevel::High))
+        | (Some(FatigueLevel::Normal), Some(FatigueLevel::High)) => {
+            (Some(FatigueLevel::High), "rule_floor_heavy")
+        }
+        (Some(FatigueLevel::Normal), Some(FatigueLevel::Low)) => {
+            (Some(FatigueLevel::Low), "rule_keep_light")
+        }
+        (Some(level), _) => (Some(level), "model_used"),
+        (None, Some(level)) => (Some(level), "rule_fallback"),
+        (None, None) => (None, "none"),
     }
 }
 

@@ -4,7 +4,10 @@
 //! 动态段只承载本轮读数，且硬性限制在体积预算内。
 
 use crate::{
-    constants::{DYNAMIC_RENDER_MAX_BYTES, STABLE_RENDER_MAX_BYTES, STABLE_RENDER_SOFT_BYTES},
+    constants::{
+        CAUSE_RENDER_MAX_BYTES, DYNAMIC_RENDER_MAX_BYTES, GUARD_RENDER_MAX_BYTES,
+        STABLE_RENDER_MAX_BYTES, STABLE_RENDER_SOFT_BYTES, STANCE_MAX_BYTES, TONE_HINT_MAX_BYTES,
+    },
     domain::{expression_policy::ExpressionDirective, persona_core::PersonaCore},
     infrastructure::PublishedStyle,
 };
@@ -79,9 +82,12 @@ fn assemble_stable(
         sections.push(format!("[SCENE_RULES]\n{}", rules_text(core)));
     }
     if flags.include_style {
-        let entries = style
-            .entries
-            .iter()
+        let mut ordered: Vec<&crate::infrastructure::StyleEntry> = style.entries.iter().collect();
+        ordered.sort_by(|a, b| {
+            (&a.category, &a.scope, &a.style_id).cmp(&(&b.category, &b.scope, &b.style_id))
+        });
+        let entries = ordered
+            .into_iter()
             .map(|entry| format!("- {}", entry.text.trim()))
             .collect::<Vec<_>>()
             .join("\n");
@@ -158,16 +164,31 @@ fn rules_text(core: &PersonaCore) -> String {
 }
 /// 渲染动态段正文（不含片段标记）。
 ///
-/// 字段集固定为：模式、表达参数、原因与可选纠偏提示。
+/// 字段集固定为：模式、表达参数、行为姿态 `stance`、语气标签 `tone_hint`、原因与可选纠偏提示。
+/// 各自由文本行按字节与字数双重预算收敛，保证群聊脱敏且总长不超体积与 token 预算。
 #[must_use]
 pub fn render_dynamic(directive: &ExpressionDirective) -> String {
     let mut lines = vec![
         format!("mode: {}", directive.mode.as_token()),
         format!("voice: {}", directive.voice.render()),
-        format!("cause: {}", directive.cause.trim()),
+        format!(
+            "stance: {}",
+            clamp_field(&directive.stance, STANCE_MAX_BYTES, 60)
+        ),
+        format!(
+            "tone_hint: {}",
+            clamp_field(directive.tone_hint, TONE_HINT_MAX_BYTES, 16)
+        ),
+        format!(
+            "cause: {}",
+            clamp_field(&directive.cause, CAUSE_RENDER_MAX_BYTES, 36)
+        ),
     ];
     if let Some(guard) = directive.guard.as_deref() {
-        lines.push(format!("guard: {}", guard.trim()));
+        lines.push(format!(
+            "guard: {}",
+            clamp_field(guard, GUARD_RENDER_MAX_BYTES, 44)
+        ));
     }
 
     let text = lines.join("\n");
@@ -176,6 +197,22 @@ pub fn render_dynamic(directive: &ExpressionDirective) -> String {
     } else {
         text
     }
+}
+
+/// 同时按字节与字符数截断文本（去首尾空白），绝不切断 UTF-8 字符边界。
+fn clamp_field(text: &str, max_bytes: usize, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.len() <= max_bytes && trimmed.chars().count() <= max_chars {
+        return trimmed.to_owned();
+    }
+    let mut out = String::new();
+    for (count, ch) in trimmed.chars().enumerate() {
+        if count >= max_chars || out.len() + ch.len_utf8() > max_bytes {
+            break;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// 按字节上限截断，且保证落在字符边界上。

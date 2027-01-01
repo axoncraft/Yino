@@ -192,7 +192,11 @@ pub fn resolve_mode(state: &PersonaState, scene: &SceneFrame) -> PersonaMode {
     if scene.audience.is_group() {
         return PersonaMode::Group;
     }
-    if state.failure_streak >= INCIDENT_FAILURE_STREAK || state.user_affect.is_distressed() {
+    if state.effective_failure_streak_for_gap(scene.idle_gap_ms) >= INCIDENT_FAILURE_STREAK
+        || state
+            .effective_user_affect_for_gap(scene.idle_gap_ms)
+            .is_distressed()
+    {
         return PersonaMode::Incident;
     }
     if scene.has_workspace {

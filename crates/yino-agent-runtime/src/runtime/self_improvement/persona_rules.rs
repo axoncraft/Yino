@@ -63,12 +63,10 @@ pub fn advise(signals: &ExplicitSignals) -> PersonaRuleAdvice {
     let failing = signals.failure_streak > 0;
     // 只认评估器给出的确定标签：连续两轮紧张才抬档，不做任何文本推断。
     let sustained_strain = signals.affect_sequence.len() >= 2
-        && signals
-            .affect_sequence
-            .iter()
-            .rev()
-            .take(2)
-            .all(|affect| matches!(affect.as_str(), "frustrated" | "urgent"));
+        && signals.affect_sequence.iter().rev().take(2).all(|affect| {
+            let token = affect.trim();
+            token.eq_ignore_ascii_case("frustrated") || token.eq_ignore_ascii_case("urgent")
+        });
 
     let fatigue =
         if overdrawn || long_session || (dense && late_night) || (sustained_strain && dense) {
@@ -259,5 +257,18 @@ mod tests {
         ));
 
         assert_eq!(advice.fatigue, FatigueAdvice::Heavy);
+    }
+
+    #[test]
+    fn sustained_strain_matches_case_insensitively() {
+        let advice = advise(&signals_with_affect(
+            HourBucket::Afternoon,
+            1,
+            1,
+            &["FRUSTRATED", " Urgent "],
+        ));
+
+        assert_eq!(advice.fatigue, FatigueAdvice::Normal);
+        assert!(advice.cause.contains("连续两轮处于紧张状态"));
     }
 }

@@ -8,7 +8,7 @@
 //! 合同的唯一事实源是合同仓库 `yino-voice-contract`（与本仓库同级的独立目录）：
 //!
 //! - 相位与合法迁移：`ARCHITECTURE.md` §3（32 条边）。
-//! - 失败分类：`PROTOCOL.md` §4.2（21 个错误码 → 17 个变体）。
+//! - 失败分类：`PROTOCOL.md` §4.2（22 个错误码 → 18 个变体）。
 //! - 音色与韵律字段：`ARCHITECTURE.md` §9 与 WP-01/WP-14。
 
 pub mod constants;

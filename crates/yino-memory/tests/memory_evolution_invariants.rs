@@ -243,6 +243,8 @@ fn coactivation_persists_and_evolve_graph_links_orphans_and_promotes_pairs() {
         limit: 10,
         max_tokens: None,
         modality: None,
+        tags: None,
+        since_ms: None,
         now_ms: NOW + 100,
     };
     let hits = lib.search(&q, None, &vs);
@@ -326,6 +328,8 @@ fn idf_coverage_gate_blocks_ubiquitous_noise_in_large_library() {
         limit: 10,
         max_tokens: None,
         modality: None,
+        tags: None,
+        since_ms: None,
         now_ms: NOW + 100,
     };
     let hits = lib.search(&q, None, &vs);
@@ -411,6 +415,8 @@ fn no_index_fallback_keeps_route_and_2hop_graph_parity() {
         limit: 10,
         max_tokens: None,
         modality: None,
+        tags: None,
+        since_ms: None,
         now_ms: NOW + 10,
     };
     let hits = lib.search(&q, None, &vs);

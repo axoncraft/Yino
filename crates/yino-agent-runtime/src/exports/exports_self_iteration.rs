@@ -49,13 +49,14 @@ pub use crate::self_iteration::{
 pub use crate::turn_outcome::{
     EXECUTION_SPECIFICITY_MIN_BP, EXPERIENCE_FUTURE_UTILITY_MIN_BASIS_POINTS,
     EXPERIENCE_VERIFICATION_MIN_BASIS_POINTS, ExecutionEvidenceIndex, ExecutionEvidenceKind,
-    ExecutionEvidenceRecord, ExecutionEvidenceStatus, PERSONAL_FUTURE_UTILITY_MIN_BASIS_POINTS,
-    PERSONAL_SCOPE_CONFIDENCE_MIN_BASIS_POINTS, PERSONAL_STABILITY_MIN_BASIS_POINTS,
-    REFLECTION_WEAK_MIN_BASIS_POINTS, ReflectionTier, SEMANTIC_SALIENCE_ACCEPTED_MIN_VERSION,
-    SEMANTIC_SALIENCE_MAX_BASIS_POINTS, SEMANTIC_SALIENCE_SCHEMA_VERSION,
-    SEMANTIC_SALIENCE_SPECIFICITY_SCHEMA_VERSION, SelectedSkillExecution,
-    SemanticMemoryCandidateType, SemanticSalienceAssessment, SemanticSalienceSignals,
-    TurnFinalStatus, TurnOutcomeEnvelope,
+    ExecutionEvidenceRecord, ExecutionEvidenceStatus, PERSONA_DRIFT_GUARD_BASIS_POINTS,
+    PERSONAL_FUTURE_UTILITY_MIN_BASIS_POINTS, PERSONAL_SCOPE_CONFIDENCE_MIN_BASIS_POINTS,
+    PERSONAL_STABILITY_MIN_BASIS_POINTS, REFLECTION_WEAK_MIN_BASIS_POINTS, ReflectionTier,
+    SEMANTIC_SALIENCE_ACCEPTED_MIN_VERSION, SEMANTIC_SALIENCE_MAX_BASIS_POINTS,
+    SEMANTIC_SALIENCE_SCHEMA_VERSION, SEMANTIC_SALIENCE_SPECIFICITY_SCHEMA_VERSION,
+    STYLE_CANDIDATE_MAX_CHARS, SelectedSkillExecution, SemanticMemoryCandidateType,
+    SemanticSalienceAssessment, SemanticSalienceSignals, StyleMeta, TurnFinalStatus,
+    TurnOutcomeEnvelope,
 };
 pub use crate::turn_trace::{
     EvidenceRange, ExplicitSignals, HourBucket, MessageRef, TURN_TRACE_DIGEST_HEX_CHARS,

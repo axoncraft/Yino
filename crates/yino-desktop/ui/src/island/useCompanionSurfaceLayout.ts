@@ -282,7 +282,7 @@ export function useCompanionSurfaceLayout(params: {
   const fanOpen = isCollapsedSurface && hovered && !isTuckingOutSurface && !isTuckedSurface;
   const effectiveFanLabel = fanOpen && fanLabelOpen;
   const effectiveHasBubble =
-    isCollapsedSurface && !isTuckedSurface && !isTuckingOutSurface && hasBubble;
+    isCollapsedSurface && !isTuckedSurface && !isTuckingOutSurface && !fanOpen && hasBubble;
 
   useEffect(() => {
     if (!fanOpen) setFanLabelOpen(false);

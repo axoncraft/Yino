@@ -60,6 +60,7 @@
      - `summary`：非空、高信噪比的可复用结论（≤160 tokens）；长细节与验证输出写入 `body`。
      - `evidence`：非空支撑证据（用户原话、事实调用或验证摘要）。
      - `title`（≤24 字）、`trigger_cue`（≤60 字）、`anti_pattern`（≤120 字，避免的错误做法）：精确写清触发语境与禁用误区，提升未来召回信噪比。
+     - `tags`：普通分类标签外，对非敏感的共同经历、生活里程碑或温暖约定可加 `"shared"` 标签，供后续日常场景低频轻触。
      - `supersedes_memory_ids` / `revise_in_place`：新结论若推翻已召回的同类型同作用域旧记忆，传入失效记忆 ID 建立置换链（大整数用十进制字符串，下游边自动级联重定向）；原地修订需置 `revise_in_place: true` 并把目标 ID 放在首位。命中近似重复、反模式冲突或极性矛盾预检时，按提示改用替代或原地修订。
      - `depends_on` / `caused_by` / `derived_from` / `context_uris`：把新结论关联到前置依赖、因果根因或本轮已采纳记忆 URI，支撑未来多跳图谱联动召回；长期不变的核心规范可用 `palace_anchor: true` 或 `palace_loci` 纳入 L0 锚点与巡检路线。
    - **安全红线**：明文密钥、Token、密码与私钥会被准入门禁直接拒绝（`SecretRejected`）；记忆中只记录环境变量名、配置路径或脱敏定位。

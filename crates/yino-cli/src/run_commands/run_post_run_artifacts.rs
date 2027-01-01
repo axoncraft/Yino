@@ -309,10 +309,7 @@ fn collect_explicit_signals(
         affect_sequence.drain(..overflow);
     }
     yino_agent_runtime::ExplicitSignals {
-        hour_bucket: yino_agent_runtime::hour_bucket_of(
-            now_ms,
-            yino_agent_runtime::YINO_DEFAULT_UTC_OFFSET_MINUTES,
-        ),
+        hour_bucket: yino_agent_runtime::hour_bucket_of(now_ms, local_utc_offset_minutes()),
         consecutive_turns,
         turns_last_30min,
         input_len_delta,
@@ -321,14 +318,28 @@ fn collect_explicit_signals(
     }
 }
 
+/// 本机当前 UTC 偏移（分钟）；越界时回退 `YINO_DEFAULT_UTC_OFFSET_MINUTES`。
+pub(crate) fn local_utc_offset_minutes() -> i32 {
+    let seconds = chrono::Local::now().offset().local_minus_utc();
+    if (-14 * 3600..=14 * 3600).contains(&seconds) {
+        seconds / 60
+    } else {
+        yino_agent_runtime::YINO_DEFAULT_UTC_OFFSET_MINUTES
+    }
+}
+
 /// 把本轮评估出的用户状态追加进轨迹信号序列，供下一轮读回。
 ///
-/// 只有评估器给出状态才追加：编造一个 `unknown` 会把「没评估」污染成「中性」。
+/// 只有评估器给出确定状态才追加：过滤空串与 `unknown`，统一转 ASCII 小写。
 pub(super) fn append_turn_affect(trace: &mut yino_agent_runtime::TurnTrace, affect: Option<&str>) {
-    let Some(affect) = affect.map(str::trim).filter(|value| !value.is_empty()) else {
+    let Some(affect) = affect
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("unknown"))
+        .map(str::to_ascii_lowercase)
+    else {
         return;
     };
-    trace.signals.affect_sequence.push(affect.to_owned());
+    trace.signals.affect_sequence.push(affect);
     let limit = yino_agent_runtime::PERSONA_RULES_AFFECT_SEQUENCE_MAX;
     if trace.signals.affect_sequence.len() > limit {
         let overflow = trace.signals.affect_sequence.len() - limit;
@@ -403,5 +414,36 @@ mod notice_tests {
         let wording = reflection_notice_text(&report).expect("有写入必须有提示");
         assert!(wording.contains("2 条记忆"));
         assert!(wording.contains("1 条候选未写入"));
+    }
+
+    #[test]
+    fn append_turn_affect_filters_unknown_and_lowercases() {
+        let outcome = yino_agent_runtime::TurnOutcomeEnvelope {
+            conversation_id: "c-1".to_owned(),
+            turn_id: "t-1".to_owned(),
+            agent_path: "/root".to_owned(),
+            user_intent_summary: "测试".to_owned(),
+            assistant_outcome_summary: "完成".to_owned(),
+            user_message_ref: "message:user:1".to_owned(),
+            execution_evidence: yino_agent_runtime::ExecutionEvidenceIndex::default(),
+            selected_skill: None,
+            final_status: yino_agent_runtime::TurnFinalStatus::Completed,
+        };
+        let mut trace = yino_agent_runtime::TurnTrace::from_outcome(
+            &outcome,
+            "trace-1",
+            0,
+            yino_agent_runtime::ExplicitSignals::default(),
+        );
+        append_turn_affect(&mut trace, Some("Frustrated"));
+        append_turn_affect(&mut trace, Some("unknown"));
+        append_turn_affect(&mut trace, Some("UNKNOWN"));
+        append_turn_affect(&mut trace, Some("   "));
+        append_turn_affect(&mut trace, None);
+        append_turn_affect(&mut trace, Some("frustrated"));
+        assert_eq!(
+            trace.signals.affect_sequence,
+            vec!["frustrated".to_owned(), "frustrated".to_owned()]
+        );
     }
 }

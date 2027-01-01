@@ -283,6 +283,24 @@ fn read_aloud_off_keeps_lifecycle_without_speech() {
 }
 
 #[test]
+fn m3_delta_strips_tone_header_and_propagates_style() {
+    let mut voice = voice();
+    voice.submitted("interaction-m3");
+    let mut speaks = voice.on_m3_assistant_delta("[tone:warm]你好，");
+    speaks.extend(voice.on_m3_assistant_delta("我在听。"));
+    let plan = voice.on_turn_completed(Instant::now(), None);
+    speaks.extend(plan.speaks);
+    assert!(!speaks.is_empty());
+    assert!(speaks[0].text.contains("你好") && !speaks[0].text.contains("[tone:"));
+    assert!(
+        speaks
+            .iter()
+            .all(|frame| frame.style.as_deref().is_some_and(|s| s.contains("温和"))),
+        "M3 语气应透传到本轮全部句子，实际为 {speaks:?}"
+    );
+}
+
+#[test]
 fn slow_tool_call_triggers_single_cue_after_delay_unless_speech_started() {
     let mut voice = voice();
     voice.submitted("interaction-1");
@@ -371,4 +389,52 @@ fn action_tag_never_reaches_tts_speak_frames() {
         spoken.contains("那就先安静待着"),
         "正文必须完整保留：{spoken}"
     );
+}
+
+#[test]
+fn default_turn_style_applies_when_tone_header_absent_and_explicit_overrides() {
+    let mut voice = voice();
+    voice.submitted("interaction-default");
+    voice.set_default_turn_style(Some("请用温和亲切、略带关心的自然口吻回答".to_owned()));
+    let frames = voice.on_m3_assistant_delta("好的，我明白了。");
+    assert_eq!(frames.len(), 1);
+    assert_eq!(
+        frames[0].style.as_deref(),
+        Some("请用温和亲切、略带关心的自然口吻回答")
+    );
+    assert_eq!(
+        voice.effective_turn_style(),
+        Some("请用温和亲切、略带关心的自然口吻回答")
+    );
+
+    voice.on_turn_completed(Instant::now(), None);
+    assert_eq!(
+        voice.on_playback_drained(1),
+        DrainedOutcome::Idle,
+        "已朗读轮次不进入停播回执，等待 AudioEnd 才停播"
+    );
+
+    voice.submitted("interaction-explicit");
+    voice.set_default_turn_style(Some("请用温和亲切、略带关心的自然口吻回答".to_owned()));
+    let frames = voice.on_m3_assistant_delta("[tone:cheerful]太好了，搞定了。");
+    assert_eq!(frames.len(), 1);
+    assert!(
+        frames[0]
+            .style
+            .as_deref()
+            .is_some_and(|s| s.contains("轻快愉悦"))
+    );
+
+    voice.on_turn_completed(Instant::now(), None);
+    assert_eq!(
+        voice.on_playback_drained(2),
+        DrainedOutcome::Idle,
+        "已朗读轮次不进入停播回执，等待 AudioEnd 才停播"
+    );
+
+    voice.submitted("interaction-neutral");
+    voice.set_default_turn_style(Some("请用温和亲切、略带关心的自然口吻回答".to_owned()));
+    let frames = voice.on_m3_assistant_delta("[tone:neutral]收到。");
+    assert_eq!(frames.len(), 1);
+    assert!(frames[0].style.is_none());
 }

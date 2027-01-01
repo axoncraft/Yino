@@ -45,11 +45,16 @@ impl GovernanceQueue {
         let connection =
             Connection::open(&path).map_err(|_| "governance SQLite 数据库打开失败".to_owned())?;
         connection
-            .pragma_update(None, "auto_vacuum", "INCREMENTAL")
-            .map_err(|_| "governance SQLite 自动空间回收配置失败".to_owned())?;
-        connection
             .busy_timeout(Duration::from_millis(GOVERNANCE_SQLITE_BUSY_TIMEOUT_MS))
             .map_err(|_| "governance SQLite busy timeout 配置失败".to_owned())?;
+        let current_mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .map_err(|_| "governance SQLite journal_mode 读取失败".to_owned())?;
+        if !current_mode.eq_ignore_ascii_case("wal") {
+            let _: String = connection
+                .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+                .map_err(|_| "governance SQLite WAL 模式配置失败".to_owned())?;
+        }
         let queue = Self { connection, path };
         queue.ensure_schema()?;
         Ok(queue)
@@ -97,8 +102,15 @@ impl GovernanceQueue {
             .query_row(
                 "SELECT job_id, payload_json, attempts
                  FROM governance_jobs
-                 WHERE (status = ?1 AND available_at_ms <= ?3)
-                    OR (status = ?2 AND lease_expires_at_ms <= ?3)
+                 WHERE ((status = ?1 AND available_at_ms <= ?3)
+                     OR (status = ?2 AND lease_expires_at_ms <= ?3))
+                   AND NOT EXISTS (
+                     SELECT 1 FROM governance_jobs AS active
+                     WHERE active.status = ?2
+                       AND active.session_id = governance_jobs.session_id
+                       AND active.lease_expires_at_ms > ?3
+                       AND active.job_id != governance_jobs.job_id
+                   )
                  ORDER BY created_at_ms, job_id
                  LIMIT 1",
                 params![
@@ -170,6 +182,22 @@ impl GovernanceQueue {
 
     pub(super) fn compact_expired_payloads(&mut self, now_ms: u64) -> Result<usize, String> {
         let cutoff_ms = now_ms.saturating_sub(GOVERNANCE_AUDIT_RETENTION_MS);
+        let has_expired: bool = self
+            .connection
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM governance_jobs
+                    WHERE status = ?1
+                      AND updated_at_ms <= ?2
+                      AND json_extract(payload_json, '$.audit') IS NULL
+                )",
+                params![GOVERNANCE_STATUS_COMPLETED, timestamp(cutoff_ms)],
+                |row| row.get(0),
+            )
+            .map_err(|_| "governance 审计降级预检失败".to_owned())?;
+        if !has_expired {
+            return Ok(0);
+        }
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -246,7 +274,29 @@ impl GovernanceQueue {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|_| "governance SQLite schema 版本读取失败".to_owned())?;
-        if current_version != 0 && current_version != GOVERNANCE_SCHEMA_VERSION {
+        if current_version == GOVERNANCE_SCHEMA_VERSION {
+            let has_running_session_index: bool = self
+                .connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_governance_running_session')",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|_| "governance SQLite 索引检查失败".to_owned())?;
+            if !has_running_session_index {
+                self.connection
+                    .execute_batch(
+                        "CREATE INDEX IF NOT EXISTS idx_governance_running_session
+                            ON governance_jobs (status, session_id, lease_expires_at_ms);",
+                    )
+                    .map_err(|_| "governance SQLite 运行中会话索引补建失败".to_owned())?;
+            }
+            return Ok(());
+        }
+        self.connection
+            .pragma_update(None, "auto_vacuum", "INCREMENTAL")
+            .map_err(|_| "governance SQLite 自动空间回收配置失败".to_owned())?;
+        if current_version != 0 {
             self.connection
                 .execute_batch("DROP TABLE IF EXISTS governance_jobs;")
                 .map_err(|_| "governance SQLite 旧 schema 清理失败".to_owned())?;
@@ -268,7 +318,9 @@ impl GovernanceQueue {
                  CREATE INDEX IF NOT EXISTS idx_governance_claim
                     ON governance_jobs (status, available_at_ms, lease_expires_at_ms, created_at_ms);
                  CREATE INDEX IF NOT EXISTS idx_governance_retention
-                    ON governance_jobs (status, updated_at_ms, session_id);",
+                    ON governance_jobs (status, updated_at_ms, session_id);
+                 CREATE INDEX IF NOT EXISTS idx_governance_running_session
+                    ON governance_jobs (status, session_id, lease_expires_at_ms);",
             )
             .map_err(|_| "governance SQLite schema 初始化失败".to_owned())?;
         self.connection
@@ -451,6 +503,35 @@ mod tests {
 
         assert!(first_worker.claim_next(10).unwrap().is_some());
         assert!(second_worker.claim_next(10).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn same_session_jobs_serialize_while_distinct_sessions_run_in_parallel() {
+        let root = yino_test_support::test_temp_root().join(format!(
+            "yino-governance-session-serial-{}-{}",
+            std::process::id(),
+            yino_time::unix_now_ms()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let config_path = root.join("config.toml");
+        let mut queue = GovernanceQueue::open(&config_path).unwrap();
+        queue.enqueue("job-a1", "session-a", "{}", 10).unwrap();
+        queue.enqueue("job-a2", "session-a", "{}", 11).unwrap();
+        queue.enqueue("job-b1", "session-b", "{}", 12).unwrap();
+
+        let first = queue.claim_next(20).unwrap().unwrap();
+        assert_eq!(first.job_id, "job-a1");
+        let second = queue.claim_next(20).unwrap().unwrap();
+        assert_eq!(
+            second.job_id, "job-b1",
+            "同会话已有活跃租约时应跳过 job-a2，让不同会话并行"
+        );
+        assert!(queue.claim_next(20).unwrap().is_none());
+
+        queue.complete("job-a1", 25).unwrap();
+        let third = queue.claim_next(25).unwrap().unwrap();
+        assert_eq!(third.job_id, "job-a2");
         let _ = std::fs::remove_dir_all(root);
     }
 }

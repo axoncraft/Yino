@@ -2,10 +2,13 @@
 //!
 //! 支持两类内联表现：
 //! - 轻量语气词：`[whisper]`、`[sigh]`、`[laugh]`
-//! - 结构化标签：`<express mood="teasing" speed="1.2" pitch="2" energy="-1">`
+//! - 结构化标签：`<express mood="teasing" speed="1.15" pitch="2" energy="-1">`
 //!
 //! 它们不会进入正文或朗读稿，只映射成当句的合成参数；省略号与破折号映射为停顿。
 
+use crate::constants::{
+    ENERGY_DB_MAX, ENERGY_DB_MIN, PITCH_MAX_SEMITONES, PITCH_MIN_SEMITONES, RATE_MAX, RATE_MIN,
+};
 use crate::domain::profile::Verbosity;
 use crate::render::render_sentences;
 
@@ -35,9 +38,9 @@ impl ExpressionStyle {
     #[must_use]
     pub fn merged(self, other: Self) -> Self {
         Self {
-            rate: (self.rate * other.rate).clamp(0.8, 1.3),
-            pitch: (self.pitch + other.pitch).clamp(-3.0, 3.0),
-            energy_db: (self.energy_db + other.energy_db).clamp(-6.0, 3.0),
+            rate: (self.rate * other.rate).clamp(RATE_MIN, RATE_MAX),
+            pitch: (self.pitch + other.pitch).clamp(PITCH_MIN_SEMITONES, PITCH_MAX_SEMITONES),
+            energy_db: (self.energy_db + other.energy_db).clamp(ENERGY_DB_MIN, ENERGY_DB_MAX),
         }
     }
 }
@@ -117,9 +120,19 @@ fn parse_express_tag(tail: &str) -> Option<(ExpressionStyle, usize)> {
         let (key, value) = part.split_once('=')?;
         let value = value.trim_matches('"');
         match key {
-            "speed" => style.rate = value.parse::<f32>().ok()?.clamp(0.8, 1.3),
-            "pitch" => style.pitch = value.parse::<f32>().ok()?.clamp(-3.0, 3.0),
-            "energy" => style.energy_db = value.parse::<f32>().ok()?.clamp(-6.0, 3.0),
+            "speed" => style.rate = value.parse::<f32>().ok()?.clamp(RATE_MIN, RATE_MAX),
+            "pitch" => {
+                style.pitch = value
+                    .parse::<f32>()
+                    .ok()?
+                    .clamp(PITCH_MIN_SEMITONES, PITCH_MAX_SEMITONES)
+            }
+            "energy" => {
+                style.energy_db = value
+                    .parse::<f32>()
+                    .ok()?
+                    .clamp(ENERGY_DB_MIN, ENERGY_DB_MAX)
+            }
             "mood" => {
                 // 情绪只影响音色倾向，不进入文本。
                 style = style.merged(mood_style(value));
@@ -200,8 +213,12 @@ mod tests {
     fn express_tag_sets_rate_and_pitch() {
         let (text, style) = parse_expression("<express speed=\"1.2\" pitch=\"2\"> 好呀");
         assert_eq!(text, "好呀");
-        assert!((style.rate - 1.2).abs() < f32::EPSILON);
+        assert!((style.rate - crate::constants::RATE_MAX).abs() < f32::EPSILON);
         assert!((style.pitch - 2.0).abs() < f32::EPSILON);
+
+        let (_, within) = parse_expression("<express speed=\"1.12\" energy=\"-2\"> 嗯");
+        assert!((within.rate - 1.12).abs() < f32::EPSILON);
+        assert!((within.energy_db - (-2.0)).abs() < f32::EPSILON);
     }
 
     #[test]

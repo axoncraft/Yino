@@ -1,14 +1,17 @@
 //! 人格系统领域层。
 
 pub mod expression_policy;
+pub mod pad;
 pub mod persona_core;
 pub mod persona_event;
 pub mod persona_state;
 pub mod scene_frame;
 pub mod state_machine;
+pub mod style_slot;
 pub mod voice;
 
 pub use expression_policy::{ExpressionDirective, hides_affect, resolve_expression};
+pub use pad::{MoodLabel, PadVector};
 pub use persona_core::{Identity, PersonaCore, RuleCondition, SceneRule};
 pub use persona_event::{PersonaEvent, TurnFinalStatus, TurnSettledInput};
 pub use persona_state::{PersonaState, UserAffect};

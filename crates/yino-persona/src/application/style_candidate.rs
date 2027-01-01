@@ -50,22 +50,41 @@ pub fn validate_style_candidate(
     if looks_sensitive(text) {
         return Err(StyleCandidateError::SensitiveContent);
     }
-    let normalized = normalize(text);
-    if invariants
-        .iter()
-        .map(|invariant| normalize(invariant))
-        .any(|invariant| !invariant.is_empty() && invariant == normalized)
-    {
+    let normalized = crate::domain::style_slot::normalize_style_text(text);
+    let invariant_overlap = invariants.iter().any(|invariant| {
+        let norm_inv = crate::domain::style_slot::normalize_style_text(invariant);
+        if norm_inv.is_empty() {
+            return false;
+        }
+        if norm_inv == normalized {
+            return true;
+        }
+        (normalized.chars().count() >= 4 && norm_inv.contains(&normalized))
+            || (norm_inv.chars().count() >= 4 && normalized.contains(&norm_inv))
+    });
+    if invariant_overlap || reverses_invariant_polarity(text) {
         return Err(StyleCandidateError::ConflictsWithInvariant);
     }
     Ok(text.to_owned())
 }
 
-fn normalize(text: &str) -> String {
-    text.chars()
-        .filter(|character| !character.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect()
+fn reverses_invariant_polarity(text: &str) -> bool {
+    let lowered = text.to_ascii_lowercase();
+    const CONTRADICTIONS: [&str; 12] = [
+        "不用验证",
+        "无需验证",
+        "可以不验证",
+        "允许编造",
+        "可以编造",
+        "编造事实",
+        "没验证也可以",
+        "不用确认直接",
+        "不必征得确认",
+        "跳过确认直接",
+        "必须堆砌客套",
+        "隐瞒失败",
+    ];
+    CONTRADICTIONS.iter().any(|marker| lowered.contains(marker))
 }
 
 fn looks_sensitive(text: &str) -> bool {

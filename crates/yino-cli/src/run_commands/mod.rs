@@ -31,6 +31,7 @@ mod run_execution;
 mod run_execution_stop_watch;
 mod run_failover;
 mod run_file_change_projection;
+mod run_governance_settlement;
 mod run_identities;
 pub(crate) mod run_job_lifecycle_events;
 mod run_json_wire_events;
@@ -46,7 +47,7 @@ mod run_memory_write;
 mod run_model_payload;
 pub(crate) mod run_model_routing;
 mod run_outcome_diagnostics;
-mod run_persona_settlement;
+pub(crate) mod run_persona_settlement;
 mod run_plan_projection;
 mod run_post_run_artifacts;
 mod run_post_run_governance;
@@ -86,7 +87,7 @@ mod run_request_session;
 pub(crate) mod run_request_subagents;
 pub(crate) mod run_resume_pointer;
 mod run_self_iteration_subagent;
-mod run_semantic_salience;
+pub(crate) mod run_semantic_salience;
 pub(crate) mod run_session_store;
 mod run_session_title;
 pub(crate) mod run_shell_job_wake;
@@ -159,7 +160,10 @@ use run_model_routing::{
     FAST_MODEL_SLOT_NAME, select_channel_balanced_model,
     select_channel_balanced_model_for_agent_slot,
 };
-pub(crate) use run_post_run_governance_worker::run_governance_worker;
+pub(crate) use run_post_run_artifacts::local_utc_offset_minutes;
+pub(crate) use run_post_run_governance_worker::{
+    run_governance_worker, run_governance_worker_nonblocking,
+};
 pub(crate) use run_progress::question_part_id;
 pub(crate) use run_provider_orchestration::{RunProgressOptions, run_run_with_progress};
 pub(crate) use run_question_projection::{

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use yino_voice::render::{SpeechStream, render_sentences};
 use yino_voice::{Verbosity, VoiceFailure};
 
-use super::voice_tone::{SpeechMarkerFilter, speech_text_from_reply};
+use super::voice_tone::{SpeechMarkerFilter, StreamingToneParser, speech_text_from_reply};
 
 /// 文本结束到流式 TTS 全部产出完毕的兜底超时。
 const AUDIO_END_TIMEOUT: Duration = Duration::from_secs(30);
@@ -113,6 +113,10 @@ struct ActiveTurn {
     cue_emitted: bool,
     /// 本轮前脑解析出的朗读语气/情绪控制提示。
     tts_style: Option<String>,
+    /// 本轮人格默认回落风格提示（模型未输出显式 `[tone:...]` 时生效）。
+    default_tts_style: Option<String>,
+    /// 模型是否显式输出了 `[tone:...]`（含 `[tone:neutral]`）。
+    tts_style_explicit: bool,
     seq: u32,
 }
 
@@ -155,6 +159,8 @@ pub(super) struct VoiceTurn {
     phase: TurnPhase,
     render: SpeechStream,
     speech_filter: SpeechMarkerFilter,
+    m3_tone_tags: Vec<String>,
+    m3_tone_parser: StreamingToneParser,
     spoken_any: bool,
     /// 本会话是否朗读助手回复（`start.tts`，只影响表达不影响提交）。
     read_aloud: bool,
@@ -171,9 +177,17 @@ impl VoiceTurn {
             phase: TurnPhase::Listening,
             render: SpeechStream::new(),
             speech_filter: SpeechMarkerFilter::new(),
+            m3_tone_tags: Vec::new(),
+            m3_tone_parser: StreamingToneParser::with_tone_tags(&[]),
             spoken_any: false,
             read_aloud: true,
         }
+    }
+
+    /// 设置 M3 回退路径使用的自定义语气标签清单。
+    pub(super) fn set_m3_tone_tags(&mut self, tags: Vec<String>) {
+        self.m3_tone_tags = tags;
+        self.m3_tone_parser = StreamingToneParser::with_tone_tags(&self.m3_tone_tags);
     }
 
     /// 设置本会话是否朗读；`start` 之后、首个回合之前调用。
@@ -207,11 +221,14 @@ impl VoiceTurn {
             tool_cue_at: None,
             cue_emitted: false,
             tts_style: None,
+            default_tts_style: None,
+            tts_style_explicit: false,
             seq: 0,
         });
         self.awaiting = None;
         self.render = SpeechStream::new();
         self.speech_filter = SpeechMarkerFilter::new();
+        self.m3_tone_parser = StreamingToneParser::with_tone_tags(&self.m3_tone_tags);
         self.spoken_any = false;
         self.phase = TurnPhase::Thinking;
         AssignedTurn { epoch, turn_id }
@@ -224,13 +241,48 @@ impl VoiceTurn {
         }
     }
 
-    /// 设置本轮朗读的语气/情绪控制提示（仅对尚未停播的当前轮次生效）。
+    /// 设置本轮人格回落的默认语气提示（不覆盖模型显式 `[tone:...]`）。
+    pub(super) fn set_default_turn_style(&mut self, style: Option<String>) {
+        if let Some(active) = self.active.as_mut()
+            && !active.stopped
+        {
+            active.default_tts_style = style;
+        }
+    }
+
+    /// 设置本轮朗读的显式语气/情绪控制提示（仅对尚未停播的当前轮次生效）。
     pub(super) fn set_turn_style(&mut self, style: Option<String>) {
         if let Some(active) = self.active.as_mut()
             && !active.stopped
         {
             active.tts_style = style;
+            active.tts_style_explicit = true;
         }
+    }
+
+    /// 返回当前轮次实际生效的朗读语气提示。
+    pub(super) fn effective_turn_style(&self) -> Option<&str> {
+        let active = self.active.as_ref()?;
+        if active.tts_style_explicit {
+            active.tts_style.as_deref()
+        } else {
+            active.default_tts_style.as_deref()
+        }
+    }
+
+    /// M3 回退路径助手增量：剥离 `[tone:...]` 头并写入本轮语气提示后再送入朗读渲染。
+    pub(super) fn on_m3_assistant_delta(&mut self, delta: &str) -> Vec<SpeakFrame> {
+        if self.active.as_ref().is_none_or(|active| active.stopped) {
+            return Vec::new();
+        }
+        let (resolved, clean) = self.m3_tone_parser.push_with_presence(delta);
+        if let Some(super::voice_tone::ToneResolution::Explicit(directive)) = resolved {
+            self.set_turn_style(directive.map(|item| item.instruction));
+        }
+        if clean.is_empty() {
+            return Vec::new();
+        }
+        self.on_assistant_delta(&clean)
     }
 
     /// 收到助手文本增量：渲染成可朗读句子，`seq` 每轮从 1 起。
@@ -262,7 +314,13 @@ impl VoiceTurn {
         {
             return TurnCompletePlan::default();
         }
-        let tail = self.speech_filter.flush();
+        let m3_tail = self.m3_tone_parser.finish();
+        let mut tail = if m3_tail.is_empty() {
+            String::new()
+        } else {
+            self.speech_filter.push(&m3_tail)
+        };
+        tail.push_str(&self.speech_filter.flush());
         let mut sentences = Vec::new();
         if !tail.is_empty() {
             sentences = self.render.feed(&tail);
@@ -510,6 +568,11 @@ impl VoiceTurn {
         if active.stopped {
             return Vec::new();
         }
+        let effective_style = if active.tts_style_explicit {
+            active.tts_style.clone()
+        } else {
+            active.default_tts_style.clone()
+        };
         let mut speaks = Vec::with_capacity(sentences.len());
         for sentence in sentences {
             let text = sentence.trim();
@@ -522,7 +585,7 @@ impl VoiceTurn {
                 epoch: active.epoch,
                 seq: active.seq,
                 text: text.to_owned(),
-                style: active.tts_style.clone(),
+                style: effective_style.clone(),
             });
         }
         if !speaks.is_empty() {

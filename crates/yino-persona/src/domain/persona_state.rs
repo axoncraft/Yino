@@ -70,6 +70,24 @@ pub struct PersonaState {
     pub user_affect: UserAffect,
     /// 上一轮推断出的用户疲劳度。
     pub fatigue_level: FatigueLevel,
+    /// 慢态心境愉悦度基点 `[-10_000, 10_000]`。
+    #[serde(default)]
+    pub mood_p: i16,
+    /// 慢态心境唤醒度基点 `[-10_000, 10_000]`。
+    #[serde(default)]
+    pub mood_a: i16,
+    /// 慢态心境掌控感基点 `[-10_000, 10_000]`。
+    #[serde(default)]
+    pub mood_d: i16,
+    /// 快态情绪愉悦度基点 `[-10_000, 10_000]`。
+    #[serde(default)]
+    pub emotion_p: i16,
+    /// 快态情绪唤醒度基点 `[-10_000, 10_000]`。
+    #[serde(default)]
+    pub emotion_a: i16,
+    /// 快态情绪掌控感基点 `[-10_000, 10_000]`。
+    #[serde(default)]
+    pub emotion_d: i16,
     /// 连续失败或中断的轮数。
     pub failure_streak: u8,
     /// 上一轮表达漂移的纠偏提示，下一轮消费后清空。
@@ -93,11 +111,103 @@ impl PersonaState {
             familiarity: 0,
             user_affect: UserAffect::Unknown,
             fatigue_level: FatigueLevel::Normal,
+            mood_p: 0,
+            mood_a: 0,
+            mood_d: 0,
+            emotion_p: 0,
+            emotion_a: 0,
+            emotion_d: 0,
             failure_streak: 0,
             drift_guard: None,
             last_cause: BASELINE_CAUSE.to_owned(),
             updated_at_ms: now_ms,
         }
+    }
+
+    /// 读取慢态心境向量。
+    #[must_use]
+    pub const fn mood_vector(&self) -> crate::domain::pad::PadVector {
+        crate::domain::pad::PadVector {
+            p: self.mood_p,
+            a: self.mood_a,
+            d: self.mood_d,
+        }
+    }
+
+    /// 读取快态情绪向量。
+    #[must_use]
+    pub const fn emotion_vector(&self) -> crate::domain::pad::PadVector {
+        crate::domain::pad::PadVector {
+            p: self.emotion_p,
+            a: self.emotion_a,
+            d: self.emotion_d,
+        }
+    }
+
+    /// 按慢态心境半衰期衰减后的 PAD 向量（纯整数定点）。
+    #[must_use]
+    pub fn decayed_mood_vector(&self, now_ms: u64) -> crate::domain::pad::PadVector {
+        let elapsed = now_ms.saturating_sub(self.updated_at_ms);
+        let factor = crate::domain::pad::decay_bp(elapsed, crate::constants::MOOD_HALF_LIFE_MS);
+        self.mood_vector().scaled(factor)
+    }
+
+    /// 按快态情绪半衰期衰减后的 PAD 向量（纯整数定点）。
+    #[must_use]
+    pub fn decayed_emotion_vector(&self, now_ms: u64) -> crate::domain::pad::PadVector {
+        let elapsed = now_ms.saturating_sub(self.updated_at_ms);
+        let factor = crate::domain::pad::decay_bp(elapsed, crate::constants::EMOTION_HALF_LIFE_MS);
+        self.emotion_vector().scaled(factor)
+    }
+
+    /// 按疲劳半衰期衰减后的有效疲劳度（满 1 个半衰期 8h 回落到 `Normal`，纯整数定点）。
+    #[must_use]
+    pub fn decayed_fatigue_level(&self, now_ms: u64) -> FatigueLevel {
+        if self.fatigue_level == FatigueLevel::Normal {
+            return FatigueLevel::Normal;
+        }
+        let elapsed = now_ms.saturating_sub(self.updated_at_ms);
+        let factor = crate::domain::pad::decay_bp(elapsed, crate::constants::FATIGUE_HALF_LIFE_MS);
+        if factor <= 5_000 {
+            FatigueLevel::Normal
+        } else {
+            self.fatigue_level
+        }
+    }
+
+    /// 给定空闲间隔下的有效失败连击数。
+    #[must_use]
+    pub const fn effective_failure_streak_for_gap(&self, idle_gap_ms: u64) -> u8 {
+        if self.revision > 0 && idle_gap_ms >= crate::constants::FAILURE_STREAK_RESET_MS {
+            0
+        } else {
+            self.failure_streak
+        }
+    }
+
+    /// 按空闲重置窗口衰减后的有效失败连击数。
+    #[must_use]
+    pub fn effective_failure_streak(&self, now_ms: u64) -> u8 {
+        self.effective_failure_streak_for_gap(now_ms.saturating_sub(self.updated_at_ms))
+    }
+
+    /// 给定空闲间隔下的有效用户状态（满 3 个快态半衰期 1h 后受挫/紧急回落为中性）。
+    #[must_use]
+    pub const fn effective_user_affect_for_gap(&self, idle_gap_ms: u64) -> UserAffect {
+        if self.revision > 0
+            && self.user_affect.is_distressed()
+            && idle_gap_ms >= crate::constants::EMOTION_HALF_LIFE_MS.saturating_mul(3)
+        {
+            UserAffect::Neutral
+        } else {
+            self.user_affect
+        }
+    }
+
+    /// 按快态衰减窗口后的有效用户状态。
+    #[must_use]
+    pub fn effective_user_affect(&self, now_ms: u64) -> UserAffect {
+        self.effective_user_affect_for_gap(now_ms.saturating_sub(self.updated_at_ms))
     }
 
     /// 按半衰期衰减后的温度偏移。

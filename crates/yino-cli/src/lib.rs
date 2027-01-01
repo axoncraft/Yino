@@ -70,6 +70,7 @@ mod notify_commands;
 #[path = "args/package_args.rs"]
 mod package_args;
 mod package_commands;
+mod persona_commands;
 #[path = "commands/management/provider_report.rs"]
 mod provider_report;
 pub mod providers_http_adapter;
@@ -232,6 +233,8 @@ pub use notify_commands::NotifyCommand;
 use notify_commands::run_notify;
 pub use package_args::PackageCommand;
 use package_commands::run_package;
+pub use persona_commands::PersonaCommand;
+use persona_commands::run_persona;
 use run_commands::{request_stop, run_cli_daemon_interaction, run_planned_invocation};
 use serve_commands::run_serve;
 pub use session_commands::{SessionCommand, SessionSubcommand};
@@ -335,6 +338,9 @@ fn run_parsed_cli_internal(
         }
         Some(YinoCommand::Memory(command)) => {
             run_memory(command, cli.global.format, cli.global.config.as_deref())
+        }
+        Some(YinoCommand::Persona(command)) => {
+            run_persona(command, cli.global.format, cli.global.config.as_deref())
         }
         Some(YinoCommand::Notify(command)) => {
             run_notify(command, cli.global.format, cli.global.config.as_deref())

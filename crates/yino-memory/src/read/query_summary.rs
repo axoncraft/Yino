@@ -101,6 +101,8 @@ pub fn memory_query_summary_for_scopes_filtered(
             time_range,
             max_tokens: max_tokens.filter(|budget| *budget >= 64),
             modality,
+            tags: None,
+            since_ms: None,
         },
     );
     let mut hits = Vec::with_capacity(hits_vec.len());

@@ -148,6 +148,13 @@ Authorization: Bearer <token>
 | `GET /api/v1/documents/agents` | 全局 `AGENTS.md` 原文；文件不存在时返回空串而不是 404 |
 | `PUT /api/v1/documents/agents` | 写入体 `{"text":"..."}` |
 
+语音合成与短提示音（需鉴权）：
+
+| 方法与路径 | 用途 |
+|---|---|
+| `POST /api/v1/voice/tts` | 合成一段朗读音频。请求体 `{"text":"<文本>","model":"<可选模型路由名>","style":"<可选语气标签或自然语言语气描述>"}`；`style` 最长 120 字，超长返回 400 `style_too_long`，`text` 为空返回 400 `missing_text`；`style` 可填内置语气标签（如 `warm`）或自然语言描述，无法识别的内容不附带语气指令 |
+| `POST /api/v1/voice/cue` | 合成固定文案短提示音。请求体 `{"kind":"<ack\|thinking\|interrupted_ack\|reunion\|done\|error_ack>","model":"<可选>","style":"<可选>"}`；未知 `kind` 返回 400 `unknown_cue`，`style` 超 120 字返回 400 `style_too_long`；未传或无法解析 `style` 时使用默认语气映射：`reunion` → `warm`、`error_ack` → `empathetic`、`done` → `cheerful`，其余 `kind` 无默认语气 |
+
 地理位置管理面：
 
 | 方法与路径 | 用途 |

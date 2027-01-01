@@ -7,8 +7,8 @@
  * 使外框内边距（18px 阴影安全区）内紧贴可见元素，透明留白不再吞底层点击。
  */
 export const STAGE_ORB_EXTENT = 28;
-export const STAGE_FAN_SIDE_EXTENT = 92;
-export const STAGE_FAN_LABEL_EXTENT = 138;
+export const STAGE_FAN_SIDE_EXTENT = 86;
+export const STAGE_FAN_LABEL_EXTENT = 124;
 export const STAGE_FAN_VERTICAL_EXTENT = 78;
 export const STAGE_ORB_RADIUS = 24;
 
@@ -37,22 +37,23 @@ export function computeAssistantStage(input: AssistantStageInput): AssistantStag
     fanSideExt = Math.max(fanSideExt, STAGE_FAN_SIDE_EXTENT);
     topExt = STAGE_FAN_VERTICAL_EXTENT;
     bottomExt = STAGE_FAN_VERTICAL_EXTENT;
-  }
-  if (input.fanOpen && input.fanLabel) {
-    fanSideExt = Math.max(fanSideExt, STAGE_FAN_LABEL_EXTENT);
-  }
-  const bw = input.bubbleWidth;
-  const bh = input.bubbleHeight;
-  if (
-    typeof bw === 'number' &&
-    typeof bh === 'number' &&
-    Number.isFinite(bw) &&
-    Number.isFinite(bh) &&
-    bw > 0 &&
-    bh > 0
-  ) {
-    fanSideExt = Math.max(fanSideExt, bw - 20, STAGE_ORB_EXTENT);
-    topExt = Math.max(topExt, bh + 38, STAGE_ORB_EXTENT);
+    if (input.fanLabel) {
+      fanSideExt = Math.max(fanSideExt, STAGE_FAN_LABEL_EXTENT);
+    }
+  } else {
+    const bw = input.bubbleWidth;
+    const bh = input.bubbleHeight;
+    if (
+      typeof bw === 'number' &&
+      typeof bh === 'number' &&
+      Number.isFinite(bw) &&
+      Number.isFinite(bh) &&
+      bw > 0 &&
+      bh > 0
+    ) {
+      fanSideExt = Math.max(fanSideExt, bw - 20, STAGE_ORB_EXTENT);
+      topExt = Math.max(topExt, bh + 38, STAGE_ORB_EXTENT);
+    }
   }
 
   const leftExt = fanSideLeft ? fanSideExt : STAGE_ORB_EXTENT;
