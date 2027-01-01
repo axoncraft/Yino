@@ -64,7 +64,6 @@ pub(super) fn persona_scene_snapshot(request: &super::RunRequest) -> serde_json:
 /// 风格采集与人格结算复用同一个 `PersonaStore` 连接，避免每轮双开连接。
 pub(super) fn settle_governance_persona(
     payload: &DurableGovernancePayload,
-    channel: &str,
     self_iteration: &PostRunSelfIterationReport,
     turn_trace: &mut yino_agent_runtime::TurnTrace,
 ) {
@@ -83,13 +82,15 @@ pub(super) fn settle_governance_persona(
         yino_logger::warning("persona_settlement: 无法解析 Yino 根目录");
         return;
     };
-    let owner = crate::runtime_principal_context::load_run_principal(&root, channel)
-        .ok()
-        .flatten()
-        .map(|principal| principal.owner_id.as_str().to_owned());
-    let Some(owner) = owner else {
-        yino_logger::debug("persona_settlement: 无 owner 身份，跳过");
-        return;
+    // 人格结算属于 owner 级写路径：缺失 identity/owner.json 时按安装器合同补齐（同 Personal Memory 首写）。
+    let owner = match crate::runtime_principal_context::load_or_provision_owner_id(&root) {
+        Ok(owner_id) => owner_id.as_str().to_owned(),
+        Err(error) => {
+            yino_logger::warning(&format!(
+                "persona_settlement: 本机 owner 身份不可用：{error}"
+            ));
+            return;
+        }
     };
     let path = yino_persona::infrastructure::persona_store_path(&root);
     let mut store = match yino_persona::infrastructure::PersonaStore::open(&path) {
@@ -117,7 +118,6 @@ pub(super) fn settle_governance_persona(
             persona_drift_bp: assessment.and_then(|item| item.persona_drift_bp),
             drift_reason: assessment.and_then(|item| item.drift_reason.as_deref()),
             scene_audience,
-            channel,
             signals: Some(&turn_trace.signals),
             style_outcome,
             voice_style_applied: None,

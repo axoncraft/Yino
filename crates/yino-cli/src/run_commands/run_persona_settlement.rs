@@ -33,8 +33,6 @@ pub(crate) struct PersonaSettlementInput<'a> {
     pub(crate) drift_reason: Option<&'a str>,
     /// 轮前场景帧记录的受众记号；存在时以其为准。
     pub(crate) scene_audience: Option<&'a str>,
-    /// 入口渠道记号，用于解析同源 owner 身份。
-    pub(crate) channel: &'a str,
     /// 本轮零模型客观信号；规则层开关关闭或未采集时为空。
     pub(crate) signals: Option<&'a yino_agent_runtime::ExplicitSignals>,
     /// 本轮风格候选处理结果（inserted / merged / skipped）。
@@ -89,13 +87,15 @@ pub(crate) fn settle_persona_turn(input: &PersonaSettlementInput<'_>) {
         yino_logger::debug("persona_settlement: 非私聊轮只读，跳过结算与发布");
         return;
     }
-    let owner = crate::runtime_principal_context::load_run_principal(&root, input.channel)
-        .ok()
-        .flatten()
-        .map(|principal| principal.owner_id.as_str().to_owned());
-    let Some(owner) = owner else {
-        yino_logger::debug("persona_settlement: 无 owner 身份，跳过");
-        return;
+    // 私聊结算写路径按安装器合同补齐缺失的 owner.json，保证非安装器全新环境从第 1 轮起即可结算。
+    let owner = match crate::runtime_principal_context::load_or_provision_owner_id(&root) {
+        Ok(owner_id) => owner_id.as_str().to_owned(),
+        Err(error) => {
+            yino_logger::warning(&format!(
+                "persona_settlement: 本机 owner 身份不可用：{error}"
+            ));
+            return;
+        }
     };
     let path = persona_store_path(&root);
     let mut store = match PersonaStore::open(&path) {

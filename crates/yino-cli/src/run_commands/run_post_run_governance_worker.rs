@@ -443,10 +443,8 @@ fn execute_governance_payload(
         }
         return Ok(());
     }
-    let channel = payload_client_channel(payload);
     super::run_governance_settlement::settle_governance_persona(
         payload,
-        channel.as_str(),
         &self_iteration,
         &mut turn_trace,
     );

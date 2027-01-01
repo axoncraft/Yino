@@ -90,7 +90,6 @@ fn settled_input<'a>(
         persona_drift_bp: None,
         drift_reason: None,
         scene_audience: scene,
-        channel: "cli",
         signals: None,
         style_outcome: None,
         voice_style_applied: None,
@@ -143,6 +142,65 @@ fn group_round_never_touches_the_store() {
     assert!(
         !persona_store_path(root.path()).exists(),
         "群聊轮不得创建或写入人格库"
+    );
+}
+
+#[test]
+fn first_private_settlement_provisions_missing_owner_identity() {
+    let root = yino_test_support::test_temp_dir();
+    let config_path = root.path().join("config.toml");
+    std::fs::write(&config_path, "[agent]\n").expect("写入配置");
+    let owner_file = root.path().join("identity").join("owner.json");
+    assert!(!owner_file.exists(), "前置条件：全新运行根尚无 owner.json");
+
+    let input = settled_input(
+        &config_path,
+        TurnFinalStatus::Completed,
+        DisclosurePolicy::PrivateOnly,
+        None,
+    );
+    settle_persona_turn(&input);
+    settle_persona_turn(&input);
+
+    let raw = std::fs::read_to_string(&owner_file).expect("首轮私聊结算必须补齐 owner.json");
+    let identity: serde_json::Value = serde_json::from_str(&raw).expect("owner.json 应为合法 JSON");
+    let owner_id = identity["ownerId"].as_str().expect("ownerId 必须为字符串");
+    let parsed_owner = yino_domain::YinoOwnerId::parse(owner_id).expect("ownerId 格式合法");
+    assert_eq!(parsed_owner.as_str(), owner_id);
+
+    let store = PersonaStore::open_read_only(&persona_store_path(root.path())).expect("库应已创建");
+    let state = store
+        .load_state(owner_id)
+        .expect("读取状态")
+        .expect("状态应存在");
+    assert_eq!(state.revision, 1, "同一轮重放不得重复结算");
+    assert_eq!(state.user_affect.as_token(), "positive");
+}
+
+#[test]
+fn non_private_turn_without_owner_identity_stays_read_only() {
+    let root = yino_test_support::test_temp_dir();
+    let config_path = root.path().join("config.toml");
+    std::fs::write(&config_path, "[agent]\n").expect("写入配置");
+    let owner_file = root.path().join("identity").join("owner.json");
+
+    settle_persona_turn(&settled_input(
+        &config_path,
+        TurnFinalStatus::Completed,
+        DisclosurePolicy::Workspace,
+        None,
+    ));
+    settle_persona_turn(&settled_input(
+        &config_path,
+        TurnFinalStatus::Completed,
+        DisclosurePolicy::PrivateOnly,
+        Some("group"),
+    ));
+
+    assert!(!owner_file.exists(), "非私聊只读轮不得补齐 owner.json");
+    assert!(
+        !persona_store_path(root.path()).exists(),
+        "非私聊只读轮不得创建人格库"
     );
 }
 
@@ -219,7 +277,6 @@ fn settled_input_with_signals<'a>(
         persona_drift_bp: None,
         drift_reason: None,
         scene_audience: None,
-        channel: "cli",
         signals: Some(signals),
         style_outcome: None,
         voice_style_applied: None,

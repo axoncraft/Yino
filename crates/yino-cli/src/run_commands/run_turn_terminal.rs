@@ -201,7 +201,6 @@ pub(crate) fn fail_turn(
                                 )
                                 .as_token(),
                             ),
-                            channel: request.client_channel.as_str(),
                             // 失败路径没有轨迹也没有评估：不给信号，结算退回旧行为。
                             signals: None,
                             style_outcome: None,

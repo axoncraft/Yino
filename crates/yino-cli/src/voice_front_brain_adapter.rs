@@ -270,7 +270,6 @@ impl VoiceFrontBrain for CliVoiceFrontBrain {
                 persona_drift_bp: None,
                 drift_reason: None,
                 scene_audience: None,
-                channel: settlement.client_channel.as_str(),
                 signals: None,
                 style_outcome: None,
                 voice_style_applied: Some(settlement.voice_style_applied),
