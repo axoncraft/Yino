@@ -14,8 +14,8 @@ use yino_config::{
     ConfigLoader, YinoConfig, load_provider_credentials_from_env_file, provider_credential,
 };
 use yino_geolocation::{
-    GeoCoordinates, GeoPositionSource, GeocodeProvider, NATIVE_TIMEOUT_DESKTOP_MS,
-    NATIVE_TIMEOUT_MANUAL_MS, NativeLocationError, REVERSE_GEOCODE_TIMEOUT_MS, ResolvedAddress,
+    GeoCoordinates, GeoPositionSource, GeocodeProvider, NATIVE_TIMEOUT_MANUAL_MS,
+    NativeLocationError, REVERSE_GEOCODE_TIMEOUT_MS, ResolvedAddress,
     filter::{LocationFilterRejection, filter_coordinates},
     native::{NativeCapabilityStatus, capture_native_location},
     now_unix_ms,
@@ -23,17 +23,18 @@ use yino_geolocation::{
 };
 
 use crate::location_cache::{
-    DAEMON_HARD_FAILURE_BACKOFF_MS, DAEMON_SOFT_FAILURE_BACKOFF_MS, DaemonLocationCache,
-    L2FlightAcquire, acquire_or_wait_l2_flight, insert_l2,
-    invalidate_daemon_backoff_and_capability, is_daemon_in_failure_backoff, lookup_l2, make_l2_key,
-    probe_native_capability_cached, read_daemon_l1_coords_if_fresh, read_daemon_l1_if_fresh,
-    record_daemon_failure, record_env_file_loaded, reuse_daemon_l1_by_distance,
-    should_reload_env_file, snapshot_daemon_status, store_daemon_l1, try_acquire_daemon_capture,
+    DaemonLocationCache, L2FlightAcquire, acquire_or_wait_l2_flight, insert_l2,
+    invalidate_daemon_backoff_and_capability, lookup_l2, make_l2_key,
+    probe_native_capability_cached, read_daemon_l1_if_fresh, record_env_file_loaded,
+    should_reload_env_file, snapshot_daemon_status, store_daemon_l1,
 };
 
 const ENV_FILE_NAME: &str = ".env";
 const TEST_BENCHMARK_LAT: f64 = 39.9042;
 const TEST_BENCHMARK_LNG: f64 = 116.4074;
+
+#[path = "location_daemon.rs"]
+mod daemon;
 
 /// 单轮消息上下文中的已解析位置。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -305,15 +306,6 @@ fn resolve_client_for_turn(
     }
 }
 
-fn daemon_failure_backoff_ms(error: &NativeLocationError) -> u64 {
-    match error {
-        NativeLocationError::PermissionDenied
-        | NativeLocationError::Unavailable(_)
-        | NativeLocationError::Filtered(_) => DAEMON_HARD_FAILURE_BACKOFF_MS,
-        NativeLocationError::Timeout => DAEMON_SOFT_FAILURE_BACKOFF_MS,
-    }
-}
-
 /// 反 IP 漂移拦截在 Clash TUN 下是设计内预期，只记 DEBUG，不按 WARN 刷屏。
 fn is_expected_ip_source_filter(error: &NativeLocationError) -> bool {
     matches!(
@@ -321,100 +313,6 @@ fn is_expected_ip_source_filter(error: &NativeLocationError) -> bool {
         NativeLocationError::Filtered(message)
             if message == &LocationFilterRejection::IpSourceBlocked.message()
     )
-}
-
-fn resolve_daemon_for_turn(
-    runtime_root: &Path,
-    provider: GeocodeProvider,
-    credentials: &GeocodeCredentials,
-    allow_live_capture: bool,
-) -> Option<String> {
-    let now = now_unix_ms();
-    if let Some(hit) = read_daemon_l1_if_fresh(runtime_root, provider, now) {
-        return Some(hit);
-    }
-    // 切换服务商时，若 24h 内已有有效硬件坐标，直接按新厂商走 L2/逆地理，免去重采硬件定位。
-    if let Some(fresh_coords) = read_daemon_l1_coords_if_fresh(runtime_root, now)
-        && let Ok((address, _, resolved_at_ms)) = resolve_coords_with_l2(
-            runtime_root,
-            provider,
-            credentials,
-            fresh_coords.latitude,
-            fresh_coords.longitude,
-            allow_live_capture,
-        )
-    {
-        store_daemon_l1(
-            runtime_root,
-            DaemonLocationCache {
-                coords: fresh_coords,
-                address: address.clone(),
-                provider: provider.as_str().to_owned(),
-                captured_at_ms: fresh_coords.captured_at_ms,
-                resolved_at_ms,
-            },
-        );
-        return Some(address);
-    }
-    if !allow_live_capture || is_daemon_in_failure_backoff(runtime_root, now) {
-        return None;
-    }
-    let _capture_guard = try_acquire_daemon_capture()?;
-
-    // 拿到单飞锁后再复查一次 L1 与退避窗，防止等待期间其他线程已完成刷新。
-    if let Some(hit) = read_daemon_l1_if_fresh(runtime_root, provider, now) {
-        return Some(hit);
-    }
-    if is_daemon_in_failure_backoff(runtime_root, now) {
-        return None;
-    }
-
-    match capture_native_location(NATIVE_TIMEOUT_DESKTOP_MS) {
-        Ok(coords) => {
-            if let Some(addr) = reuse_daemon_l1_by_distance(runtime_root, provider, coords, now) {
-                return Some(addr);
-            }
-            match resolve_coords_with_l2(
-                runtime_root,
-                provider,
-                credentials,
-                coords.latitude,
-                coords.longitude,
-                true,
-            ) {
-                Ok((address, _, resolved_at_ms)) => {
-                    store_daemon_l1(
-                        runtime_root,
-                        DaemonLocationCache {
-                            coords,
-                            address: address.clone(),
-                            provider: provider.as_str().to_owned(),
-                            captured_at_ms: now,
-                            resolved_at_ms,
-                        },
-                    );
-                    Some(address)
-                }
-                Err(error) => {
-                    yino_logger::warning(&format!("daemon_location_geocode_failed: {error}"));
-                    record_daemon_failure(runtime_root, error, DAEMON_SOFT_FAILURE_BACKOFF_MS, now);
-                    None
-                }
-            }
-        }
-        Err(error) => {
-            let reason = error.to_string();
-            if is_expected_ip_source_filter(&error) {
-                // Clash TUN 下基于 IP 的定位回落属设计内预期，逐次记 DEBUG；
-                // 权限/超时/能力不可用等真实故障仍按 WARN 上报。退避状态照常记录。
-                yino_logger::debug(&format!("daemon_location_capture_failed: {reason}"));
-            } else {
-                yino_logger::warning(&format!("daemon_location_capture_failed: {reason}"));
-            }
-            record_daemon_failure(runtime_root, reason, daemon_failure_backoff_ms(&error), now);
-            None
-        }
-    }
 }
 
 /// 在单轮模型发包前按需解析客户端与网关所在位置。
@@ -488,8 +386,12 @@ pub(crate) fn resolve_turn_locations(
                 )
             })
         });
-        let daemon_location =
-            resolve_daemon_for_turn(runtime_root, provider, &credentials, allow_live_capture);
+        let daemon_location = daemon::resolve_daemon_for_turn(
+            runtime_root,
+            provider,
+            &credentials,
+            allow_live_capture,
+        );
         let client_location = client_task.join().ok().flatten();
         ResolvedTurnLocations {
             client_location,

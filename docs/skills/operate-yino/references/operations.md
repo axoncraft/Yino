@@ -200,7 +200,7 @@ yino cron create --name "脚本巡检与复核" --schedule "interval:30m" --no-a
 
 - 第三个例子要求工作目录中已有 `scripts/healthcheck.py`，并确保 `python` 可执行；`--script` 中写的是调用命令，不是仅填文件名。Windows 用 PowerShell 7 执行脚本正文，Unix 用 `sh`，因此正文必须符合运行设备的 shell。
 - Agent 型会执行模型任务；脚本型不创建 Cron Agent 会话、不调用模型，stdout 作为任务结果。脚本型一旦配置 `--wake`，目标会话仍会启动 Agent 一轮并产生模型费用；不需要分析的纯自动化不要加唤醒。
-- 脚本单次执行上限 30 分钟，stdout / stderr 各保留最多 64 KiB；详细日志应由脚本自行保存，摘要写到 stdout。
+- 脚本单次执行上限 30 分钟，stdout / stderr 各保留最多 64 KiB；stdout 按严格 UTF-8 返回，失败诊断对本地编码输出按 UTF-8、UTF-16、GB18030 依次解码，成功时 stderr 编码异常不影响结果；详细日志应由脚本自行保存，摘要写到 stdout。
 
 ### 定时唤醒、改计划与切换类型
 

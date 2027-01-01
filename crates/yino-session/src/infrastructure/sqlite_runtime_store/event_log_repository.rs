@@ -10,7 +10,6 @@ use super::SqliteRuntimeStore;
 // `i64_value` 只剩单测（水位夹具）在用：生产路径的号段分配已随合并写入整体迁到 `merge`。
 #[cfg(test)]
 use super::helpers::i64_value;
-use super::helpers::storage;
 use crate::domain::runtime::{DaemonHostRecord, SessionEventRecord};
 use crate::ports::{CompactedInteractionTail, EventLogStore, RuntimeStore as _, RuntimeStoreError};
 use yino_domain::{DaemonSessionId, InteractionId};
@@ -415,15 +414,16 @@ fn interaction_channel(
     let Some(interaction_id) = interaction_id else {
         return Ok(None);
     };
-    let connection = store.connection()?;
-    connection
-        .query_row(
-            "SELECT CASE WHEN TRIM(client)='' THEN source_channel ELSE client END FROM inbox WHERE interaction_id=?1",
-            params![interaction_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(storage)
+    // 纯读查询走只读快照池：不与事件写事务、投影写事务争抢进程内单写者门。
+    store.with_snapshot_connection(|connection| {
+        connection
+            .query_row(
+                "SELECT CASE WHEN TRIM(client)='' THEN source_channel ELSE client END FROM inbox WHERE interaction_id=?1",
+                params![interaction_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+    })
 }
 
 fn from_runtime_record(

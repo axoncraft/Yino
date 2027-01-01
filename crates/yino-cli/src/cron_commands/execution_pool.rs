@@ -27,8 +27,23 @@ use crate::constants::DAEMON_TURN_WAIT_LIMIT;
 /// 每个槽位都持有一条独立的 Cron SQLite 连接与心跳线程。
 pub(super) const CRON_EXECUTION_WORKERS: usize = 4;
 
-/// 在途任务超过整体等待上限仍未收口时上报巡检警告。
-const RUNNING_STALL_WARN_MS: u64 = DAEMON_TURN_WAIT_LIMIT.as_secs() * 1_000;
+/// 在途告警宽限：合法等待/墙钟预算耗尽后，再留两分钟给收口与落账。
+const STALL_WARN_GRACE_MS: u64 = 2 * 60 * 1_000;
+/// Agent 任务在途告警阈值：前台等待上限加宽限。
+const AGENT_RUNNING_STALL_WARN_MS: u64 =
+    DAEMON_TURN_WAIT_LIMIT.as_secs() * 1_000 + STALL_WARN_GRACE_MS;
+/// 无 Agent 脚本任务在途告警阈值：脚本 30 分钟墙钟上限加宽限。
+const NO_AGENT_RUNNING_STALL_WARN_MS: u64 =
+    super::script::DEFAULT_TIMEOUT.as_secs() * 1_000 + STALL_WARN_GRACE_MS;
+
+/// 按任务类型返回在途告警阈值（毫秒）。
+const fn running_stall_warn_ms(no_agent: bool) -> u64 {
+    if no_agent {
+        NO_AGENT_RUNNING_STALL_WARN_MS
+    } else {
+        AGENT_RUNNING_STALL_WARN_MS
+    }
+}
 
 struct CronDispatchTask {
     claim: CronClaim,
@@ -39,8 +54,8 @@ struct CronDispatchTask {
 struct PoolState {
     /// 已派发、尚未收口的任务数。
     inflight: usize,
-    /// 在途任务开始时刻，用于巡检「挂了多久」。
-    started_at: HashMap<String, Instant>,
+    /// 在途任务开始时刻与对应任务类型的告警阈值（毫秒）。
+    started_at: HashMap<String, (Instant, u64)>,
     /// 已经上报过巡检警告的任务，保证每例只警一次。
     stalled_reported: HashSet<String>,
 }
@@ -98,10 +113,13 @@ impl CronExecutionPool {
     /// 投递一次已认领的执行。投递失败时不保留在途计数。
     pub(crate) fn dispatch(&self, claim: CronClaim, scheduled: bool) -> Result<(), String> {
         let job_id = claim.job.job_id.clone();
+        let stall_warn_ms = running_stall_warn_ms(claim.job.no_agent);
         {
             let mut state = self.lock();
             state.inflight = state.inflight.saturating_add(1);
-            state.started_at.insert(job_id.clone(), Instant::now());
+            state
+                .started_at
+                .insert(job_id.clone(), (Instant::now(), stall_warn_ms));
         }
         self.sender
             .send(CronDispatchTask { claim, scheduled })
@@ -118,18 +136,18 @@ impl CronExecutionPool {
         self.lock().inflight
     }
 
-    /// 在途任务巡检：超过整体上限仍未收口的任务每例只上报一次。
-    pub(crate) fn stalled_runs(&self) -> Vec<(String, u64)> {
+    /// 在途任务巡检：超过对应任务类型阈值仍未收口的任务每例只上报一次。
+    pub(crate) fn stalled_runs(&self) -> Vec<(String, u64, u64)> {
         let mut state = self.lock();
         let now = Instant::now();
         let mut stalled = Vec::new();
         let mut reported = Vec::new();
-        for (job_id, started_at) in &state.started_at {
+        for (job_id, (started_at, stall_warn_ms)) in &state.started_at {
             let elapsed = now.saturating_duration_since(*started_at);
-            if elapsed.as_millis() >= u128::from(RUNNING_STALL_WARN_MS)
+            if elapsed.as_millis() >= u128::from(*stall_warn_ms)
                 && !state.stalled_reported.contains(job_id)
             {
-                stalled.push((job_id.clone(), elapsed.as_secs()));
+                stalled.push((job_id.clone(), elapsed.as_secs(), stall_warn_ms / 1_000));
                 reported.push(job_id.clone());
             }
         }
@@ -196,4 +214,17 @@ fn execute_claim(
 ) -> Result<CronRunAttempt, String> {
     let repository = CronRepository::open(adapter.yino_root())?;
     execute_and_persist(adapter, &repository, claim, scheduled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stall_thresholds_follow_task_type_budget() {
+        assert_eq!(running_stall_warn_ms(false), 600_000 + STALL_WARN_GRACE_MS);
+        assert_eq!(running_stall_warn_ms(true), 1_800_000 + STALL_WARN_GRACE_MS);
+        assert_eq!(running_stall_warn_ms(false), 720_000);
+        assert_eq!(running_stall_warn_ms(true), 1_920_000);
+    }
 }

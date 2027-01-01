@@ -1,6 +1,7 @@
 //! 本机主代理 principal 加载与本机身份补齐。
 
 use std::{
+    collections::HashMap,
     fs,
     io::Write as _,
     path::{Path, PathBuf},
@@ -71,46 +72,32 @@ fn owner_identity_path(yino_root: &Path) -> PathBuf {
         .join(OWNER_IDENTITY_FILE)
 }
 
-/// 本机 owner 身份文件缓存：按路径、长度与修改时刻失效，避免每轮重复读盘与解析。
-struct CachedOwnerIdentity {
-    path: PathBuf,
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-    owner_id: String,
-}
+/// 本机 owner 身份进程内缓存：按运行根路径缓存 owner_id，命中后不再每轮 stat 或读盘。
+///
+/// 身份文件在运行期视为不变；缺失、损坏或补齐新身份时更新/清除对应条目。
+static OWNER_IDENTITY_CACHE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
 
-static OWNER_IDENTITY_CACHE: OnceLock<Mutex<Option<CachedOwnerIdentity>>> = OnceLock::new();
-
-fn owner_identity_cache() -> &'static Mutex<Option<CachedOwnerIdentity>> {
-    OWNER_IDENTITY_CACHE.get_or_init(|| Mutex::new(None))
+fn owner_identity_cache() -> &'static Mutex<HashMap<PathBuf, String>> {
+    OWNER_IDENTITY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn clear_owner_identity_cache(path: &Path) {
-    if let Ok(mut cache) = owner_identity_cache().lock()
-        && cache.as_ref().is_some_and(|cached| cached.path == path)
-    {
-        *cache = None;
+    if let Ok(mut cache) = owner_identity_cache().lock() {
+        cache.remove(path);
+    }
+}
+
+fn remember_owner_identity(path: &Path, owner_id: &str) {
+    if let Ok(mut cache) = owner_identity_cache().lock() {
+        cache.insert(path.to_path_buf(), owner_id.to_owned());
     }
 }
 
 fn read_owner_identity(path: &Path) -> Result<Option<String>, String> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            clear_owner_identity_cache(path);
-            return Ok(None);
-        }
-        Err(error) => return Err(format!("读取 Yino owner identity 失败：{error}")),
-    };
-    let len = metadata.len();
-    let modified = metadata.modified().ok();
     if let Ok(cache) = owner_identity_cache().lock()
-        && let Some(cached) = cache.as_ref()
-        && cached.path == path
-        && cached.len == len
-        && cached.modified == modified
+        && let Some(owner_id) = cache.get(path)
     {
-        return Ok(Some(cached.owner_id.clone()));
+        return Ok(Some(owner_id.clone()));
     }
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -120,19 +107,18 @@ fn read_owner_identity(path: &Path) -> Result<Option<String>, String> {
         }
         Err(error) => return Err(format!("读取 Yino owner identity 失败：{error}")),
     };
-    let identity: OwnerIdentityFile = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("解析 Yino owner identity 失败：{error}"))?;
+    let identity: OwnerIdentityFile = match serde_json::from_slice(&bytes) {
+        Ok(identity) => identity,
+        Err(error) => {
+            clear_owner_identity_cache(path);
+            return Err(format!("解析 Yino owner identity 失败：{error}"));
+        }
+    };
     if identity.schema_version != OWNER_IDENTITY_SCHEMA_VERSION {
+        clear_owner_identity_cache(path);
         return Err("Yino owner identity schema 版本无效".to_owned());
     }
-    if let Ok(mut cache) = owner_identity_cache().lock() {
-        *cache = Some(CachedOwnerIdentity {
-            path: path.to_path_buf(),
-            len,
-            modified,
-            owner_id: identity.owner_id.clone(),
-        });
-    }
+    remember_owner_identity(path, &identity.owner_id);
     Ok(Some(identity.owner_id))
 }
 
@@ -162,6 +148,7 @@ fn provision_owner_identity(path: &Path) -> Result<String, String> {
     temporary
         .persist(path)
         .map_err(|error| format!("原子写入 Yino owner identity 失败：{}", error.error))?;
+    remember_owner_identity(path, &owner_id);
     Ok(owner_id)
 }
 
@@ -222,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn owner_identity_cache_invalidates_when_file_changes() {
+    fn owner_identity_cache_is_process_scoped_until_invalidated() {
         let root = yino_test_support::test_temp_dir();
         let identity_dir = root.path().join(OWNER_IDENTITY_DIRECTORY);
         fs::create_dir_all(&identity_dir).unwrap();
@@ -245,13 +232,49 @@ mod tests {
             r#"{ "schemaVersion": 1, "ownerId": "owner_11111111-2222-3333-4444-555555555555" }"#,
         )
         .unwrap();
+        let cached = load_run_principal(root.path(), "cli")
+            .expect("缓存命中")
+            .expect("身份应存在");
+        assert_eq!(
+            cached.owner_id.as_str(),
+            "owner_550e8400-e29b-41d4-a716-446655440000",
+            "运行期应命中进程内缓存，不再每轮 stat 读盘"
+        );
+
+        clear_owner_identity_cache(&path);
         let second = load_run_principal(root.path(), "cli")
-            .expect("再次加载")
+            .expect("清缓存后重读")
             .expect("身份应存在");
         assert_eq!(
             second.owner_id.as_str(),
             "owner_11111111-2222-3333-4444-555555555555",
-            "身份文件改写后下一次读取必须生效"
+            "显式失效后必须读到新身份"
+        );
+    }
+
+    #[test]
+    fn corrupted_identity_clears_cache_and_reports_diagnostic() {
+        let root = yino_test_support::test_temp_dir();
+        let identity_dir = root.path().join(OWNER_IDENTITY_DIRECTORY);
+        fs::create_dir_all(&identity_dir).unwrap();
+        let path = identity_dir.join(OWNER_IDENTITY_FILE);
+        fs::write(
+            &path,
+            r#"{"schemaVersion":1,"ownerId":"owner_550e8400-e29b-41d4-a716-446655440000"}"#,
+        )
+        .unwrap();
+        load_run_principal(root.path(), "cli")
+            .expect("首次加载")
+            .expect("身份应存在");
+
+        clear_owner_identity_cache(&path);
+        fs::write(&path, b"{not-json").unwrap();
+        let error = load_run_principal(root.path(), "cli").expect_err("损坏身份必须报错");
+        assert!(error.contains("解析 Yino owner identity 失败"), "{error}");
+        let cache = owner_identity_cache().lock().unwrap();
+        assert!(
+            !cache.contains_key(&path),
+            "损坏后不得保留缓存，必须在下一次按磁盘现状重判"
         );
     }
 

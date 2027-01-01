@@ -67,17 +67,30 @@ impl EventLogWriter {
             Err(error) => Err(error),
         };
         let sync_ms = sync_started.elapsed().as_millis();
-        let total_ms = hold_ms.saturating_add(sync_ms);
-        if total_ms >= SLOW_APPEND_MS {
-            // 等锁已单独留痕；这里给出持锁耗时、锁外落盘耗时与帧数，便于把慢追加归因到段。
-            yino_logger::warning(&format!(
-                "事件日志追加偏慢：log={} 持锁耗时={}ms 落盘耗时={}ms 帧数={} 分段：{}",
-                self.path.display(),
-                hold_ms,
-                sync_ms,
-                events.len(),
-                self.segments.summary()
-            ));
+        match classify_slow_append(hold_ms, sync_ms) {
+            SlowAppend::Hold => {
+                // 等锁已单独留痕；这里给出持锁耗时、锁外落盘耗时与帧数，便于把慢追加归因到段。
+                yino_logger::warning(&format!(
+                    "事件日志追加持锁偏慢：log={} 持锁耗时={}ms 落盘耗时={}ms 帧数={} 分段：{}",
+                    self.path.display(),
+                    hold_ms,
+                    sync_ms,
+                    events.len(),
+                    self.segments.summary()
+                ));
+            }
+            SlowAppend::Sync => {
+                // 锁外纯 fsync 延迟不是锁竞争：降到 INFO 单独标注，避免污染持锁告警口径。
+                yino_logger::info(&format!(
+                    "事件日志追加落盘偏慢：log={} 持锁耗时={}ms 落盘耗时={}ms 帧数={} 分段：{}",
+                    self.path.display(),
+                    hold_ms,
+                    sync_ms,
+                    events.len(),
+                    self.segments.summary()
+                ));
+            }
+            SlowAppend::None => {}
         }
         outcome
     }
@@ -174,5 +187,37 @@ impl EventLogWriter {
             });
         }
         Ok(())
+    }
+}
+
+/// 慢追加归因档位：持锁超过阈值优先按 WARN；只有锁外落盘慢时单独归到落盘偏慢。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlowAppend {
+    None,
+    Hold,
+    Sync,
+}
+
+fn classify_slow_append(hold_ms: u128, sync_ms: u128) -> SlowAppend {
+    if hold_ms >= SLOW_APPEND_MS {
+        SlowAppend::Hold
+    } else if sync_ms >= SLOW_SYNC_MS {
+        SlowAppend::Sync
+    } else {
+        SlowAppend::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_append_thresholds_separate_lock_hold_from_sync() {
+        assert_eq!(classify_slow_append(99, 299), SlowAppend::None);
+        assert_eq!(classify_slow_append(100, 0), SlowAppend::Hold);
+        assert_eq!(classify_slow_append(1, 300), SlowAppend::Sync);
+        assert_eq!(classify_slow_append(100, 866), SlowAppend::Hold);
+        assert_eq!(classify_slow_append(99, 300), SlowAppend::Sync);
     }
 }

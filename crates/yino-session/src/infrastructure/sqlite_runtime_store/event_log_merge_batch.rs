@@ -133,7 +133,9 @@ fn write_bucket(jobs: Vec<Job>) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let lock_wait_ms = lock_wait_started.elapsed().as_millis();
+    let detect_started = Instant::now();
     projection_watermark::detect_log_rewrite(&store, &session_id);
+    let detect_ms = detect_started.elapsed().as_millis();
 
     // 阶段 1：一个控制面事务给整批帧分配连续序号。fence 与租约都按本批最晚的时刻校验。
     let checked_at_ms = jobs
@@ -260,7 +262,7 @@ fn write_bucket(jobs: Vec<Job>) {
     let total_ms = batch_started.elapsed().as_millis();
     if total_ms >= SLOW_COMMIT_MS {
         yino_logger::warning(&format!(
-            "事件日志批提交偏慢：session={} 帧数={frames} 请求数={} 等会话锁={lock_wait_ms}ms 分配事务={allocate_attempts_ms}ms 重试等待={}ms 渠道查询={channels_ms}ms 追加={append_ms}ms 投影投递={project_ms}ms 总计={total_ms}ms 排队帧数={}",
+            "事件日志批提交偏慢：session={} 帧数={frames} 请求数={} 等会话锁={lock_wait_ms}ms 重写检测={detect_ms}ms 分配事务={allocate_attempts_ms}ms 重试等待={}ms 渠道查询={channels_ms}ms 追加={append_ms}ms 投影投递={project_ms}ms 总计={total_ms}ms 排队帧数={}",
             session_id.as_str(),
             jobs.len(),
             allocate_wall_ms.saturating_sub(allocate_attempts_ms),

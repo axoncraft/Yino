@@ -83,6 +83,42 @@ pub(crate) fn load_persona_context(
     load_persona_context_from_root(&root, input, started, PERSONA_ASSEMBLY_BUDGET_MS)
 }
 
+/// daemon 启动后在后台预热人格库只读连接与状态/风格快照，避开首轮冷开开销。
+pub(crate) fn spawn_persona_context_warmup(config_path: PathBuf) {
+    let spawned = std::thread::Builder::new()
+        .name("yino-persona-warmup".to_owned())
+        .spawn(move || warm_persona_context(&config_path));
+    if let Err(error) = spawned {
+        yino_logger::debug(&format!("persona_context_warmup_spawn_failed: {error}"));
+    }
+}
+
+/// 解析运行根并预热一次；失败只记调试日志，不影响启动。
+fn warm_persona_context(config_path: &Path) {
+    let Ok(root) = yino_config::runtime_yino_root_path(config_path) else {
+        return;
+    };
+    warm_persona_cache(&root);
+}
+
+/// 预打开只读连接并把状态/已发布风格装入快照缓存；库不存在时直接跳过。
+fn warm_persona_cache(root: &Path) {
+    let path = persona_store_path(root);
+    if !path.exists() {
+        return;
+    }
+    let started = Instant::now();
+    match load_state_and_style(root, Channel::Desktop) {
+        Ok(_) => yino_logger::debug(&format!(
+            "persona_context_warmed: elapsed_us={}",
+            elapsed_us(started)
+        )),
+        Err(reason) => {
+            yino_logger::debug(&format!("persona_context_warm_skipped: {reason}"));
+        }
+    }
+}
+
 /// 在给定装配预算内读取人格上下文。
 ///
 /// `budget_ms` 是显式依赖而非直接读常量：真实装配耗时会随机器负载浮动，调用方

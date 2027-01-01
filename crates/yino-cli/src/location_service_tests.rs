@@ -12,13 +12,15 @@ use super::{
     resolve_turn_locations,
 };
 use crate::location_cache::{
-    DAEMON_HARD_FAILURE_BACKOFF_MS, DaemonLocationCache, L2CacheEntry, L2FlightAcquire,
-    acquire_or_wait_l2_flight, has_cached_capability_probe,
-    invalidate_daemon_backoff_and_capability, is_daemon_in_failure_backoff, make_l2_key,
-    next_l2_revision, persist_l2_cache, persist_l2_cache_with_revision, record_daemon_failure,
-    snapshot_daemon_status, store_daemon_l1,
+    DaemonLocationCache, L2CacheEntry, L2FlightAcquire, acquire_or_wait_l2_flight,
+    has_cached_capability_probe, invalidate_daemon_backoff_and_capability, make_l2_key,
+    next_l2_revision, persist_l2_cache, persist_l2_cache_with_revision, snapshot_daemon_status,
+    store_daemon_l1,
 };
 use yino_geolocation::{NativeLocationError, filter::LocationFilterRejection};
+
+#[path = "location_failure_tests.rs"]
+mod failure_tests;
 
 static TEST_SERIAL: Mutex<()> = Mutex::new(());
 
@@ -262,30 +264,6 @@ fn subagent_turn_uses_cache_only_without_live_capture() {
         cached.daemon_location.as_deref(),
         Some("北京市东城区东长安街")
     );
-}
-
-#[test]
-fn daemon_failure_backoff_suppresses_repeated_attempts_until_invalidated() {
-    let _serial = lock_test_serial();
-    let temp = yino_test_support::test_temp_dir();
-    let runtime_root = temp.path().join("runtime");
-    fs::create_dir_all(&runtime_root).expect("mkdir runtime");
-
-    let now = now_unix_ms();
-    record_daemon_failure(
-        &runtime_root,
-        "系统未授予位置权限".to_owned(),
-        DAEMON_HARD_FAILURE_BACKOFF_MS,
-        now,
-    );
-    assert!(is_daemon_in_failure_backoff(&runtime_root, now + 1_000));
-    assert!(!is_daemon_in_failure_backoff(
-        &runtime_root,
-        now + DAEMON_HARD_FAILURE_BACKOFF_MS + 1
-    ));
-
-    invalidate_daemon_backoff_and_capability();
-    assert!(!is_daemon_in_failure_backoff(&runtime_root, now + 1_000));
 }
 
 #[test]

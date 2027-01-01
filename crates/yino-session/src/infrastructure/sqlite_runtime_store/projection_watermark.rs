@@ -231,7 +231,9 @@ fn record_log_identity(
 ///
 /// 返回是否标记成功。查不到身份（从未投影过）时不判定。
 pub(super) fn detect_log_rewrite(store: &SqliteRuntimeStore, session_id: &DaemonSessionId) -> bool {
-    let found = store.connection().and_then(|connection| {
+    // 两次探测 SELECT 都是只读：走快照池，避免在会话写锁内与写者抢单写者门；
+    // 只有最后极罕见的标记 UPDATE 才取写连接。
+    let found = store.with_snapshot_connection(|connection| {
         connection
             .query_row(
                 "SELECT i.projected_tail, i.log_len, i.log_mtime_ns, s.last_event_sequence \
@@ -249,7 +251,6 @@ pub(super) fn detect_log_rewrite(store: &SqliteRuntimeStore, session_id: &Daemon
                 },
             )
             .optional()
-            .map_err(storage)
     });
     let Ok(Some((tail, len, mtime, event_tail))) = found else {
         return false;
@@ -268,7 +269,7 @@ pub(super) fn detect_log_rewrite(store: &SqliteRuntimeStore, session_id: &Daemon
      * stat 之后再看一次事件水位：另一进程的追加可能正好落在前面的 SELECT 与这次 stat
      * 之间，那种长度变化是正常追加，不是日志被替换。
      */
-    let still_current = store.connection().and_then(|connection| {
+    let still_current = store.with_snapshot_connection(|connection| {
         connection
             .query_row(
                 "SELECT last_event_sequence FROM sessions WHERE session_id = ?1",
@@ -276,7 +277,6 @@ pub(super) fn detect_log_rewrite(store: &SqliteRuntimeStore, session_id: &Daemon
                 |row| row.get::<_, i64>(0),
             )
             .optional()
-            .map_err(storage)
     });
     if !matches!(still_current, Ok(Some(value)) if value == event_tail) {
         return false;
