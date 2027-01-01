@@ -300,7 +300,7 @@ const UpdateDialogBody: React.FC<{ dialogOpen: boolean }> = ({ dialogOpen }) => 
             <Text size="xs" strong tone="secondary" className="block">
               更新内容
             </Text>
-            <ReleaseNotesView notes={snapshot.releaseNotes} maxHeightClassName="max-h-56" />
+            <ReleaseNotesView notes={snapshot.releaseNotes} />
           </div>
         )}
 

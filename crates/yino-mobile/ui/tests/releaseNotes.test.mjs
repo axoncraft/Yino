@@ -2,9 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractReleaseSummary,
-  formatInlineCodeParts,
   normalizeVersionTag,
-  parseReleaseNotes,
 } from '@yino/ui-core/releaseNotes';
 
 test('normalizeVersionTag 剥离空白与多个前导 v', () => {
@@ -54,30 +52,27 @@ test('extractReleaseSummary 剔除旧版纯安装模板并保留普通说明', (
   assert.equal(extractReleaseSummary('修复多项稳定性问题'), '修复多项稳定性问题');
 });
 
-test('parseReleaseNotes 解析为结构化分组并拆分行内代码', () => {
-  const parsed = parseReleaseNotes(
-    [
-      '## [0.3.1] - 2026-12-31',
-      '### Added',
-      '- **通用 · 办公模式**：支持 `Apache-2.0` 许可证说明',
-      '### Fixed',
-      '- 修复导出异常',
-    ].join('\n'),
-  );
-  assert.equal(parsed.length, 2);
-  assert.equal(parsed[0].title, '新增');
-  assert.equal(parsed[0].tone, 'added');
-  assert.deepEqual(parsed[0].items[0], {
-    lead: '通用 · 办公模式',
-    text: '支持 `Apache-2.0` 许可证说明',
-  });
-  assert.equal(parsed[1].title, '修复');
-  assert.equal(parsed[1].tone, 'fixed');
-  assert.deepEqual(parsed[1].items[0], { text: '修复导出异常' });
+test('extractReleaseSummary 对摘要幂等，可直接交给 Markdown 预览渲染', () => {
+  const summary = [
+    '### Added',
+    '- **通用 · 办公模式**：支持 `Apache-2.0` 许可证说明',
+    '',
+    '### Fixed',
+    '- 修复导出异常',
+  ].join('\n');
+  assert.equal(extractReleaseSummary(summary), summary);
 
-  assert.deepEqual(formatInlineCodeParts('支持 `Apache-2.0` 许可'), [
-    { code: false, text: '支持 ' },
-    { code: true, text: 'Apache-2.0' },
-    { code: false, text: ' 许可' },
-  ]);
+  const wrapped = [
+    '## 更新说明',
+    '',
+    summary,
+    '',
+    '---',
+    '',
+    '<details>',
+    '<summary>安装方式、文件校验与平台产物</summary>',
+    '</details>',
+  ].join('\n');
+  assert.equal(extractReleaseSummary(wrapped), summary);
+  assert.equal(extractReleaseSummary(extractReleaseSummary(wrapped)), summary);
 });

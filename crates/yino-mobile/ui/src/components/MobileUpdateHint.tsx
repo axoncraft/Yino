@@ -130,7 +130,7 @@ export const MobileUpdatePrompt: React.FC = () => {
 
         <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pb-3">
           {showNotes && (
-            <ReleaseNotesView notes={result.release_notes} maxHeightClassName="max-h-52" />
+            <ReleaseNotesView notes={result.release_notes} maxHeightClassName="max-h-none" />
           )}
 
           {phase === 'downloading' && (
