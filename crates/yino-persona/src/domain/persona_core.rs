@@ -103,8 +103,6 @@ pub struct PersonaCore {
     pub voice: Voice,
     /// 场景规则，按声明顺序匹配，首条命中生效。
     pub rules: Vec<SceneRule>,
-    /// 正文补充说明。
-    pub notes: Option<String>,
 }
 
 impl PersonaCore {
@@ -155,7 +153,6 @@ impl PersonaCore {
                     },
                 },
             ],
-            notes: None,
         }
     }
 
@@ -275,7 +272,6 @@ mod tests {
                 ),
                 rule(None, Some(crate::domain::voice::HumorLevel::Playful)),
             ],
-            notes: None,
         };
 
         let first = core
@@ -309,7 +305,8 @@ mod tests {
 #[test]
 fn builtin_default_fits_stable_and_voice_budgets() {
     let core = PersonaCore::builtin_default();
-    let stable = crate::application::render_stable(&core, &[]);
+    let stable =
+        crate::application::render_stable(&core, &crate::infrastructure::PublishedStyle::default());
     assert!(stable.contains("[IDENTITY]"));
     assert!(stable.contains("name=Yino"));
     assert!(stable.len() <= crate::constants::STABLE_RENDER_SOFT_BYTES);

@@ -32,7 +32,7 @@ impl PersonaStore {
         if duplicate {
             return Ok(false);
         }
-        let style_id = format!("style-{owner_id}-{now_ms}");
+        let style_id = style_id_for(owner_id, text, now_ms);
         self.connection.execute(
             "INSERT INTO persona_learned_style (
                 style_id, owner_id, text, evidence_ref, status, created_at_ms, published_at_ms
@@ -129,7 +129,7 @@ impl PersonaStore {
         let mut statement = self.connection.prepare(
             "SELECT style_id, text, status, published_at_ms FROM persona_learned_style
              WHERE owner_id = ?1 AND (?2 OR status = 'published')
-             ORDER BY created_at_ms DESC",
+             ORDER BY created_at_ms DESC, style_id DESC",
         )?;
         let rows = statement.query_map(params![owner_id, include_all], |row| {
             Ok((
@@ -169,4 +169,14 @@ impl PersonaStore {
         )?;
         Ok(updated > 0)
     }
+}
+
+fn style_id_for(owner_id: &str, text: &str, now_ms: u64) -> String {
+    // 确定性 FNV-1a 64-bit：避免同毫秒写入不同风格发生主键碰撞，同时不引入额外依赖。
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("style-{owner_id}-{now_ms}-{hash:016x}")
 }

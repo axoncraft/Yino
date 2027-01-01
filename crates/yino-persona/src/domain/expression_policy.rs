@@ -4,7 +4,7 @@
 //! 不可违背项不参与求值，它们由稳定段渲染始终置于首位。
 
 use crate::{
-    constants::{GROUP_FORMALITY_BONUS, REUNION_IDLE_MS, REUNION_MIN_FAMILIARITY},
+    constants::GROUP_FORMALITY_BONUS,
     domain::{
         persona_core::{PersonaCore, RuleContext},
         persona_state::PersonaState,
@@ -29,8 +29,6 @@ pub struct ExpressionDirective {
     pub cause: String,
     /// 待纠偏提示；群聊场景不带原文。
     pub guard: Option<String>,
-    /// 是否允许一句简短的久别致意。
-    pub allow_reunion_greeting: bool,
 }
 
 /// 按内核、状态与场景求解本轮表达指令。
@@ -69,7 +67,6 @@ pub fn resolve_expression(
                 state.drift_guard.clone().unwrap_or_default()
             }
         }),
-        allow_reunion_greeting: allow_reunion(state, scene),
     }
 }
 
@@ -111,12 +108,6 @@ fn converge(voice: Voice, daypart: Daypart) -> Voice {
         verbosity: voice.verbosity.cap(Verbosity::Concise),
         ..voice
     }
-}
-
-fn allow_reunion(state: &PersonaState, scene: &SceneFrame) -> bool {
-    !scene.audience.is_group()
-        && scene.idle_gap_ms >= REUNION_IDLE_MS
-        && state.familiarity >= REUNION_MIN_FAMILIARITY
 }
 
 /// 判断给定受众下是否需要隐藏情绪推断。

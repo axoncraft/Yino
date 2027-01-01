@@ -190,11 +190,11 @@ fn persona_scene_snapshot(request: &super::RunRequest) -> serde_json::Value {
     };
     serde_json::json!({
         "channel": client_channel_token(request.client_channel),
-        "audience": if request.goal_disclosure_policy == yino_domain::DisclosurePolicy::PrivateOnly {
-            "private"
-        } else {
-            "group"
-        },
+        "audience": super::run_agent_identity::persona_audience(
+            request.goal_transport_context.as_ref(),
+            request.goal_disclosure_policy,
+        )
+        .as_token(),
         "daypart": daypart,
         "hasWorkspace": request.startup.workspace_root.is_some(),
     })

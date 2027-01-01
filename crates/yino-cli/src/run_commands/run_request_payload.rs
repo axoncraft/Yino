@@ -22,7 +22,6 @@ use super::run_model_payload::{
     prepare_cli_run_skill_context,
 };
 use super::{RunCommand, RunStartupSnapshot};
-use yino_persona::domain::scene_frame::Audience;
 
 use crate::runtime_persona_context::{PersonaContext, PersonaSceneInput, load_persona_context};
 
@@ -113,11 +112,10 @@ pub(super) fn build_run_model_payload(
                     input.config_path,
                     PersonaSceneInput {
                         channel: super::run_agent_identity::persona_channel(input.client_channel),
-                        audience: if input.include_personal_memory {
-                            Audience::Private
-                        } else {
-                            Audience::Group
-                        },
+                        audience: super::run_agent_identity::persona_audience(
+                            input.transport_context,
+                            input.memory_disclosure_policy,
+                        ),
                         has_workspace: input.startup.workspace_root.is_some(),
                     },
                 )

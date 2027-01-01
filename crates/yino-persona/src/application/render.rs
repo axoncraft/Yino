@@ -6,36 +6,30 @@
 use crate::{
     constants::{DYNAMIC_RENDER_MAX_BYTES, STABLE_RENDER_MAX_BYTES, STABLE_RENDER_SOFT_BYTES},
     domain::{expression_policy::ExpressionDirective, persona_core::PersonaCore},
-    infrastructure::StyleEntry,
+    infrastructure::PublishedStyle,
 };
 
 /// 渲染稳定段正文（不含片段标记）。
 ///
-/// 体积超限时按分节优先级收敛，顺序为：习得风格、正文、场景规则、来路正文、特质与表达基线。
+/// 体积超限时按分节优先级收敛，顺序为：习得风格、场景规则、来路正文、特质与表达基线。
 /// `IDENTITY` 与 `INVARIANTS` 永不截断：若二者本身已无法装进预算，宁可让整段超限，
 /// 由调用方记录告警，也不静默截半最高优先级条款。
 #[must_use]
-pub fn render_stable(core: &PersonaCore, styles: &[StyleEntry]) -> String {
+pub fn render_stable(core: &PersonaCore, style: &PublishedStyle) -> String {
     let mut flags = StableSectionFlags {
-        include_style: !styles.is_empty(),
-        include_notes: core
-            .notes
-            .as_deref()
-            .is_some_and(|notes| !notes.trim().is_empty()),
+        include_style: !style.entries.is_empty(),
         include_rules: !core.rules.is_empty(),
         include_support: true,
     };
     let mut backstory = core.backstory.trim().to_owned();
 
     loop {
-        let text = assemble_stable(core, styles, &backstory, flags);
+        let text = assemble_stable(core, style, &backstory, flags);
         if text.len() <= STABLE_RENDER_MAX_BYTES {
             return text;
         }
         if flags.include_style {
             flags.include_style = false;
-        } else if flags.include_notes {
-            flags.include_notes = false;
         } else if flags.include_rules {
             flags.include_rules = false;
         } else if !backstory.is_empty() {
@@ -60,14 +54,13 @@ pub fn exceeds_hard_limit(text: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 struct StableSectionFlags {
     include_style: bool,
-    include_notes: bool,
     include_rules: bool,
     include_support: bool,
 }
 
 fn assemble_stable(
     core: &PersonaCore,
-    styles: &[StyleEntry],
+    style: &PublishedStyle,
     backstory: &str,
     flags: StableSectionFlags,
 ) -> String {
@@ -86,24 +79,16 @@ fn assemble_stable(
         sections.push(format!("[SCENE_RULES]\n{}", rules_text(core)));
     }
     if flags.include_style {
-        let entries = styles
+        let entries = style
+            .entries
             .iter()
             .map(|entry| format!("- {}", entry.text.trim()))
             .collect::<Vec<_>>()
             .join("\n");
         sections.push(format!(
             "[LEARNED_STYLE revision={}]\n{entries}",
-            styles.len()
+            style.revision
         ));
-    }
-    if let Some(notes) = core
-        .notes
-        .as_deref()
-        .map(str::trim)
-        .filter(|notes| !notes.is_empty())
-        .filter(|_| flags.include_notes)
-    {
-        sections.push(format!("[NOTES]\n{notes}"));
     }
     sections.join("\n")
 }

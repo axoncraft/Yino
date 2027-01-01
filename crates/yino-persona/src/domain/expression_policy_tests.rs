@@ -1,7 +1,7 @@
 //! 表达策略边界用例。
 
 use super::*;
-use crate::constants::{PERSONA_DRIFT_GUARD_BP, REUNION_IDLE_MS};
+use crate::constants::PERSONA_DRIFT_GUARD_BP;
 use crate::domain::{
     persona_core::{Identity, RuleCondition, SceneRule},
     persona_state::UserAffect,
@@ -30,7 +30,6 @@ fn core_with(playful: bool, rules: Vec<SceneRule>) -> PersonaCore {
             Verbosity::Detailed,
         ),
         rules,
-        notes: None,
     }
 }
 
@@ -164,34 +163,6 @@ fn late_night_caps_verbosity_but_keeps_other_fields() {
 
     assert_eq!(directive.voice.verbosity, Verbosity::Concise);
     assert_eq!(directive.voice.warmth, 40);
-}
-
-#[test]
-fn reunion_greeting_needs_long_idle_and_familiarity() {
-    let core = core_with(false, Vec::new());
-    let familiar = PersonaState {
-        familiarity: 20,
-        ..PersonaState::baseline(0)
-    };
-    let stranger = PersonaState::baseline(0);
-    let long_idle = SceneFrame::new(
-        Channel::Cli,
-        Audience::Private,
-        Daypart::Evening,
-        false,
-        REUNION_IDLE_MS,
-    );
-    let short_idle = SceneFrame::new(
-        Channel::Cli,
-        Audience::Private,
-        Daypart::Evening,
-        false,
-        REUNION_IDLE_MS - 1,
-    );
-
-    assert!(resolve_expression(&core, &familiar, &long_idle, 0).allow_reunion_greeting);
-    assert!(!resolve_expression(&core, &familiar, &short_idle, 0).allow_reunion_greeting);
-    assert!(!resolve_expression(&core, &stranger, &long_idle, 0).allow_reunion_greeting);
 }
 
 #[test]

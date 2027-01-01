@@ -369,7 +369,8 @@ impl PersonaStore {
     pub fn published_style(&self, owner_id: &str) -> Result<PublishedStyle, PersonaStoreError> {
         let mut statement = self.connection.prepare(
             "SELECT style_id, text, published_at_ms FROM persona_learned_style
-             WHERE owner_id = ?1 AND status = 'published' ORDER BY created_at_ms DESC",
+             WHERE owner_id = ?1 AND status = 'published'
+             ORDER BY published_at_ms DESC, style_id DESC",
         )?;
         let rows = statement.query_map(params![owner_id], |row| {
             Ok((

@@ -22,7 +22,7 @@ use yino_persona::{
         expression_policy::resolve_expression,
         scene_frame::{Audience, Channel},
     },
-    infrastructure::{PersonaStore, persona_store_path},
+    infrastructure::{PersonaStore, PublishedStyle, persona_store_path},
     render_dynamic, render_stable,
 };
 use yino_session_runtime::first_token_telemetry_enabled;
@@ -138,7 +138,7 @@ fn load_persona_context_from_root(
     let state_query_us = elapsed_us(state_started);
     let mut state_warnings = Vec::new();
     // 库不可用或无 owner：沿用同一运行根的上一份稳定段；没有可复用的才退回空 styles，不伪造状态。
-    let (state, styles, state_segments) = match loaded {
+    let (state, style, state_segments) = match loaded {
         Ok(values) => values,
         Err(reason) => {
             let cached = cached_stable(root);
@@ -147,7 +147,8 @@ fn load_persona_context_from_root(
             } else {
                 format!("人格状态未装配：{reason}")
             });
-            let stable = cached.unwrap_or_else(|| stable_message(&core, &[]));
+            let stable =
+                cached.unwrap_or_else(|| stable_message(&core, &PublishedStyle::default()));
             return Ok(PersonaContext {
                 stable,
                 dynamic: None,
@@ -159,7 +160,7 @@ fn load_persona_context_from_root(
 
     // 库查询已可能耗尽预算：先判一次，超预算就不再跑策略、直接降级。
     if elapsed_us(started) >= budget_ms.saturating_mul(1_000) {
-        let stable = stable_message(&core, &styles);
+        let stable = stable_message(&core, &style);
         remember_stable(root, &stable);
         let stable_bytes = stable.as_ref().map_or(0, |message| message.content.len());
         let total_us = elapsed_us(started);
@@ -194,7 +195,7 @@ fn load_persona_context_from_root(
     let directive = resolve_expression(&core, &state, &scene, now_ms);
     let policy_us = elapsed_us(policy_started);
 
-    let stable = stable_message(&core, &styles);
+    let stable = stable_message(&core, &style);
     remember_stable(root, &stable);
     let stable_len = stable
         .as_ref()
@@ -324,7 +325,7 @@ struct CachedPersonaSnapshot {
     owner: String,
     data_version: i64,
     state: Option<PersonaState>,
-    styles: Vec<yino_persona::infrastructure::StyleEntry>,
+    style: PublishedStyle,
 }
 
 /// 进程内常驻的人格库只读连接。
@@ -379,14 +380,7 @@ fn clear_persona_store_cache_for_path(path: &Path) {
 fn load_state_and_style(
     root: &Path,
     channel: Channel,
-) -> Result<
-    (
-        PersonaState,
-        Vec<yino_persona::infrastructure::StyleEntry>,
-        StateLoadSegments,
-    ),
-    String,
-> {
+) -> Result<(PersonaState, PublishedStyle, StateLoadSegments), String> {
     let now_ms = yino_time::unix_now_ms();
     let path = persona_store_path(root);
     if !path.exists() {
@@ -395,7 +389,7 @@ fn load_state_and_style(
         clear_cached_stores(&path);
         return Ok((
             PersonaState::baseline(now_ms),
-            Vec::new(),
+            PublishedStyle::default(),
             StateLoadSegments::default(),
         ));
     }
@@ -443,8 +437,8 @@ fn load_state_and_style(
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.owner == owner && snapshot.data_version == data_version)
-            .map(|snapshot| (snapshot.state.clone(), snapshot.styles.clone()));
-        let (state, styles) = if let Some(hit) = cached_hit {
+            .map(|snapshot| (snapshot.state.clone(), snapshot.style.clone()));
+        let (state, style) = if let Some(hit) = cached_hit {
             segments.state_us = 0;
             segments.style_us = 0;
             hit
@@ -473,19 +467,18 @@ fn load_state_and_style(
                     return Err(format!("读取习得风格失败：{error}"));
                 }
             };
-            let styles = style.entries;
             cached.snapshot = Some(CachedPersonaSnapshot {
                 owner: owner.clone(),
                 data_version,
                 state: state.clone(),
-                styles: styles.clone(),
+                style: style.clone(),
             });
-            (state, styles)
+            (state, style)
         };
         return_cached_store(cached);
         return Ok((
             state.unwrap_or_else(|| PersonaState::baseline(now_ms)),
-            styles,
+            style,
             segments,
         ));
     }
@@ -540,11 +533,8 @@ fn cached_stable(root: &Path) -> Option<Option<AgentModelMessage>> {
         .map(|cached| cached.stable.clone())
 }
 
-fn stable_message(
-    core: &PersonaCore,
-    styles: &[yino_persona::infrastructure::StyleEntry],
-) -> Option<AgentModelMessage> {
-    let body = render_stable(core, styles);
+fn stable_message(core: &PersonaCore, style: &PublishedStyle) -> Option<AgentModelMessage> {
+    let body = render_stable(core, style);
     let fragment = StablePersonaFragment { content: body };
     let mut pipeline = PromptFragmentPipeline::new();
     pipeline.push_fragment(Box::new(fragment));

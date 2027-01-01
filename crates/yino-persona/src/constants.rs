@@ -43,12 +43,6 @@ pub const WARMTH_DELTA_POSITIVE: i8 = 5;
 /// 用户受挫时的温度增量，先致意再解决问题。
 pub const WARMTH_DELTA_FRUSTRATED: i8 = 3;
 
-/// 视为「久别」的空闲间隔，单位毫秒，取 72 小时。
-pub const REUNION_IDLE_MS: u64 = 72 * 60 * 60 * 1_000;
-
-/// 允许久别致意所需的最低熟悉度。
-pub const REUNION_MIN_FAMILIARITY: u8 = 20;
-
 /// 群聊场景下的正式度加成。
 pub const GROUP_FORMALITY_BONUS: u8 = 20;
 

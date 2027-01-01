@@ -5,7 +5,7 @@
 
 use yino_daemon::PRIMARY_TURN_ACTION_KIND;
 use yino_domain::{AudienceContext, AudienceKind, DisclosurePolicy};
-use yino_persona::Channel;
+use yino_persona::{Audience, Channel};
 use yino_session_runtime::{ORIGIN_CHANNEL_GOAL, ORIGIN_CHANNEL_KEY, ProviderTurnRequest};
 
 /// Execution payload 中携带原始受众信任域的字段。
@@ -76,6 +76,30 @@ pub(crate) fn persona_channel(channel: yino_client_identity::ClientChannel) -> C
         | yino_client_identity::ClientChannel::Webhook
         | yino_client_identity::ClientChannel::Cron
         | yino_client_identity::ClientChannel::Goal => Channel::Cli,
+    }
+}
+
+/// 把受众信封与披露策略映射为人格场景帧的受众记号。
+///
+/// 优先以权威 `transportContext.audience.kind` 区分私聊与群聊，避免「私聊但受限于
+/// Workspace 披露边界」的会话被误切成群聊模式；信封缺失或损坏时按 fail-closed 收敛。
+pub(crate) fn persona_audience(
+    transport_context: Option<&serde_json::Value>,
+    disclosure: DisclosurePolicy,
+) -> Audience {
+    if let Some(context) = transport_context {
+        return context
+            .get(TRANSPORT_AUDIENCE_KEY)
+            .and_then(|value| serde_json::from_value::<AudienceContext>(value.clone()).ok())
+            .map_or(Audience::Group, |audience| match audience.kind() {
+                AudienceKind::Private => Audience::Private,
+                AudienceKind::Group => Audience::Group,
+            });
+    }
+    if disclosure == DisclosurePolicy::PrivateOnly {
+        Audience::Private
+    } else {
+        Audience::Group
     }
 }
 
@@ -219,5 +243,48 @@ mod tests {
             Channel::App
         );
         assert_eq!(Channel::App.as_token(), "app");
+    }
+
+    #[test]
+    fn persona_audience_uses_audience_kind_instead_of_disclosure_only() {
+        let private_workspace =
+            AudienceContext::new(AudienceKind::Private, DisclosurePolicy::Workspace);
+        assert_eq!(
+            persona_audience(
+                Some(&serde_json::json!({ "audience": private_workspace })),
+                DisclosurePolicy::Workspace,
+            ),
+            Audience::Private
+        );
+
+        let group_workspace =
+            AudienceContext::new(AudienceKind::Group, DisclosurePolicy::Workspace);
+        assert_eq!(
+            persona_audience(
+                Some(&serde_json::json!({ "audience": group_workspace })),
+                DisclosurePolicy::Workspace,
+            ),
+            Audience::Group
+        );
+
+        assert_eq!(
+            persona_audience(
+                Some(&serde_json::json!({ "audience": "invalid" })),
+                DisclosurePolicy::PrivateOnly,
+            ),
+            Audience::Group
+        );
+        assert_eq!(
+            persona_audience(Some(&serde_json::json!({})), DisclosurePolicy::PrivateOnly),
+            Audience::Group
+        );
+        assert_eq!(
+            persona_audience(None, DisclosurePolicy::PrivateOnly),
+            Audience::Private
+        );
+        assert_eq!(
+            persona_audience(None, DisclosurePolicy::Workspace),
+            Audience::Group
+        );
     }
 }

@@ -127,7 +127,6 @@ mod tests {
             traits: vec!["严谨".to_owned(), "干练".to_owned()],
             voice: Voice::new(60, 50, HumorLevel::Subtle, Verbosity::Concise),
             rules: Vec::new(),
-            notes: None,
         }
     }
 

@@ -9,7 +9,7 @@ use crate::{
         scene_frame::{Audience, PersonaDomain, PersonaMode},
         voice::{HumorLevel, Verbosity, Voice, VoicePatch},
     },
-    infrastructure::StyleEntry,
+    infrastructure::{PublishedStyle, StyleEntry},
 };
 
 fn core() -> PersonaCore {
@@ -36,7 +36,6 @@ fn core() -> PersonaCore {
                 ..VoicePatch::default()
             },
         }],
-        notes: Some("输出习惯：结论先行。".to_owned()),
     }
 }
 
@@ -48,10 +47,15 @@ fn style_entry(index: usize, text: &str) -> StyleEntry {
     }
 }
 
+fn published(revision: u64, entries: Vec<StyleEntry>) -> PublishedStyle {
+    PublishedStyle { revision, entries }
+}
+
 #[test]
 fn stable_render_is_byte_stable_across_calls() {
-    let first = render_stable(&core(), &[style_entry(0, "少用寒暄")]);
-    let second = render_stable(&core(), &[style_entry(0, "少用寒暄")]);
+    let style = published(1, vec![style_entry(0, "少用寒暄")]);
+    let first = render_stable(&core(), &style);
+    let second = render_stable(&core(), &style);
 
     assert_eq!(first, second);
     assert!(first.starts_with("[IDENTITY] name=Yino address=你 role=个人专属助理"));
@@ -59,7 +63,7 @@ fn stable_render_is_byte_stable_across_calls() {
 
 #[test]
 fn stable_render_keeps_fixed_section_order() {
-    let text = render_stable(&core(), &[style_entry(0, "少用寒暄")]);
+    let text = render_stable(&core(), &published(1, vec![style_entry(0, "少用寒暄")]));
     let positions: Vec<usize> = [
         "[IDENTITY]",
         "[BACKSTORY]",
@@ -68,7 +72,6 @@ fn stable_render_keeps_fixed_section_order() {
         "[VOICE_BASELINE]",
         "[SCENE_RULES]",
         "[LEARNED_STYLE",
-        "[NOTES]",
     ]
     .iter()
     .map(|marker| {
@@ -83,10 +86,10 @@ fn stable_render_keeps_fixed_section_order() {
 #[test]
 fn invariants_never_disappear_when_budget_is_tight() {
     let mut core = core();
-    core.notes = Some("正文".repeat(3_000));
+    core.backstory = "来路".repeat(4_000);
     core.invariants = vec!["依据事实作答".to_owned()];
 
-    let text = render_stable(&core, &[style_entry(0, "少用寒暄")]);
+    let text = render_stable(&core, &published(1, vec![style_entry(0, "少用寒暄")]));
 
     assert!(text.len() <= STABLE_RENDER_MAX_BYTES);
     assert!(text.contains("[INVARIANTS]"));
@@ -99,7 +102,7 @@ fn learned_style_is_dropped_before_truncation() {
         .map(|index| style_entry(index, &"风格条目".repeat(40)))
         .collect::<Vec<_>>();
 
-    let text = render_stable(&core(), &styles);
+    let text = render_stable(&core(), &published(1, styles));
 
     assert!(text.len() <= STABLE_RENDER_MAX_BYTES);
     assert!(!text.contains("[LEARNED_STYLE"));
@@ -112,7 +115,6 @@ fn dynamic_render_stays_within_budget_and_carries_readings() {
         voice: Voice::new(45, 60, HumorLevel::Subtle, Verbosity::Concise),
         cause: "任务完成".to_owned(),
         guard: Some("上一轮过度寒暄".to_owned()),
-        allow_reunion_greeting: false,
     };
 
     let text = render_dynamic(&directive);
@@ -131,7 +133,6 @@ fn dynamic_render_omits_absent_optional_lines() {
         voice: Voice::new(40, 60, HumorLevel::Off, Verbosity::Concise),
         cause: "任务完成".to_owned(),
         guard: None,
-        allow_reunion_greeting: false,
     };
 
     let text = render_dynamic(&directive);
@@ -149,14 +150,12 @@ fn truncation_respects_char_boundaries() {
 }
 
 #[test]
-fn empty_notes_and_rules_are_not_rendered() {
+fn empty_rules_are_not_rendered() {
     let mut core = core();
-    core.notes = None;
     core.rules.clear();
 
-    let text = render_stable(&core, &[]);
+    let text = render_stable(&core, &PublishedStyle::default());
 
-    assert!(!text.contains("[NOTES]"));
     assert!(!text.contains("[SCENE_RULES]"));
     assert!(!text.contains("[LEARNED_STYLE"));
 }
@@ -182,7 +181,7 @@ fn rules_are_dropped_before_backstory_is_trimmed() {
         })
         .collect();
 
-    let text = render_stable(&core, &[]);
+    let text = render_stable(&core, &PublishedStyle::default());
 
     assert!(text.len() <= STABLE_RENDER_MAX_BYTES);
     assert!(!text.contains("[SCENE_RULES]"), "规则应先于来路被舍弃");
@@ -192,12 +191,12 @@ fn rules_are_dropped_before_backstory_is_trimmed() {
 
 #[test]
 fn soft_limit_flags_bloat_before_the_hard_cap() {
-    let lean = render_stable(&core(), &[]);
+    let lean = render_stable(&core(), &PublishedStyle::default());
     assert!(!exceeds_soft_limit(&lean));
 
     let mut bloated = core();
     bloated.backstory = "来路".repeat(2_500);
-    let text = render_stable(&bloated, &[]);
+    let text = render_stable(&bloated, &PublishedStyle::default());
 
     assert!(text.len() <= STABLE_RENDER_MAX_BYTES);
     assert!(exceeds_soft_limit(&text), "越过软门槛即应记 warning");
@@ -222,7 +221,7 @@ fn scene_rules_render_every_declared_condition_key() {
         },
     }];
 
-    let text = render_stable(&core, &[]);
+    let text = render_stable(&core, &PublishedStyle::default());
 
     // 五个条件键缺一都会让模型读不出规则何时生效，因此逐字断言整行。
     assert!(
@@ -247,9 +246,8 @@ fn oversized_invariants_are_never_truncated() {
     core.backstory = String::new();
     core.traits.clear();
     core.rules.clear();
-    core.notes = None;
 
-    let text = render_stable(&core, &[]);
+    let text = render_stable(&core, &PublishedStyle::default());
 
     assert!(text.contains("[INVARIANTS]"));
     assert!(
@@ -266,10 +264,9 @@ fn dynamic_readings_never_appear_in_stable_segment() {
         voice: Voice::new(50, 70, HumorLevel::Off, Verbosity::Minimal),
         cause: "连续第 2 次失败".to_owned(),
         guard: Some("上一轮过度寒暄".to_owned()),
-        allow_reunion_greeting: false,
     };
     let dynamic = render_dynamic(&directive);
-    let stable = render_stable(&core(), &[]);
+    let stable = render_stable(&core(), &PublishedStyle::default());
 
     // 规则里的 mode/verbosity 属于内核声明，允许出现在稳定段；只有本轮读数不得泄漏。
     for reading in [directive.cause.as_str(), "上一轮过度寒暄"] {
@@ -289,7 +286,6 @@ fn worst_case_dynamic_segment_stays_within_token_budget() {
         voice: Voice::new(20, 80, HumorLevel::Off, Verbosity::Detailed),
         cause: "连续第 9 次失败".repeat(8),
         guard: Some("上一轮过度寒暄并且结论后置".repeat(8)),
-        allow_reunion_greeting: false,
     };
 
     let text = render_dynamic(&directive);
@@ -303,4 +299,12 @@ fn worst_case_dynamic_segment_stays_within_token_budget() {
     // 中文按一字一 token 保守折算，300 token 对应 300 字。
     assert!(chars <= 300, "动态段超 token 预算：{chars} 字");
     println!("dynamic_bytes={bytes} dynamic_chars={chars}");
+}
+
+#[test]
+fn learned_style_uses_publication_revision_instead_of_entry_count() {
+    let text = render_stable(&core(), &published(5, vec![style_entry(0, "少用寒暄")]));
+
+    assert!(text.contains("[LEARNED_STYLE revision=5]"));
+    assert!(!text.contains("[LEARNED_STYLE revision=1]"));
 }

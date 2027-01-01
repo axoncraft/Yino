@@ -79,8 +79,6 @@ pub struct PersonaDirective {
     pub humor: HumorLevel,
     /// 朗读详略。
     pub verbosity: Verbosity,
-    /// 是否允许一句久别致意。
-    pub allow_reunion_greeting: bool,
     /// 本轮变化原因，用于诊断，不上屏。
     pub cause: String,
     /// 待纠偏提示，群聊场景已脱敏。
@@ -114,7 +112,6 @@ impl PersonaSnapshot {
                 formality: 60,
                 humor: HumorLevel::Subtle,
                 verbosity: Verbosity::Concise,
-                allow_reunion_greeting: false,
                 cause: "人格快照不可用".to_owned(),
                 guard: None,
             },
@@ -142,7 +139,6 @@ mod tests {
         assert_eq!(snapshot.directive.mode, PersonaMode::Casual);
         assert_eq!(snapshot.directive.verbosity, Verbosity::Concise);
         assert_eq!(snapshot.directive.humor, HumorLevel::Subtle);
-        assert!(!snapshot.directive.allow_reunion_greeting);
         assert!(!snapshot.is_group());
         assert_eq!(snapshot.state.user_affect, UserAffect::Unknown);
     }

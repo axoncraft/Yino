@@ -350,3 +350,66 @@ fn read_only_open_never_creates_the_library() {
     let after = std::fs::metadata(&path).expect("库存在").len();
     assert_eq!(before, after, "只读路径不得改变库体积");
 }
+
+#[test]
+fn same_millisecond_distinct_styles_do_not_collide_and_order_deterministically() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut store = open_temp(&dir);
+
+    assert!(
+        store
+            .add_pending_style("owner-a", "少用寒暄", "evidence://1", 1_000)
+            .unwrap()
+    );
+    assert!(
+        store
+            .add_pending_style("owner-a", "结论先行", "evidence://2", 1_000)
+            .unwrap()
+    );
+    assert_eq!(
+        store.publish_style_if_due("owner-a", 2_000).unwrap(),
+        Some(1)
+    );
+
+    let first = store.published_style("owner-a").unwrap();
+    let second = store.published_style("owner-a").unwrap();
+    assert_eq!(first.revision, 1);
+    assert_eq!(first.entries.len(), 2);
+    assert_eq!(first.entries, second.entries, "同毫秒条目排序必须确定");
+    assert!(first.entries[0].style_id > first.entries[1].style_id);
+}
+
+#[test]
+fn published_style_orders_by_published_at_then_style_id_desc() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut store = open_temp(&dir);
+
+    assert!(
+        store
+            .add_pending_style("owner-a", "创建较晚但先发布", "e://1", 1_500)
+            .unwrap()
+    );
+    assert_eq!(
+        store.publish_style_if_due("owner-a", 2_000).unwrap(),
+        Some(1)
+    );
+    assert!(
+        store
+            .add_pending_style("owner-a", "创建较早但后发布", "e://2", 500)
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .publish_style_if_due(
+                "owner-a",
+                2_000 + crate::constants::STYLE_PUBLISH_INTERVAL_MS
+            )
+            .unwrap(),
+        Some(2)
+    );
+
+    let published = store.published_style("owner-a").unwrap();
+    assert_eq!(published.revision, 2);
+    assert_eq!(published.entries[0].text, "创建较早但后发布");
+    assert_eq!(published.entries[1].text, "创建较晚但先发布");
+}

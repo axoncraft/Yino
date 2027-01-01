@@ -114,9 +114,10 @@ fn cached_read_connection_sees_state_and_published_style_written_after_first_loa
     let mut store = PersonaStore::open(&store_path).expect("建库");
     let owner = "owner_123e4567-e89b-12d3-a456-426614174000";
 
-    let (before, styles_before, _) = load_state_and_style(root.path(), Channel::Cli).unwrap();
+    let (before, style_before, _) = load_state_and_style(root.path(), Channel::Cli).unwrap();
     assert_eq!(before.revision, 0);
-    assert!(styles_before.is_empty());
+    assert_eq!(style_before.revision, 0);
+    assert!(style_before.entries.is_empty());
 
     store
         .settle(
@@ -140,10 +141,11 @@ fn cached_read_connection_sees_state_and_published_style_written_after_first_loa
         .expect("写入待发布风格");
     store.publish_style_if_due(owner, 1_001).expect("发布风格");
 
-    let (after, styles_after, _) = load_state_and_style(root.path(), Channel::Cli).unwrap();
+    let (after, style_after, _) = load_state_and_style(root.path(), Channel::Cli).unwrap();
     assert_eq!(after.revision, 1, "写入后下一轮装配必须看到新状态");
+    assert_eq!(style_after.revision, 1, "必须透传真实发布版本号");
     assert_eq!(
-        styles_after.len(),
+        style_after.entries.len(),
         1,
         "已发布习得风格必须出现在稳定段读取中"
     );
@@ -151,13 +153,41 @@ fn cached_read_connection_sees_state_and_published_style_written_after_first_loa
     let loaded =
         load_persona_context_from_root(root.path(), scene(), Instant::now(), UNBOUNDED_BUDGET_MS)
             .expect("装配应成功");
+    let content = loaded.stable.expect("应有稳定段").content;
+    assert!(content.contains("[LEARNED_STYLE revision=1]"));
+    assert!(content.contains("少用寒暄，结论先行"));
+
+    let retired_id = style_after.entries[0].style_id.clone();
+    assert!(store.retire_style(owner, &retired_id).unwrap());
     assert!(
-        loaded
-            .stable
-            .expect("应有稳定段")
-            .content
-            .contains("少用寒暄，结论先行")
+        store
+            .add_pending_style(
+                owner,
+                "列表每条保持简短",
+                "user:turn-2",
+                2_000 + yino_persona::constants::STYLE_PUBLISH_INTERVAL_MS,
+            )
+            .unwrap()
     );
+    assert_eq!(
+        store
+            .publish_style_if_due(
+                owner,
+                2_001 + yino_persona::constants::STYLE_PUBLISH_INTERVAL_MS,
+            )
+            .unwrap(),
+        Some(2)
+    );
+
+    let republished =
+        load_persona_context_from_root(root.path(), scene(), Instant::now(), UNBOUNDED_BUDGET_MS)
+            .expect("重新发布后装配应成功");
+    let content = republished.stable.expect("应有稳定段").content;
+    assert!(
+        content.contains("[LEARNED_STYLE revision=2]"),
+        "条目数仍为 1 时版本号必须反映真实发布版本 2：{content}"
+    );
+    assert!(content.contains("列表每条保持简短"));
 }
 
 #[test]
