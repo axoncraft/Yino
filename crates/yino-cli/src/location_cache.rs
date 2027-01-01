@@ -27,6 +27,28 @@ const LOCATION_CACHE_FILE: &str = "location-cache.json";
 pub(crate) const DAEMON_HARD_FAILURE_BACKOFF_MS: u64 = 30 * 60 * 1_000;
 /// 软失败（定位超时、逆地理编码网络错误）退避窗口：5 分钟。
 pub(crate) const DAEMON_SOFT_FAILURE_BACKOFF_MS: u64 = 5 * 60 * 1_000;
+/// 连续软失败退避：5 → 10 → 20 → 30 分钟，封顶与硬失败窗口一致。
+pub(crate) fn soft_failure_backoff_ms(streak: u32) -> u64 {
+    let doublings = streak.saturating_sub(1).min(3);
+    DAEMON_SOFT_FAILURE_BACKOFF_MS
+        .saturating_mul(1u64 << doublings)
+        .min(DAEMON_HARD_FAILURE_BACKOFF_MS)
+}
+
+/// 失败类型：硬失败固定 30 分钟退避；软失败按连续次数指数退避。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DaemonFailureKind {
+    Soft,
+    Hard,
+}
+
+/// 记录一次失败后的结果，供调用方决定日志级别与退避时长。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DaemonFailureOutcome {
+    pub(crate) streak: u32,
+    pub(crate) backoff_ms: u64,
+    pub(crate) first_in_streak: bool,
+}
 /// 原生定位权限/服务可用性探测缓存有效期：5 分钟。
 const CAPABILITY_PROBE_TTL_MS: u64 = 5 * 60 * 1_000;
 
@@ -103,6 +125,7 @@ struct LocationRuntimeState {
     daemon_l1: Option<DaemonLocationCache>,
     last_daemon_note: Option<String>,
     daemon_failure_until_ms: Option<u64>,
+    daemon_failure_streak: u32,
     capability_cache: Option<(NativeCapabilityStatus, u64)>,
 }
 
@@ -202,6 +225,7 @@ fn lock_state(runtime_root: &Path) -> std::sync::MutexGuard<'_, LocationRuntimeS
         guard.daemon_l1 = None;
         guard.last_daemon_note = None;
         guard.daemon_failure_until_ms = None;
+        guard.daemon_failure_streak = 0;
         guard.capability_cache = None;
     }
     guard
@@ -389,12 +413,39 @@ pub(crate) fn is_daemon_in_failure_backoff(runtime_root: &Path, now_ms: u64) -> 
 pub(crate) fn record_daemon_failure(
     runtime_root: &Path,
     note: String,
-    backoff_ms: u64,
+    kind: DaemonFailureKind,
     now_ms: u64,
-) {
+) -> DaemonFailureOutcome {
     let mut guard = lock_state(runtime_root);
+    let streak = guard.daemon_failure_streak.saturating_add(1);
+    guard.daemon_failure_streak = streak;
+    let backoff_ms = match kind {
+        DaemonFailureKind::Hard => DAEMON_HARD_FAILURE_BACKOFF_MS,
+        DaemonFailureKind::Soft => soft_failure_backoff_ms(streak),
+    };
     guard.last_daemon_note = Some(note);
     guard.daemon_failure_until_ms = Some(now_ms.saturating_add(backoff_ms));
+    DaemonFailureOutcome {
+        streak,
+        backoff_ms,
+        first_in_streak: streak == 1,
+    }
+}
+
+/// 成功采集后清空退避与连续失败计数，并返回此前的连续失败次数。
+fn clear_daemon_failure_on_success(guard: &mut LocationRuntimeState) -> u32 {
+    let streak = guard.daemon_failure_streak;
+    guard.last_daemon_note = None;
+    guard.daemon_failure_until_ms = None;
+    guard.daemon_failure_streak = 0;
+    streak
+}
+
+/// 连续失败后恢复成功时留一条恢复日志，避免故障静默消失。
+fn log_daemon_recovery(streak: u32) {
+    if streak > 0 {
+        yino_logger::info(&format!("网关位置采集已恢复：连续失败 {streak} 次后成功"));
+    }
 }
 
 pub(crate) fn reuse_daemon_l1_by_distance(
@@ -419,18 +470,22 @@ pub(crate) fn reuse_daemon_l1_by_distance(
             None
         }
     });
-    if address.is_some() {
-        guard.last_daemon_note = None;
-        guard.daemon_failure_until_ms = None;
-    }
+    let recovered_streak = if address.is_some() {
+        clear_daemon_failure_on_success(&mut guard)
+    } else {
+        0
+    };
+    drop(guard);
+    log_daemon_recovery(recovered_streak);
     address
 }
 
 pub(crate) fn store_daemon_l1(runtime_root: &Path, cache: DaemonLocationCache) {
     let mut guard = lock_state(runtime_root);
     guard.daemon_l1 = Some(cache);
-    guard.last_daemon_note = None;
-    guard.daemon_failure_until_ms = None;
+    let recovered_streak = clear_daemon_failure_on_success(&mut guard);
+    drop(guard);
+    log_daemon_recovery(recovered_streak);
 }
 
 pub(crate) fn probe_native_capability_cached(
@@ -478,6 +533,7 @@ pub(crate) fn invalidate_daemon_backoff_and_capability() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.daemon_failure_until_ms = None;
     guard.last_daemon_note = None;
+    guard.daemon_failure_streak = 0;
     guard.capability_cache = None;
     drop(guard);
     let mut env_guard = env_fingerprint_lock()

@@ -128,6 +128,69 @@ fn invalid_utf8_output_is_rejected() {
 }
 
 #[test]
+fn success_ignores_invalid_utf8_stderr() {
+    #[cfg(windows)]
+    let script = r#"$out = [System.Text.Encoding]::UTF8.GetBytes('成功输出'); $stdout = [Console]::OpenStandardOutput(); $stdout.Write($out, 0, $out.Length); $stdout.Flush(); $bad = [byte[]]@(214, 208); $stderr = [Console]::OpenStandardError(); $stderr.Write($bad, 0, $bad.Length); $stderr.Flush()"#;
+    #[cfg(not(windows))]
+    let script = r#"printf '成功输出'; printf '\326\320' >&2"#;
+
+    let output =
+        execute_script_with_limits(script, None, test_limits(Duration::from_secs(30), 4096))
+            .expect("stderr 编码异常不得吞掉成功结果");
+    assert_eq!(output, "成功输出");
+}
+
+#[test]
+fn non_zero_exit_decodes_gbk_stderr() {
+    // GBK: 中文 = D6 D0 CE C4
+    #[cfg(windows)]
+    let script = r#"$bytes = [byte[]]@(214, 208, 206, 196); $stderr = [Console]::OpenStandardError(); $stderr.Write($bytes, 0, $bytes.Length); $stderr.Flush(); exit 5"#;
+    #[cfg(not(windows))]
+    let script = r#"printf '\326\320\316\304' >&2; exit 5"#;
+
+    let error =
+        execute_script_with_limits(script, None, test_limits(Duration::from_secs(30), 4096))
+            .expect_err("非零退出必须失败");
+    assert!(error.contains('5'), "错误必须携带退出码：{error}");
+    assert!(error.contains("中文"), "失败诊断必须解码 GBK 字节：{error}");
+}
+
+#[test]
+fn non_zero_exit_decodes_utf16le_stderr_with_bom() {
+    // UTF-16LE BOM + 中文（2D 4E 87 65）
+    #[cfg(windows)]
+    let script = r#"$bytes = [byte[]]@(255, 254, 45, 78, 135, 101); $stderr = [Console]::OpenStandardError(); $stderr.Write($bytes, 0, $bytes.Length); $stderr.Flush(); exit 6"#;
+    #[cfg(not(windows))]
+    let script = r#"printf '\377\376\055\116\207\145' >&2; exit 6"#;
+
+    let error =
+        execute_script_with_limits(script, None, test_limits(Duration::from_secs(30), 4096))
+            .expect_err("非零退出必须失败");
+    assert!(error.contains('6'), "错误必须携带退出码：{error}");
+    assert!(
+        error.contains("中文"),
+        "UTF-16 BOM 输出必须正确解码：{error}"
+    );
+}
+
+#[test]
+fn decode_output_text_handles_encodings_and_lossy_fallback() {
+    assert_eq!(decode_output_text("你好".as_bytes(), false), "你好");
+    assert_eq!(decode_output_text(&[0xD6, 0xD0, 0xCE, 0xC4], false), "中文");
+    assert_eq!(
+        decode_output_text(&[0xFF, 0xFE, 0x2D, 0x4E, 0x87, 0x65], false),
+        "中文"
+    );
+    // UTF-16LE 零字节特征（"ok" = 6F 00 6B 00）
+    assert_eq!(decode_output_text(&[0x6F, 0x00, 0x6B, 0x00], false), "ok");
+    let fallback = decode_output_text(&[0xFF, 0x01, 0x02, 0x03], false);
+    assert!(
+        fallback.contains('\u{FFFD}'),
+        "无法识别的字节必须有损回退：{fallback:?}"
+    );
+}
+
+#[test]
 fn timeout_reclaims_entire_process_tree() {
     let dir = tempfile::tempdir().expect("临时目录应可创建");
     let pid_path = dir.path().join("child.pid");

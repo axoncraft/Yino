@@ -61,11 +61,11 @@ fn run_cron_loop(
                 "Daemon 持久 Cron tick 失败，将在下一轮重试: {error}"
             )),
         }
-        // 在途巡检：超过整体等待上限仍未收口的任务每例只警一次。
+        // 在途巡检：超过对应任务类型告警阈值仍未收口的任务每例只警一次。
         // 这是「无终态」形态的兜底信号：卡死时必须能从日志看出卡在哪个 job、挂了多久。
-        for (job_id, elapsed_seconds) in pool.stalled_runs() {
+        for (job_id, elapsed_seconds, stall_seconds) in pool.stalled_runs() {
             yino_logger::warning(&format!(
-                "Cron 任务在途超时未收口: job={job_id} 已运行 {elapsed_seconds}s（超过整体等待上限）"
+                "Cron 任务在途超时未收口: job={job_id} 已运行 {elapsed_seconds}s（超过任务类型告警阈值 {stall_seconds}s）"
             ));
         }
         thread::sleep(Duration::from_millis(CRON_TICK_INTERVAL_MS));

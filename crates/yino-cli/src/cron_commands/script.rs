@@ -17,7 +17,9 @@
 //! - Unix：通过 `sh -c` 执行，子进程被放入独立进程组；回收复用
 //!   [`yino_process::configure_managed_process_group`] 与进程组信号（先 TERM 后 KILL）。
 //!
-//! 输出一律按严格 UTF-8 解码；无效 UTF-8 是错误，不做有损替换。
+//! 输出解码契约：成功路径的 stdout 严格按 UTF-8 校验；失败诊断与超时摘录按
+//! UTF-8 → UTF-16（BOM 或零字节分布）→ GB18030 → 有损替换的顺序解码，保证原生子进程
+//! 直写的本地编码字节不会吞掉退出码与真实错误。
 
 use std::{
     io::{self, ErrorKind, Read},
@@ -29,7 +31,7 @@ use std::{
 };
 
 /// 默认脚本墙钟上限：30 分钟。
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// 单条流默认保留上限：64 KiB。
 const DEFAULT_STREAM_LIMIT: usize = 64 * 1024;
 /// 父壳退出后等待管道关闭的宽限期。
@@ -174,6 +176,17 @@ impl StreamBuffer {
             Ok(offset.to_owned())
         }
     }
+
+    /// 宽容解码：失败诊断与超时摘录用它，UTF-8 失败时按 UTF-16、GB18030、有损替换兜底。
+    fn render_text_lenient(&self) -> String {
+        let text = decode_output_text(&self.bytes, self.truncated);
+        if self.truncated {
+            let limit = self.limit;
+            format!("{text}\n[输出已截断：超过 {limit} 字节上限]")
+        } else {
+            text
+        }
+    }
 }
 
 /// 裁掉截断留下的 UTF-8 不完整尾序列；真实非法字节保持原样交给解码报错。
@@ -185,9 +198,99 @@ fn trim_incomplete_utf8(bytes: &[u8]) -> &[u8] {
     }
 }
 
-/// 从已排空的缓冲区里取一段尾部摘录；非法 UTF-8 或空输出时返回 `None`。
+/// 宽容解码脚本输出：Windows 原生子进程不受 PowerShell 输出编码设置约束，可能直写
+/// UTF-16（带 BOM 或 ASCII 零字节特征）或 GB18030 字节。
+fn decode_output_text(bytes: &[u8], truncated: bool) -> String {
+    // UTF-16 必须先于 UTF-8 判断：ASCII 范围的 UTF-16LE 字节（如 "ok" = 6F 00 6B 00）
+    // 本身就是合法 UTF-8，先走 UTF-8 会把零字节当成正文原样返回。
+    if let Some((little_endian, payload)) = split_utf16(bytes) {
+        return decode_utf16(payload, little_endian, truncated);
+    }
+    let bytes = if truncated {
+        trim_incomplete_utf8(bytes)
+    } else {
+        bytes
+    };
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    let (decoded, had_errors) = encoding_rs::GB18030.decode_without_bom_handling(bytes);
+    if !had_errors {
+        return decoded.into_owned();
+    }
+    // 截断可能只切开了最后一两个 GB18030 字节；只有尾部替换符时仍按 GB18030 收下。
+    let mut text = decoded.into_owned();
+    if truncated && text.ends_with('\u{FFFD}') {
+        text.pop();
+        if !text.contains('\u{FFFD}') {
+            return text;
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// 识别 UTF-16：优先 BOM；无 BOM 时看 ASCII 字符留下的零字节分布。
+fn split_utf16(bytes: &[u8]) -> Option<(bool, &[u8])> {
+    if let Some(payload) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return Some((true, payload));
+    }
+    if let Some(payload) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return Some((false, payload));
+    }
+    if bytes.len() < 4 {
+        return None;
+    }
+    let pairs = bytes.len() / 2;
+    let even_zeros = bytes.iter().step_by(2).filter(|byte| **byte == 0).count();
+    let odd_zeros = bytes
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .filter(|byte| **byte == 0)
+        .count();
+    let threshold = (pairs / 4).max(1);
+    if odd_zeros >= threshold && odd_zeros > even_zeros {
+        Some((true, bytes))
+    } else if even_zeros >= threshold && even_zeros > odd_zeros {
+        Some((false, bytes))
+    } else {
+        None
+    }
+}
+
+/// 按指定端序解码 UTF-16；截断切开的孤立尾码元直接裁掉，非截断的孤立字节按替换符保留。
+fn decode_utf16(bytes: &[u8], little_endian: bool, truncated: bool) -> String {
+    let trailing_odd = bytes.len() % 2 == 1;
+    let end = bytes.len() - usize::from(trailing_odd);
+    let mut units: Vec<u16> = bytes[..end]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            if little_endian {
+                u16::from_le_bytes(*pair)
+            } else {
+                u16::from_be_bytes(*pair)
+            }
+        })
+        .collect();
+    if truncated
+        && units
+            .last()
+            .is_some_and(|unit| (0xD800..=0xDBFF).contains(unit))
+    {
+        units.pop();
+    }
+    let mut text = String::from_utf16_lossy(&units);
+    if trailing_odd && !truncated {
+        text.push('\u{FFFD}');
+    }
+    text
+}
+
+/// 从已排空的缓冲区里取一段尾部摘录；空输出时返回 `None`。
 fn output_excerpt(buffer: &StreamBuffer) -> Option<String> {
-    let text = buffer.render_text().ok()?;
+    let text = buffer.render_text_lenient();
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
@@ -332,15 +435,24 @@ fn execute_script_with_limits(
         return Err(format!("读取脚本标准错误失败：{message}"));
     }
 
-    let stdout_text = stdout_buffer.render_text()?;
-    let stderr_text = stderr_buffer.render_text()?;
-
     let Some(status) = exit_status else {
         return Err("脚本进程状态不可用".to_owned());
     };
     if status.success() {
+        let stdout_text = stdout_buffer.render_text()?;
+        if let Err(error) = stderr_buffer.render_text() {
+            // 成功结果以 stdout 为准；stderr 的编码异常只留痕，不得吞掉正常输出。
+            yino_logger::debug(&format!(
+                "脚本执行成功，标准错误不是有效 UTF-8（已忽略）：{error}"
+            ));
+        }
         return Ok(stdout_text);
     }
+
+    let stderr_text = stderr_buffer.render_text_lenient();
+    let stdout_text = stdout_buffer
+        .render_text()
+        .unwrap_or_else(|_| stdout_buffer.render_text_lenient());
 
     let detail = if !stderr_text.trim().is_empty() {
         stderr_text

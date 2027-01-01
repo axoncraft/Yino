@@ -159,3 +159,34 @@ fn cached_read_connection_sees_state_and_published_style_written_after_first_loa
             .contains("少用寒暄，结论先行")
     );
 }
+
+#[test]
+fn warm_persona_cache_prepares_connection_and_snapshot() {
+    let root = yino_test_support::test_temp_dir();
+    let store_path_for_cleanup = persona_store_path(root.path());
+    let _cache_guard = yino_test_support::DeferredCleanup::new(move || {
+        super::clear_persona_store_cache_for_path(&store_path_for_cleanup);
+    });
+    let identity = root.path().join("identity");
+    fs::create_dir_all(&identity).unwrap();
+    fs::write(
+        identity.join("owner.json"),
+        r#"{"schemaVersion":1,"ownerId":"owner_123e4567-e89b-12d3-a456-426614174000"}"#,
+    )
+    .unwrap();
+    let store_path = persona_store_path(root.path());
+    let _store = PersonaStore::open(&store_path).expect("建库");
+
+    warm_persona_cache(root.path());
+    let (_, _, segments) = load_state_and_style(root.path(), Channel::Cli).unwrap();
+    assert_eq!(segments.connect_us, 0, "预热后应命中池化连接，不再冷开");
+    assert_eq!(segments.state_us, 0, "预热后应命中状态快照");
+    assert_eq!(segments.style_us, 0, "预热后应命中风格快照");
+}
+
+#[test]
+fn warm_persona_cache_skips_absent_store_without_creating_it() {
+    let root = yino_test_support::test_temp_dir();
+    warm_persona_cache(root.path());
+    assert!(!persona_store_path(root.path()).exists(), "预热不得建库");
+}

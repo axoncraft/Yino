@@ -29,8 +29,10 @@ mod append_reuse;
 /// 随日志增长变成 O(文件大小)。
 const TAIL_SCAN_WINDOW_BYTES: u64 = 1 << 20;
 
-/// 单次追加的慢阈值：超过即按 WARNING 留一条分段记录，供事后归因。
+/// 持锁与抢锁的慢阈值：超过即按 WARNING 留一条分段记录，供事后归因。
 const SLOW_APPEND_MS: u128 = 100;
+/// 锁外落盘屏障的慢阈值：纯 fsync 延迟单独归到落盘偏慢，不再混进持锁告警。
+const SLOW_SYNC_MS: u128 = 300;
 
 /// 事件日志的追加写句柄。
 ///

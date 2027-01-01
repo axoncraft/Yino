@@ -292,11 +292,16 @@ fn commit_slice(
             context.now_ms,
         )?;
     }
+    let apply_ms = started.elapsed().as_millis();
+    let commit_started = std::time::Instant::now();
     transaction.commit().map_err(storage)?;
+    let commit_ms = commit_started.elapsed().as_millis();
     report_lock_hold(
         items,
         bytes,
         started.elapsed().as_millis(),
+        apply_ms,
+        commit_ms,
         advance_watermark,
     );
     Ok(())
@@ -363,11 +368,18 @@ fn apply_step(
 }
 
 /// 单事务持锁偏慢时留痕；单测另外把每次规模与耗时收走，用于证明上界。
-fn report_lock_hold(items: usize, bytes: usize, elapsed_ms: u128, watermark_advanced: bool) {
+fn report_lock_hold(
+    items: usize,
+    bytes: usize,
+    elapsed_ms: u128,
+    apply_ms: u128,
+    commit_ms: u128,
+    watermark_advanced: bool,
+) {
     if elapsed_ms >= SLOW_WRITE_TX_MS {
         yino_logger::warning(&format!(
             "投影写事务持锁偏慢（上界 {}ms）：项数={items} 载荷={bytes}B 耗时={elapsed_ms}ms \
-             水位推进={watermark_advanced}",
+             应用={apply_ms}ms 提交={commit_ms}ms 水位推进={watermark_advanced}",
             SLOW_WRITE_TX_MS
         ));
     }
