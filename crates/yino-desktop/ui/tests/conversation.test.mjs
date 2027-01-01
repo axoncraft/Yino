@@ -1218,3 +1218,55 @@ test('已经被模型接住的追加消息不再转投：同一句话不能跑�
         '认领但后面没有任何继续产出的，仍要按原样转投',
     );
 });
+
+test('最终工具回执带旧 running 状态也按已收口展示，流式分片保持运行中', () => {
+    const wireFrame = (kind, payload, eventId) => ({
+        kind: 'frame',
+        subscribeId: 'interaction:interaction-cleanup',
+        eventType: 'wire_event',
+        payloadJson: JSON.stringify({
+            schemaVersion: '1',
+            eventId,
+            correlationId: 'tool',
+            session: { sessionId: 'session-1' },
+            sequence: 1,
+            recordedAtMs: 2_000,
+            kind: { type: kind, payload },
+        }),
+        cursor: null,
+        replay: true,
+    });
+    let state = conversationReducer(INITIAL_CONVERSATION, { type: 'open-turn', turnId: 'interaction-cleanup', nowMs: 0 });
+    state = conversationReducer(state, {
+        type: 'frames',
+        nowMs: 3_000,
+        frames: [
+            wireFrame('toolCall', {
+                partId: 't-settled', toolName: 'builtin.shell_command', toolKind: 'shell',
+                summary: 'ls', argumentsSummary: '{}',
+            }, 'call-1'),
+            wireFrame('toolResult', {
+                partId: 't-settled', toolCallId: '1', toolName: 'builtin.shell_command', toolKind: 'shell',
+                status: 'running', summary: 'shell command=ls',
+                metadata: { status: 'running', sessionId: 'sess-1' },
+            }, 'result-1'),
+            wireFrame('toolCall', {
+                partId: 't-live', toolName: 'builtin.shell_command', toolKind: 'shell',
+                summary: 'sleep', argumentsSummary: '{}',
+            }, 'call-2'),
+            wireFrame('toolResult', {
+                partId: 't-live', toolCallId: '2', toolName: 'builtin.shell_command', toolKind: 'shell',
+                status: 'running', summary: '仍在上报', stream: 'stdout', sequence: 1,
+            }, 'chunk-1'),
+        ],
+    });
+    const cells = state.turns[0].cells;
+    assert.equal(
+        cells.find((cell) => cell.id === 't-settled').status, 'completed',
+        '最终回执到达即收口：旧记录把 shell 会话的 running 写进回执，也不能一直转圈',
+    );
+    assert.equal(
+        cells.find((cell) => cell.id === 't-live').status, 'running',
+        '带 stream 的输出分片仍属于进行中的工具调用',
+    );
+});

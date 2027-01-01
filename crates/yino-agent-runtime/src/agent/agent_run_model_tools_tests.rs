@@ -659,7 +659,7 @@ fn search_receipt(status: SearchToolExecutionStatus) -> SearchToolExecutionRecei
     }
 }
 
-fn shell_receipt(status: ShellCommandExecutionStatus) -> ShellCommandExecutionReceipt {
+pub(super) fn shell_receipt(status: ShellCommandExecutionStatus) -> ShellCommandExecutionReceipt {
     ShellCommandExecutionReceipt {
         status,
         session_id: None,

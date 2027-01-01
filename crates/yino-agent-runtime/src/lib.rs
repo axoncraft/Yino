@@ -90,6 +90,9 @@ mod agent_run_hashline_receipt;
 #[path = "agent/agent_run_model_tools.rs"]
 mod agent_run_model_tools;
 #[cfg(test)]
+#[path = "agent/agent_run_model_tools_settled_tests.rs"]
+mod agent_run_model_tools_settled_tests;
+#[cfg(test)]
 #[path = "agent/agent_run_model_tools_tests.rs"]
 mod agent_run_model_tools_tests;
 #[path = "agent/agent_run_read_file_receipt.rs"]

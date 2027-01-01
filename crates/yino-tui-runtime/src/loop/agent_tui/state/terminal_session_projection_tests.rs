@@ -114,6 +114,43 @@ fn wait_poll_without_initial_session_mapping_reuses_latest_shell_cell() {
 }
 
 #[test]
+fn shell_background_receipt_settles_row_but_keeps_terminal_session_binding() {
+    let mut state = test_state();
+    state.start_runtime_submit(&test_submission("执行测试"));
+    state.apply_runtime_event(tool_started_event(shell_start()));
+    state.apply_runtime_event(tool_completed_event(shell_running()));
+
+    let cell = state
+        .cells
+        .transcript
+        .iter()
+        .find_map(|record| match record.data.as_ref() {
+            Some(RenderCellData::Exec(cell)) => Some(cell),
+            _ => None,
+        })
+        .expect("shell 后台回执应生成 exec cell");
+    assert_eq!(cell.id, TERMINAL_PART_ID);
+    assert_eq!(
+        cell.status,
+        crate::surface::cell_event_data::AgentRenderExecStatus::Completed,
+        "shell 转后台后这次工具调用已拿到回执，界面行不能继续转圈"
+    );
+
+    apply_wait_poll(
+        &mut state,
+        "tool-part:wait-active",
+        "call-wait-active",
+        "still running",
+        "running",
+    );
+    assert_eq!(
+        cell_count(&state, RenderCellKind::EXEC),
+        1,
+        "会话仍在后台时，后续等待轮询必须继续并入同一 terminal cell"
+    );
+}
+
+#[test]
 fn wait_output_without_initial_session_mapping_reuses_shell_cell() {
     let mut state = test_state();
     state.start_runtime_submit(&test_submission("执行测试"));

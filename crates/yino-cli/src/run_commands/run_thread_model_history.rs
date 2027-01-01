@@ -634,7 +634,7 @@ fn project_tool_batch(turn: &Turn, batch: &ToolBatch) -> Vec<AgentModelMessage> 
         settled_receipts.push(AgentRunToolResultReceipt {
             provider_call_id: call.id.clone(),
             tool_name: call.name.clone(),
-            status: history_status_name(receipt.status),
+            status: settled_receipt_status_name(receipt.status),
             summary: receipt.summary.clone(),
             metadata: receipt.metadata.clone(),
             output_ref: receipt.output_ref.clone(),
@@ -668,6 +668,15 @@ fn history_status_name(status: ThreadHistoryStatus) -> String {
         ThreadHistoryStatus::Rejected => "rejected",
     }
     .to_owned()
+}
+
+/// 工具结果条目一旦落盘就代表调用已结束；旧记录把 shell 会话的后台运行态写成
+/// `in_progress`，面向模型的历史同样按已收口描述。
+fn settled_receipt_status_name(status: ThreadHistoryStatus) -> String {
+    match status {
+        ThreadHistoryStatus::InProgress => "completed".to_owned(),
+        other => history_status_name(other),
+    }
 }
 
 #[cfg(test)]

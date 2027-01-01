@@ -1,4 +1,4 @@
-import { everydayFriendlyToolAction, isEverydayHousekeepingTool } from './everydayProcess';
+import { everydayToolAction, isEverydayHousekeepingTool } from './everydayProcess';
 import { lastRunningTurnIndex, workingStatusPrimary } from './transcript/derive';
 import type { TurnState } from './transcript/state';
 import type { PresentationMode } from '../types';
@@ -279,12 +279,12 @@ export function deriveTurnProgress(params: {
         stageKind = 'tool';
         stage = '正在处理';
         toolLabel = cleanSnippet(
-          everydayFriendlyToolAction(
+          everydayToolAction(
             activeTool.toolKind,
             activeTool.toolName,
             activeTool.intent,
             activeTool.arguments,
-          ),
+          ).label,
           24,
           false,
         );

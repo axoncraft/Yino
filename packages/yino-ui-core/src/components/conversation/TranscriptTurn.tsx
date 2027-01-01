@@ -279,6 +279,7 @@ export const TurnBlock = React.memo<TurnBlockProps>(
                 turnSettledOk={turnSettledOk}
                 flat={hasExpandedFoldedHeader}
                 live={live && position === lastProcessGroupIndex}
+                latestTurn={live}
               />
             ) : (
             <div

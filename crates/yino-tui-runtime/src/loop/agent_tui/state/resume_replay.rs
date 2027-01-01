@@ -380,6 +380,13 @@ fn render_tool_result(result: WireToolResult) -> RenderCellRecord {
         .as_deref()
         .map(AgentTuiToolKind::from_code)
         .unwrap_or_else(|| AgentTuiToolKind::from_tool_name(&tool_name));
+    // 回放的是最终回执；旧记录可能把 shell 会话的后台运行态写进 status，按已收口归一。
+    let settled_status = if result.stream.is_some() || result.progress_phase.is_some() {
+        result.status
+    } else {
+        super::runtime_wire_projection::settled_final_receipt_status(result.status)
+    };
+    let status = wire_tool_result_status_code(settled_status).to_owned();
     let output_preview = result.output_preview;
     let mut line = tool_result_line(&AgentTuiToolReceipt::with_id(
         result.part_id,
@@ -387,7 +394,7 @@ fn render_tool_result(result: WireToolResult) -> RenderCellRecord {
         tool_name,
         AgentTuiToolReceiptDetails {
             kind: semantic_kind,
-            status: wire_tool_result_status_code(result.status).to_owned(),
+            status,
             summary: result.summary,
             metadata: result.metadata,
             error_type: result.error_type,
@@ -685,3 +692,7 @@ mod tests {
         assert_eq!(cell.generation_tps_x10, Some(125));
     }
 }
+
+#[cfg(test)]
+#[path = "resume_replay_settled_tests.rs"]
+mod settled_tests;

@@ -147,19 +147,29 @@ pub fn agent_run_completed_tool_receipt(
 }
 
 /// Project a shell command execution receipt into the provider-visible tool receipt contract.
+///
+/// 状态分工与作业回执一致：`status` 描述**这次工具调用**，shell 会话状态保留在
+/// `metadata.status`。`ShellCommandExecutionStatus::Running` 只表示 shell 会话转入
+/// 后台继续运行，调用本身已经拿到回执并完成；若把它写成 `running`，记录与界面会
+/// 把这一行永远画成执行中。
 #[must_use]
 pub fn agent_run_shell_tool_receipt(
     tool_call: &ProviderToolCall,
     receipt: &ShellCommandExecutionReceipt,
 ) -> AgentRunToolReceiptProjection {
-    let status = shell_status_name(receipt.status);
+    let shell_status = shell_status_name(receipt.status);
     let summary = agent_run_shell_tool_receipt_summary(receipt);
     AgentRunToolReceiptProjection {
         provider_call_id: tool_call.id.clone(),
         tool_name: tool_call.name.clone(),
-        status: status.to_owned(),
+        status: shell_tool_call_status(receipt.status).to_owned(),
         summary: summary.clone(),
-        metadata: Some(shell_receipt_metadata(tool_call, receipt, status, &summary)),
+        metadata: Some(shell_receipt_metadata(
+            tool_call,
+            receipt,
+            shell_status,
+            &summary,
+        )),
         output_ref: None,
         error_type: shell_error_type(receipt.status).map(str::to_owned),
         remote_trigger_allowed: receipt.remote_trigger_allowed,
@@ -654,6 +664,17 @@ fn shell_status_name(status: ShellCommandExecutionStatus) -> &'static str {
     match status {
         ShellCommandExecutionStatus::Running => "running",
         ShellCommandExecutionStatus::Completed => "completed",
+        ShellCommandExecutionStatus::Failed => "failed",
+        ShellCommandExecutionStatus::Blocked => "blocked",
+    }
+}
+
+/// 工具调用自身的完成状态；shell 会话状态留给 `metadata.status`，两者不混用。
+fn shell_tool_call_status(status: ShellCommandExecutionStatus) -> &'static str {
+    match status {
+        ShellCommandExecutionStatus::Running | ShellCommandExecutionStatus::Completed => {
+            TOOL_CALL_STATUS_COMPLETED
+        }
         ShellCommandExecutionStatus::Failed => "failed",
         ShellCommandExecutionStatus::Blocked => "blocked",
     }

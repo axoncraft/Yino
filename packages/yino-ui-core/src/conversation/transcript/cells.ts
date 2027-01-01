@@ -8,6 +8,7 @@
 
 import { formatDecimalCount } from '../format';
 import { planStepKind } from '../planStatus';
+import { settledToolResultStatus } from './wireStatus';
 import type {
   WireAssistantMessage,
   WireContextRollover,
@@ -384,7 +385,7 @@ export function applyToolResult(
       command: stringField(metadata, 'argumentsPreview') ?? '',
       arguments: stringField(metadata, 'argumentsPreview') ?? '',
       intent: '',
-      status: result.status,
+      status: settledToolResultStatus(result),
       summary: result.summary,
       output,
       durationMs: result.durationMs ?? null,
@@ -406,7 +407,7 @@ export function applyToolResult(
     return {
       ...cell,
       toolKind: cell.toolKind.length > 0 ? cell.toolKind : (metadataKind ?? ''),
-      status: result.status,
+      status: settledToolResultStatus(result),
       summary: result.summary,
       output: output.length > 0 ? output : cell.output,
       durationMs: result.durationMs ?? cell.durationMs,

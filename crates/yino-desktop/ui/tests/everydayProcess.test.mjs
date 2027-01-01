@@ -7,6 +7,7 @@ import { ConversationHeader } from '../../../../packages/yino-ui-core/src/compon
 import { TranscriptCellView } from '../../../../packages/yino-ui-core/src/components/conversation/Transcript.tsx';
 import {
   everydayFriendlyFoldedSummary,
+  everydayToolAction,
   isEverydayHiddenCell,
   projectEverydayProcessGroup,
 } from '../../../../packages/yino-ui-core/src/conversation/everydayProcess.ts';
@@ -103,15 +104,187 @@ test('projectEverydayProcessGroup 聚合重复步骤、去路径、软化自愈�
   assert.equal(okProjection.stepCount, 4);
   assert.equal(okProjection.steps.length, 3);
   assert.equal(okProjection.steps[0].label, '检索了相关内容');
+  assert.equal(okProjection.steps[0].activeLabel, '正在检索相关内容');
   assert.equal(okProjection.steps[0].count, 2);
   assert.equal(okProjection.steps[1].label, '查阅了 report.md');
-  assert.equal(okProjection.steps[2].label, '确认APK构建完成与哈希');
+  assert.equal(okProjection.steps[2].label, '运行了命令');
+  assert.equal(okProjection.steps[2].detail, '确认APK构建完成与哈希');
   assert.equal(okProjection.steps[2].tone, 'muted');
-  assert.equal(okProjection.steps[2].note, '已自动重试');
+  assert.equal(okProjection.steps[2].note, '未成功');
+  assert.equal(okProjection.headline, '已完成：检索了 2 次内容 · 运行了 1 次命令');
 
   const failProjection = projectEverydayProcessGroup(cells, false);
   assert.equal(failProjection.steps[2].tone, 'danger');
   assert.equal(failProjection.steps[2].note, '未完成');
+});
+
+function everydayToolCell({
+  id,
+  kind = 'shell',
+  name = 'shell_command',
+  intent = '',
+  args = '{}',
+  status = 'completed',
+  exitCode = 0,
+}) {
+  return {
+    id,
+    role: 'tool',
+    toolKind: kind,
+    toolName: name,
+    intent,
+    command: '',
+    arguments: args,
+    status,
+    summary: '',
+    output: '',
+    durationMs: 10,
+    startedAtMs: null,
+    exitCode,
+  };
+}
+
+test('everydayToolAction 输出固定主文案、进行态与原始 intent 副文案', () => {
+  const shell = everydayToolAction('shell', 'shell_command', '检查定向编译是否有告警', '{}');
+  assert.equal(shell.label, '运行了命令');
+  assert.equal(shell.activeLabel, '正在运行命令');
+  assert.equal(shell.detail, '检查定向编译是否有告警');
+  assert.equal(shell.category, 'command');
+
+  const jobOut = everydayToolAction('job', 'job_output', '', '{}');
+  assert.equal(jobOut.label, '查看了后台任务');
+  assert.equal(jobOut.activeLabel, '正在查看后台任务');
+  assert.equal(jobOut.detail, null);
+  assert.equal(jobOut.category, 'background');
+
+  const jobKill = everydayToolAction('job', 'job_kill', '', '{}');
+  assert.equal(jobKill.label, '停止了后台任务');
+
+  const stdin = everydayToolAction('shell', 'write_stdin', '', '{}');
+  assert.equal(stdin.label, '等待了命令输出');
+  assert.equal(stdin.activeLabel, '正在等待命令输出');
+
+  const search = everydayToolAction('search', 'search', '搜索 foo', '{}');
+  assert.equal(search.label, '检索了相关内容');
+  assert.equal(search.activeLabel, '正在检索相关内容');
+  assert.equal(search.detail, null);
+
+  const skill = everydayToolAction('invoke_skill', 'invoke_skill', '', '{"skill_name":"operate-yino"}');
+  assert.equal(skill.label, '调用了技能「operate-yino」');
+  assert.equal(skill.activeLabel, '正在调用技能「operate-yino」');
+
+  const mcp = everydayToolAction('mcp', 'mcp__serv__query', '查询日志', '{}');
+  assert.equal(mcp.label, '调用了外部服务');
+  assert.equal(mcp.detail, '查询日志');
+
+  const web = everydayToolAction('', 'web_search', '搜索资料', '{}');
+  assert.equal(web.label, '搜索了网上资料');
+  assert.equal(web.detail, '搜索资料');
+
+  const unknown = everydayToolAction('', 'custom_tool', '做点事', '{}');
+  assert.equal(unknown.label, '调用了 custom_tool');
+  assert.equal(unknown.detail, '做点事');
+});
+
+test('projectEverydayProcessGroup 跨相邻合并重复步骤，但不合并不同 intent 的命令', () => {
+  const cells = [
+    everydayToolCell({
+      id: 'r1', kind: 'read_file', name: 'read_file', args: '{"path":"src/a.md"}',
+    }),
+    everydayToolCell({ id: 's1', intent: '第一件事' }),
+    everydayToolCell({ id: 'j1', kind: 'job', name: 'job_output' }),
+    everydayToolCell({ id: 'j2', kind: 'job', name: 'job_output' }),
+    everydayToolCell({
+      id: 'r2', kind: 'read_file', name: 'read_file', args: '{"path":"src/a.md"}',
+    }),
+    everydayToolCell({ id: 's2', intent: '第二件事' }),
+  ];
+  const projection = projectEverydayProcessGroup(cells, true);
+  assert.equal(projection.steps[0].label, '查阅了 a.md');
+  assert.equal(projection.steps[0].count, 2, '隔开的同文件查阅合并成一行');
+  const shells = projection.steps.filter((step) => step.label === '运行了命令');
+  assert.equal(shells.length, 2, '不同 intent 的命令不互相吞并');
+  assert.deepEqual(shells.map((step) => step.detail), ['第一件事', '第二件事']);
+  const jobs = projection.steps.find((step) => step.label === '查看了后台任务');
+  assert.equal(jobs.count, 2);
+  assert.equal(jobs.activeLabel, '正在查看后台任务');
+});
+
+test('projectEverydayProcessGroup 去重已被编辑工具覆盖的 fileChange', () => {
+  const cells = [
+    everydayToolCell({
+      id: 'e1', kind: 'edit', name: 'edit', args: '{"path":"src/a.ts"}',
+    }),
+    {
+      id: 'fc1', role: 'fileChange', path: 'src/a.ts', changeType: 'update',
+      added: 1, removed: 0, diff: '',
+    },
+    {
+      id: 'fc2', role: 'fileChange', path: 'src/b.ts', changeType: 'update',
+      added: 1, removed: 0, diff: '',
+    },
+    {
+      id: 'fc3', role: 'fileChange', path: 'src/b.ts', changeType: 'update',
+      added: 1, removed: 0, diff: '',
+    },
+  ];
+  const projection = projectEverydayProcessGroup(cells, true);
+  assert.deepEqual(projection.steps.map((step) => step.label), ['修改了 a.ts', '更新了 b.ts']);
+});
+
+test('EverydayProcessGroup 最新一轮步骤超过 10 步时收起更早步骤并复用同款收起行', () => {
+  const cells = Array.from({ length: 12 }, (_, index) => {
+    const suffix = String(index + 1).padStart(2, '0');
+    return everydayToolCell({
+      id: `r${index + 1}`,
+      kind: 'read_file',
+      name: 'read_file',
+      args: JSON.stringify({ path: `f${suffix}.md` }),
+    });
+  });
+  const liveHtml = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, { cells, turnSettledOk: true, live: true }),
+  );
+  assert.match(liveHtml, /更早的 2 行过程已收起/);
+  assert.match(liveHtml, /aria-expanded="false"/);
+  assert.equal((liveHtml.match(/<li/g) ?? []).length, 10);
+  assert.doesNotMatch(liveHtml, /查阅了 f01\.md/);
+  assert.match(liveHtml, /查阅了 f12\.md/);
+
+  const tenHtml = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, {
+      cells: cells.slice(0, 10), turnSettledOk: true, live: true,
+    }),
+  );
+  assert.doesNotMatch(tenHtml, /更早的/);
+  assert.equal((tenHtml.match(/<li/g) ?? []).length, 10);
+
+  const flatHtml = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, {
+      cells, turnSettledOk: true, live: false, flat: true,
+    }),
+  );
+  assert.doesNotMatch(flatHtml, /已收起/);
+  assert.equal((flatHtml.match(/<li/g) ?? []).length, 12);
+});
+
+test('EverydayProcessGroup 渲染主副文案、次数与失败提示', () => {
+  const cells = [
+    everydayToolCell({ id: 's1', intent: '检查定向编译是否有告警' }),
+    everydayToolCell({ id: 's2', intent: '检查定向编译是否有告警' }),
+    everydayToolCell({ id: 'r1', kind: 'read_file', name: 'read_file', args: '{"path":"a.md"}' }),
+    everydayToolCell({ id: 's3', intent: '确认门禁编译仍在推进', status: 'failed', exitCode: 1 }),
+  ];
+  const html = renderToStaticMarkup(
+    React.createElement(EverydayProcessGroup, { cells, turnSettledOk: true, live: true }),
+  );
+  assert.match(html, /已完成：运行了 3 次命令 · 查阅了 1 次文件/);
+  assert.match(html, /运行了命令/);
+  assert.match(html, /检查定向编译是否有告警/);
+  assert.match(html, /（2 次）/);
+  assert.match(html, /未成功/);
+  assert.doesNotMatch(html, /已自动重试/);
+  assert.match(html, /查阅了 a\.md/);
 });
 
 test('everydayFriendlyFoldedSummary 将工程摘要转为日常中文表述', () => {

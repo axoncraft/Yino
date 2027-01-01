@@ -105,13 +105,27 @@ fn wire_tool_receipt(
         tool_name,
         AgentTuiToolReceiptDetails {
             kind,
-            status: lifecycle_status_name(result.status).to_owned(),
+            status: lifecycle_status_name(settled_tool_result_status(result)).to_owned(),
             summary: result.summary.clone(),
             metadata: result.metadata.clone(),
             error_type: result.error_type.clone(),
             filesystem_write_performed: result.filesystem_write_performed,
         },
     )
+}
+
+/// 最终回执到达即代表工具调用结束；旧记录把 shell 会话的后台运行态写进回执状态，
+/// 输出投影与实时界面一样按已收口归一。流式分片与进度帧保留原状态。
+fn settled_tool_result_status(result: &WireToolResult) -> WireLifecycleStatus {
+    if result.stream.is_some() || result.progress_phase.is_some() {
+        return result.status;
+    }
+    match result.status {
+        WireLifecycleStatus::Started
+        | WireLifecycleStatus::Running
+        | WireLifecycleStatus::Waiting => WireLifecycleStatus::Completed,
+        other => other,
+    }
 }
 
 pub(super) fn wire_usage_to_agent_tui_usage(usage: WireUsageUpdate) -> AgentTuiTokenUsage {
@@ -158,4 +172,60 @@ fn resolved_tool_kind(metadata: Option<&serde_json::Value>, tool_name: &str) -> 
 
 fn tool_kind_from_name(tool_name: &str) -> AgentTuiToolKind {
     AgentTuiToolKind::from_tool_name(tool_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell_result(status: WireLifecycleStatus) -> WireToolResult {
+        WireToolResult {
+            part_id: "shell:output".to_owned(),
+            tool_call_id: "call-output".to_owned(),
+            tool_name: Some("builtin.shell_command".to_owned()),
+            tool_kind: Some("shell".to_owned()),
+            status,
+            summary: "shell command=ls".to_owned(),
+            output_preview: None,
+            stream: None,
+            sequence: None,
+            progress_phase: None,
+            items_completed: None,
+            items_total: None,
+            current_item: None,
+            duration_ms: None,
+            metadata: Some(serde_json::json!({ "status": "running" })),
+            error_type: None,
+            filesystem_write_performed: false,
+        }
+    }
+
+    #[test]
+    fn legacy_running_tool_result_settles_as_completed() {
+        let receipt = wire_tool_receipt(
+            &shell_result(WireLifecycleStatus::Running),
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            receipt.status, "completed",
+            "旧 running 回执在输出投影里也必须按已收口展示"
+        );
+        assert_eq!(
+            receipt
+                .metadata
+                .as_ref()
+                .and_then(|value| value.get("status"))
+                .and_then(serde_json::Value::as_str),
+            Some("running"),
+            "shell 会话状态继续留在 metadata.status"
+        );
+
+        let mut streaming = shell_result(WireLifecycleStatus::Running);
+        streaming.stream = Some("stdout".to_owned());
+        let receipt = wire_tool_receipt(&streaming, &BTreeMap::new());
+        assert_eq!(
+            receipt.status, "running",
+            "带 stream 的输出分片仍属于进行中的工具调用"
+        );
+    }
 }

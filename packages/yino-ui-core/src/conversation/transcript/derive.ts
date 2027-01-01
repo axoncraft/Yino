@@ -6,7 +6,7 @@
  */
 
 import { formatDurationMillisCompact } from '../format';
-import { everydayFriendlyToolAction, isEverydayHousekeepingTool } from '../everydayProcess';
+import { everydayToolAction, isEverydayHousekeepingTool } from '../everydayProcess';
 import { mergeStructuredInput } from '../references';
 import { LOCAL_STEER_PREFIX, type AttachmentRef, type ConversationState, type JobRow, type TurnState } from './state';
 
@@ -204,13 +204,13 @@ function everydayTurnPhase(turn: TurnState | null): string {
     if (isEverydayHousekeepingTool(runningTool.toolKind, runningTool.toolName)) {
       return '正在整理思路…';
     }
-    const label = everydayFriendlyToolAction(
+    const action = everydayToolAction(
       runningTool.toolKind,
       runningTool.toolName,
       runningTool.intent,
       runningTool.arguments,
     );
-    return `正在${label.replace(/了(?=\s|$)/, '')}…`;
+    return `${action.activeLabel}…`;
   }
   if (reasoning) return '正在思考…';
   const activity = turn.activityPhase;

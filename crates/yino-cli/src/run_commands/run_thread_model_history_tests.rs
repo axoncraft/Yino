@@ -649,3 +649,19 @@ fn boundary_cut_prefers_provider_turn_id_over_item_position() {
     assert!(!item_is_after_boundary(50, &old_reasoning, &boundary));
     assert!(item_is_after_boundary(51, &new_reasoning, &boundary));
 }
+
+#[test]
+fn receipt_status_in_progress_settles_as_completed() {
+    assert_eq!(
+        settled_receipt_status_name(ThreadHistoryStatus::InProgress),
+        "completed"
+    );
+    assert_eq!(
+        settled_receipt_status_name(ThreadHistoryStatus::Failed),
+        "failed"
+    );
+    assert_eq!(
+        settled_receipt_status_name(ThreadHistoryStatus::Rejected),
+        "rejected"
+    );
+}

@@ -271,12 +271,13 @@ fn dispatch_tool_result(state: &mut AgentTuiState, result: WireToolResult) {
     if !state.settle_projection_once(&source_part_id, FINAL_RECEIPT_PROJECTION_KIND) {
         return;
     }
-    let status = wire_status_name(result.status);
+    let status = wire_status_name(settled_final_receipt_status(result.status));
+    let session_status = wire_status_name(result.status);
     state.terminal_session_projection.observe_result(
         &source_part_id,
         &projection_part_id,
         &tool_name,
-        status,
+        session_status,
         result.metadata.as_ref(),
     );
     let detail = tool_result_detail(&result);
@@ -464,6 +465,18 @@ fn wire_status_name(status: WireLifecycleStatus) -> &'static str {
     }
 }
 
+/// 最终回执（`dispatch_tool_result` 已排除流式分片与进度帧）到达即代表工具调用结束。
+/// 旧记录会把只表示 shell 会话仍在后台运行的 `running` 写进最终回执，按调用生命周期
+/// 归一为 `completed`，避免界面把已经结束的一行永远画成执行中。
+pub(super) fn settled_final_receipt_status(status: WireLifecycleStatus) -> WireLifecycleStatus {
+    match status {
+        WireLifecycleStatus::Started
+        | WireLifecycleStatus::Running
+        | WireLifecycleStatus::Waiting => WireLifecycleStatus::Completed,
+        other => other,
+    }
+}
+
 fn execution_permission_from_wire(value: &str) -> ToolExecutionPermission {
     match value.trim().to_ascii_lowercase().as_str() {
         EXECUTION_PERMISSION_ALLOWED => ToolExecutionPermission::Allowed,
@@ -572,5 +585,36 @@ mod tests {
             .expect("provider 状态帧应记录会话真实模型");
         assert_eq!(run.provider, "codex-onetoken");
         assert_eq!(run.model, "gpt-6-astra");
+    }
+
+    #[test]
+    fn settled_final_receipt_maps_legacy_running_to_completed() {
+        use super::settled_final_receipt_status;
+        use yino_protocol::wire::WireLifecycleStatus;
+
+        assert_eq!(
+            settled_final_receipt_status(WireLifecycleStatus::Running),
+            WireLifecycleStatus::Completed
+        );
+        assert_eq!(
+            settled_final_receipt_status(WireLifecycleStatus::Started),
+            WireLifecycleStatus::Completed
+        );
+        assert_eq!(
+            settled_final_receipt_status(WireLifecycleStatus::Waiting),
+            WireLifecycleStatus::Completed
+        );
+        assert_eq!(
+            settled_final_receipt_status(WireLifecycleStatus::Failed),
+            WireLifecycleStatus::Failed
+        );
+        assert_eq!(
+            settled_final_receipt_status(WireLifecycleStatus::Blocked),
+            WireLifecycleStatus::Blocked
+        );
+        assert_eq!(
+            settled_final_receipt_status(WireLifecycleStatus::Completed),
+            WireLifecycleStatus::Completed
+        );
     }
 }

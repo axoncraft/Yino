@@ -236,7 +236,7 @@ pub(super) fn visit_history_item_views_from_record(
             tool_call,
         );
         let status = receipt.map_or(ThreadHistoryStatus::InProgress, |value| {
-            history_status(&value.status)
+            settled_receipt_status(&value.status)
         });
         let provider_metadata = receipt
             .and_then(|value| value.metadata.as_ref())
@@ -311,6 +311,15 @@ fn history_status(status: &str) -> ThreadHistoryStatus {
     }
 }
 
+/// 回执落盘后这次工具调用已经结束：旧记录把 shell 会话仍在后台运行的 `running`
+/// 写进回执状态，读侧按已收口归入 `Completed`，不再把它当成调用仍在执行。
+fn settled_receipt_status(status: &str) -> ThreadHistoryStatus {
+    match history_status(status) {
+        ThreadHistoryStatus::InProgress => ThreadHistoryStatus::Completed,
+        other => other,
+    }
+}
+
 fn reasoning_provider_turn_id(reasoning_id: &str) -> Option<u64> {
     let turn_id = reasoning_id
         .rsplit_once(':')
@@ -322,7 +331,7 @@ fn reasoning_provider_turn_id(reasoning_id: &str) -> Option<u64> {
 
 fn thread_history_receipt(receipt: &RunToolReceipt) -> ThreadHistoryReceipt {
     ThreadHistoryReceipt {
-        status: history_status(&receipt.status),
+        status: settled_receipt_status(&receipt.status),
         summary: receipt.summary.clone(),
         metadata: receipt.metadata.clone(),
         output_ref: receipt.output_ref.clone(),
@@ -486,5 +495,34 @@ fn status_text(status: ThreadHistoryStatus) -> &'static str {
         ThreadHistoryStatus::Interrupted => "interrupted",
         ThreadHistoryStatus::Rejected => "rejected",
         ThreadHistoryStatus::InProgress => "in_progress",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receipt_status_running_settles_as_completed() {
+        assert_eq!(
+            settled_receipt_status("running"),
+            ThreadHistoryStatus::Completed
+        );
+        assert_eq!(
+            settled_receipt_status("in_progress"),
+            ThreadHistoryStatus::Completed
+        );
+        assert_eq!(
+            settled_receipt_status("completed"),
+            ThreadHistoryStatus::Completed
+        );
+        assert_eq!(
+            settled_receipt_status("failed"),
+            ThreadHistoryStatus::Failed
+        );
+        assert_eq!(
+            settled_receipt_status("blocked"),
+            ThreadHistoryStatus::Rejected
+        );
     }
 }
