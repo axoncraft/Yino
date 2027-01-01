@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.3.3] - 2027-01-01
+
+### Changed
+
+- **通用 · 日常办公模式**：过程步骤文案更清晰自然，动作与对象分层展示，补齐后台任务、命令输出、任务计划、目标与技能等常见操作的说明；同类重复步骤自动合并次数，多步过程抬头给出前两项摘要，未成功步骤以灰态「未成功」区分。
+- **通用 · 日常办公模式**：最新一轮过程超过十行时自动收起更早的步骤，可点击原地展开查看完整过程。
+
+### Fixed
+
+- **通用 · 过程状态**：修复已转入后台继续运行的命令在历史记录、会话回放与终端视图中一直显示「执行中」的问题，工具回执与后台会话状态分开呈现。
+- **桌面端 · 更新体验**：更新说明改用 Markdown 排版预览；预装目录改名遇到瞬时文件占用时自动退避重试，减少更新中断。
+
 ## [0.3.2] - 2027-01-01
 
 ### Added
@@ -62,7 +74,8 @@ Yino 首个正式版本发布：围绕「知你所想，办你所托」理念构
 
 - **通用 · 发行打包修复**：清理各平台安装包与包管理配方中对已内置默认配置的过期引用，修复打包失败问题，并在 CI 中新增发行脚本静态校验。
 
-[Unreleased]: https://github.com/axoncraft/Yino/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/axoncraft/Yino/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/axoncraft/Yino/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/axoncraft/Yino/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/axoncraft/Yino/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/axoncraft/Yino/releases/tag/v0.3.0
