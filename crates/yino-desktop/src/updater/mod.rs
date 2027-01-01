@@ -7,6 +7,7 @@
 mod archive;
 mod commands;
 pub mod download;
+mod rename_retry;
 mod snapshot;
 pub mod stage;
 

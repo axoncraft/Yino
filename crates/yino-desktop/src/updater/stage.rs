@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::archive::{
     copy_dir_recursive, ensure_executable, extract_archive, find_dir_named, find_file_recursive,
 };
+use super::rename_retry::rename_with_retry;
 use crate::connection::relaunch;
 
 const VERSIONS_DIR: &str = "versions";
@@ -210,10 +211,10 @@ pub fn stage_version_tree(
                 )
             })?;
         }
-        fs::rename(&payload_dir, &staged_dir).map_err(|error| {
+        rename_with_retry(&payload_dir, &staged_dir).map_err(|error| {
             StageError::new(
                 "提交暂存版本目录失败",
-                "检查目录写入权限后重试",
+                "安全软件可能正在扫描新文件，请稍后重试",
                 format!(
                     "rename {} -> {}: {error}",
                     payload_dir.display(),
@@ -325,10 +326,10 @@ fn promote_staged_version(versions_dir: &Path, version: &str) -> Result<PathBuf,
             )
         })?;
     }
-    fs::rename(&staged_dir, &target_dir).map_err(|error| {
+    rename_with_retry(&staged_dir, &target_dir).map_err(|error| {
         StageError::new(
             "提交新版本目录失败",
-            "检查目录写入权限后重试",
+            "安全软件可能正在扫描新文件，请稍后重试",
             format!(
                 "rename {} -> {}: {error}",
                 staged_dir.display(),
@@ -435,7 +436,7 @@ fn write_manifest(root: &Path, name: &str, version_id: &str) -> Result<(), Stage
             format!("write {}: {error}", temp.display()),
         )
     })?;
-    fs::rename(&temp, root.join(name)).map_err(|error| {
+    rename_with_retry(&temp, &root.join(name)).map_err(|error| {
         let _ = fs::remove_file(&temp);
         StageError::new(
             "切换版本清单失败",
