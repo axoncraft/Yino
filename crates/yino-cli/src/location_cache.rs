@@ -552,7 +552,8 @@ pub(crate) fn snapshot_daemon_status(
     )
 }
 
-/// 清除网关失败退避与系统能力探测缓存（配置/密钥变更或手动刷新前调用）。
+/// 测试辅助：清除网关失败退避与系统能力探测缓存。
+#[cfg(test)]
 pub(crate) fn invalidate_daemon_backoff_and_capability() {
     invalidate_daemon_backoff_and_capability_with_reason("unspecified");
 }
