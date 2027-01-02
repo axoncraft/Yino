@@ -278,7 +278,11 @@ impl ConfigHttpAdapter {
                 }),
             );
         }
-        self.persist(&canonical, MESSAGE_WRITTEN)
+        let old_location = ConfigLoader::load_from_path(&self.config_path)
+            .ok()
+            .map(|prev| prev.config.location);
+        let invalidate_location = old_location.as_ref() != Some(&loaded.config.location);
+        self.persist(&canonical, MESSAGE_WRITTEN, invalidate_location)
     }
 
     /// `values` 模式：逐键应用后整份落盘，语义等价桌面端 `config_apply_values`。
@@ -333,7 +337,8 @@ impl ConfigHttpAdapter {
                 );
             }
         };
-        self.persist(&canonical, MESSAGE_APPLIED)
+        let invalidate_location = pairs.keys().any(|key| key.starts_with("location."));
+        self.persist(&canonical, MESSAGE_APPLIED, invalidate_location)
     }
 
     /// `resetKey` 模式：把单个键恢复为内置默认值，语义等价桌面端 `config_reset_key`。
@@ -360,14 +365,24 @@ impl ConfigHttpAdapter {
                 );
             }
         };
-        self.persist(&canonical, MESSAGE_RESET)
+        let invalidate_location = key.starts_with("location.");
+        self.persist(&canonical, MESSAGE_RESET, invalidate_location)
     }
 
     /// 落盘：先备份再覆写，回执里如实报告是否生成了备份。
-    fn persist(&self, canonical: &str, message: &str) -> GatewayHttpResponse {
+    fn persist(
+        &self,
+        canonical: &str,
+        message: &str,
+        invalidate_location: bool,
+    ) -> GatewayHttpResponse {
         match write_with_backup(&self.config_path, canonical.as_bytes()) {
             Ok(backup) => {
-                crate::location_cache::invalidate_daemon_backoff_and_capability();
+                if invalidate_location {
+                    crate::location_cache::invalidate_daemon_backoff_and_capability_with_reason(
+                        "config_changed",
+                    );
+                }
                 if let Some(callback) = self.on_saved.as_deref() {
                     callback();
                 }

@@ -60,6 +60,12 @@ pub(super) fn persist_partial_tool_call_record(
     state: &PartialToolCallState<'_>,
     _turn_id: u64,
 ) {
+    // 与起跑/终态落盘口径对称：内务无状态子代理跳过逐字稿 JSONL，避免凭空建 Active 轮次却不收口。
+    if super::super::run_self_iteration_subagent::is_internal_agent_path(
+        &request.current_agent_path,
+    ) {
+        return;
+    }
     let input = super::super::run_session_store::RunSessionPartialInput {
         provider: state.provider_name.to_owned(),
         model: state.model_id.to_owned(),

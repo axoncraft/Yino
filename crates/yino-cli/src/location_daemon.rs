@@ -13,7 +13,8 @@ use super::{is_expected_ip_source_filter, resolve_coords_with_l2};
 use crate::location_cache::{
     DaemonFailureKind, DaemonLocationCache, is_daemon_in_failure_backoff,
     read_daemon_l1_coords_if_fresh, read_daemon_l1_if_fresh, record_daemon_failure,
-    reuse_daemon_l1_by_distance, store_daemon_l1, try_acquire_daemon_capture,
+    record_daemon_failure_with_warn, reuse_daemon_l1_by_distance, store_daemon_l1,
+    try_acquire_daemon_capture,
 };
 
 fn daemon_failure_kind(error: &NativeLocationError) -> DaemonFailureKind {
@@ -104,8 +105,13 @@ pub(super) fn resolve_daemon_for_turn(
                         DaemonFailureKind::Soft,
                         now,
                     );
-                    if outcome.first_in_streak {
+                    if outcome.should_warn {
                         yino_logger::warning(&format!("daemon_location_geocode_failed: {error}"));
+                    } else if outcome.first_in_streak {
+                        yino_logger::info(&format!(
+                            "daemon_location_geocode_failed: {error}（告警窗口去重，退避 {}ms）",
+                            outcome.backoff_ms
+                        ));
                     } else {
                         yino_logger::info(&format!(
                             "daemon_location_geocode_failed: {error}（连续失败 {} 次，退避 {}ms）",
@@ -118,28 +124,32 @@ pub(super) fn resolve_daemon_for_turn(
         }
         Err(error) => {
             let reason = error.to_string();
-            let outcome = record_daemon_failure(
+            let is_expected_filter = is_expected_ip_source_filter(&error);
+            let outcome = record_daemon_failure_with_warn(
                 runtime_root,
                 reason.clone(),
                 daemon_failure_kind(&error),
                 now,
+                !is_expected_filter,
             );
-            let suffix = if outcome.first_in_streak {
-                String::new()
-            } else {
-                format!(
-                    "（连续失败 {} 次，退避 {}ms）",
+            if is_expected_filter {
+                // Clash TUN 下基于 IP 的定位回落属设计内预期，逐次记 DEBUG 且不消耗 WARN 去重窗。
+                yino_logger::debug(&format!(
+                    "daemon_location_capture_failed: {reason}（连续失败 {} 次，退避 {}ms）",
                     outcome.streak, outcome.backoff_ms
-                )
-            };
-            if is_expected_ip_source_filter(&error) {
-                // Clash TUN 下基于 IP 的定位回落属设计内预期，逐次记 DEBUG；
-                // 权限/超时/能力不可用等真实故障只在连续失败首条按 WARN 上报。
-                yino_logger::debug(&format!("daemon_location_capture_failed: {reason}{suffix}"));
-            } else if outcome.first_in_streak {
+                ));
+            } else if outcome.should_warn {
                 yino_logger::warning(&format!("daemon_location_capture_failed: {reason}"));
+            } else if outcome.first_in_streak {
+                yino_logger::info(&format!(
+                    "daemon_location_capture_failed: {reason}（告警窗口去重，退避 {}ms）",
+                    outcome.backoff_ms
+                ));
             } else {
-                yino_logger::info(&format!("daemon_location_capture_failed: {reason}{suffix}"));
+                yino_logger::info(&format!(
+                    "daemon_location_capture_failed: {reason}（连续失败 {} 次，退避 {}ms）",
+                    outcome.streak, outcome.backoff_ms
+                ));
             }
             None
         }

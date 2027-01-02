@@ -20,7 +20,8 @@ use yino_eventlog::RuntimeEventRecord;
 use super::super::super::helpers::{i64_value, storage};
 use super::super::super::{SqliteRuntimeStore, with_busy_retry};
 use super::super::{
-    apply_projections, interaction_channel, projection_watermark, to_runtime_record, write_failure,
+    ChannelLookup, apply_projections, interaction_channel_timed, projection_watermark,
+    to_runtime_record, write_failure,
 };
 use super::{
     BATCHED_FLUSHES, FLUSHES, FRAMES_WRITTEN, IN_FLUSH, Job, MAX_BATCH_FRAMES, PENDING_FRAMES,
@@ -114,8 +115,8 @@ fn write_bucket(jobs: Vec<Job>) {
         .map(|job| job.interaction_column().map(str::to_owned))
         .collect();
     let channels_started = Instant::now();
-    let channels = match origin_channels(&store, &columns) {
-        Ok(channels) => channels,
+    let (channels, ch_timing) = match origin_channels(&store, &columns) {
+        Ok(result) => result,
         Err(error) => {
             publish_error(&jobs, &error);
             return;
@@ -262,10 +263,14 @@ fn write_bucket(jobs: Vec<Job>) {
     let total_ms = batch_started.elapsed().as_millis();
     if total_ms >= SLOW_COMMIT_MS {
         yino_logger::warning(&format!(
-            "事件日志批提交偏慢：session={} 帧数={frames} 请求数={} 等会话锁={lock_wait_ms}ms 重写检测={detect_ms}ms 分配事务={allocate_attempts_ms}ms 重试等待={}ms 渠道查询={channels_ms}ms 追加={append_ms}ms 投影投递={project_ms}ms 总计={total_ms}ms 排队帧数={}",
+            "事件日志批提交偏慢：session={} 帧数={frames} 请求数={} 等会话锁={lock_wait_ms}ms 重写检测={detect_ms}ms 分配事务={allocate_attempts_ms}ms 重试等待={}ms 渠道查询={channels_ms}ms(命中={}/查库={}/取连接={}ms/SQL={}ms) 追加={append_ms}ms 投影投递={project_ms}ms 总计={total_ms}ms 排队帧数={}",
             session_id.as_str(),
             jobs.len(),
             allocate_wall_ms.saturating_sub(allocate_attempts_ms),
+            ch_timing.cache_hits,
+            ch_timing.db_queries,
+            ch_timing.acquire_ms,
+            ch_timing.query_ms,
             PENDING_FRAMES.load(Ordering::Relaxed)
         ));
     }
@@ -331,27 +336,50 @@ fn distinct_leases(jobs: &[Job]) -> Vec<(InteractionId, String)> {
     leases
 }
 
+/// 一批来源渠道查询的聚合分段计时。
+#[derive(Debug, Default)]
+struct ChannelBatchTiming {
+    cache_hits: usize,
+    db_queries: usize,
+    acquire_ms: u128,
+    query_ms: u128,
+}
+
 /// 逐请求取来源渠道；同一个 Interaction 只查一次库。
 fn origin_channels(
     store: &SqliteRuntimeStore,
     columns: &[Option<String>],
-) -> Result<Vec<Option<String>>, RuntimeStoreError> {
+) -> Result<(Vec<Option<String>>, ChannelBatchTiming), RuntimeStoreError> {
     let mut known: Vec<(String, Option<String>)> = Vec::new();
     let mut channels = Vec::with_capacity(columns.len());
+    let mut timing = ChannelBatchTiming::default();
     for column in columns {
         let Some(column) = column else {
             channels.push(None);
             continue;
         };
         if let Some((_, cached)) = known.iter().find(|(known, _)| known == column) {
+            timing.cache_hits = timing.cache_hits.saturating_add(1);
             channels.push(cached.clone());
             continue;
         }
-        let value = interaction_channel(store, Some(column.as_str()))?;
-        known.push((column.clone(), value.clone()));
-        channels.push(value);
+        let ChannelLookup {
+            channel,
+            cache_hit,
+            acquire_ms,
+            query_ms,
+        } = interaction_channel_timed(store, Some(column.as_str()))?;
+        if cache_hit {
+            timing.cache_hits = timing.cache_hits.saturating_add(1);
+        } else {
+            timing.db_queries = timing.db_queries.saturating_add(1);
+            timing.acquire_ms = timing.acquire_ms.saturating_add(acquire_ms);
+            timing.query_ms = timing.query_ms.saturating_add(query_ms);
+        }
+        known.push((column.clone(), channel.clone()));
+        channels.push(channel);
     }
-    Ok(channels)
+    Ok((channels, timing))
 }
 
 /// 在一个控制面事务里给整批帧分配连续序号并推进水位。

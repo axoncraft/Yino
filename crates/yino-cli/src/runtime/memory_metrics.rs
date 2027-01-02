@@ -90,6 +90,9 @@ pub(crate) struct MemoryRecallSample {
     /// 压缩省下的 Token 估算。
     #[serde(default)]
     pub saved_tokens: u32,
+    /// 召回降级或跳过时的脱敏短原因分类（仅非 hybrid 时写入）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
 }
 
 /// 自治反馈样本。
@@ -311,6 +314,22 @@ pub(crate) fn current_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// 归一化召回降级原因：只保留稳定分类标签，不落查询原文、URL 或密钥。
+pub(crate) fn sanitize_fallback_reason(reason: Option<&str>) -> Option<String> {
+    let raw = reason?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let classified = yino_memory::classify_embedding_failure(raw);
+    if classified != "provider_unavailable" {
+        return Some(classified.to_owned());
+    }
+    if raw == "memory orchestrator unavailable" {
+        return Some("orchestrator_unavailable".to_owned());
+    }
+    Some(classified.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +352,7 @@ mod tests {
             dropped_by_budget: 2,
             compacted_count: 3,
             saved_tokens: 420,
+            fallback_reason: None,
         }
     }
 
@@ -573,5 +593,30 @@ mod tests {
             .count();
         assert_eq!(written, 1, "应恰好产生一个当日样本分片");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 降级原因归一化应保留稳定分类标签，并避免把原文/URL/密钥落入遥测。
+    #[test]
+    fn sanitize_fallback_reason_classifies_and_redacts() {
+        assert_eq!(sanitize_fallback_reason(None), None);
+        assert_eq!(sanitize_fallback_reason(Some("   ")), None);
+        assert_eq!(
+            sanitize_fallback_reason(Some("memory orchestrator unavailable")).as_deref(),
+            Some("orchestrator_unavailable")
+        );
+        assert_eq!(
+            sanitize_fallback_reason(Some(
+                "embedding HTTP request timed out after 1500ms url=https://secret.example/key=sk-123"
+            ))
+            .as_deref(),
+            Some("timeout")
+        );
+        assert_eq!(
+            sanitize_fallback_reason(Some("embedding circuit open, retry in 24s")).as_deref(),
+            Some("circuit_open")
+        );
+        let redacted = sanitize_fallback_reason(Some("bearer sk-secret-value unknown failure"))
+            .expect("未知错误也应输出稳定分类");
+        assert_eq!(redacted, "provider_unavailable");
     }
 }

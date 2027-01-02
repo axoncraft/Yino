@@ -190,6 +190,8 @@ pub struct SqliteRuntimeStore {
     events_root: PathBuf,
     /// 按会话分片的事件面写入锁，见 `event_log_write_lock`。
     event_log_write_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// `inbox` 来源渠道进程内有界缓存：`client` / `source_channel` 入库后不变，免热路径重复查库。
+    interaction_channel_cache: Arc<Mutex<event_log_repository::InteractionChannelCache>>,
 }
 
 /// 单个数据库文件的连接池与建库状态。
@@ -329,6 +331,9 @@ impl SqliteRuntimeStore {
             )),
             events_root,
             event_log_write_locks: Arc::new(Mutex::new(HashMap::new())),
+            interaction_channel_cache: Arc::new(Mutex::new(
+                event_log_repository::InteractionChannelCache::default(),
+            )),
         }
     }
 

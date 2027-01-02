@@ -312,6 +312,15 @@ pub(super) fn execute_self_iteration_subagent(
     entry: &yino_agent_runtime::SubagentDelegationEntry,
     options: SelfIterationExecutionOptions,
 ) -> Option<RunSubagentExecutionOutput> {
+    execute_self_iteration_subagent_detailed(request, entry, options).ok()
+}
+
+/// 执行内务自迭代子代理，并在失败时返回具体阶段与脱敏原因（供降级留痕与排障）。
+pub(super) fn execute_self_iteration_subagent_detailed(
+    request: &RunRequest,
+    entry: &yino_agent_runtime::SubagentDelegationEntry,
+    options: SelfIterationExecutionOptions,
+) -> Result<RunSubagentExecutionOutput, String> {
     // 重试复用首次落盘的报告正文：同一轮的反思结论已经产出过，重新调模型只会换来
     // 措辞不同的候选，反而绕过去重台账重复写记忆。这一步必须排在派生 agent 路径之前：
     // 首次尝试已经登记过同名子代理，重试再 spawn 会被判成重复路径直接失败。
@@ -322,13 +331,13 @@ pub(super) fn execute_self_iteration_subagent(
             "反思重试复用首次报告正文，不再调用模型：session={} task={}",
             request.session_id, entry.label
         ));
-        return Some(output);
+        return Ok(output);
     }
     let spawn_request = self_iteration_spawn_request(request, entry);
     let planned_task_path = spawn_request
         .parent_path
         .join(&spawn_request.task_name)
-        .ok()?;
+        .map_err(|error| format!("路径规划失败：{error:?}"))?;
     let fork = fork_turns(entry.inheritance);
     let parent_messages = if fork == SubagentForkTurns::None {
         Vec::new()
@@ -346,8 +355,9 @@ pub(super) fn execute_self_iteration_subagent(
             )),
             usage_hint_enabled: true,
         })
-        .ok()?;
-    let (task_path, execution_lease) = spawn_self_iteration_agent(request, spawn_request).ok()?;
+        .map_err(|error| format!("上下文分叉失败：{error:?}"))?;
+    let (task_path, execution_lease) = spawn_self_iteration_agent(request, spawn_request)
+        .map_err(|error| format!("子代理创建失败：{error:?}"))?;
     let started_at_ms = now_ms();
     let input = RunSubagentExecutionInput {
         task_path,
@@ -374,7 +384,7 @@ pub(super) fn execute_self_iteration_subagent(
         start_self_iteration_session(request, entry, &input, execution_lease.execution_id())
     {
         complete_self_iteration_setup_failure(&completion, &input, &error);
-        return None;
+        return Err(format!("子会话启动失败：{error:?}"));
     }
 
     let output = request.subagent_executor.execute(input.clone());
@@ -396,7 +406,7 @@ pub(super) fn execute_self_iteration_subagent(
     if let Err(error) = completion.complete(&input, &completion_output) {
         log_completion_failure(&input.task_path, &error);
     }
-    output
+    output.ok_or_else(|| "执行器不可用（返回空结果）".to_owned())
 }
 
 fn start_self_iteration_session(

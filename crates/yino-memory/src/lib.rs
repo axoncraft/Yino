@@ -65,6 +65,7 @@ pub use embedding::{
     MemoryEmbeddingHttpHeader, MemoryEmbeddingMultimodalContent,
     MemoryEmbeddingMultimodalRequestInput, MemoryEmbeddingProviderRuntime,
     MemoryEmbeddingRequestInput, MemoryEmbeddingRequestPlan, MemoryEmbeddingResponseVectors,
+    classify_embedding_failure,
 };
 pub use hub::hub_background::BackgroundMaintenanceReport;
 pub(crate) use hub::hub_search;

@@ -11,7 +11,9 @@ use yino_agent_runtime::{
 
 use super::{
     RunRequest,
-    run_self_iteration_subagent::{SelfIterationExecutionOptions, execute_self_iteration_subagent},
+    run_self_iteration_subagent::{
+        SelfIterationExecutionOptions, execute_self_iteration_subagent_detailed,
+    },
     run_subagent_executor::RunSubagentExecutionStatus,
 };
 
@@ -163,18 +165,25 @@ pub(super) fn assess_semantic_salience(
         max_runtime_ms: Some(SEMANTIC_SALIENCE_MAX_RUNTIME_MS),
     };
     let mut outcome = SemanticAssessmentOutcome::default();
-    for _ in 0..SEMANTIC_SALIENCE_MAX_ATTEMPTS {
-        let Some(output) = execute_self_iteration_subagent(
+    for attempt in 1..=SEMANTIC_SALIENCE_MAX_ATTEMPTS {
+        let output = match execute_self_iteration_subagent_detailed(
             request,
             &entry,
             SelfIterationExecutionOptions::semantic_salience(),
-        ) else {
-            return skip_semantic_assessment(
-                "评估子代理未产出结果（执行器不可用或 provider 失败）",
-            );
+        ) {
+            Ok(output) => output,
+            Err(stage_reason) => {
+                return skip_semantic_assessment(format!(
+                    "评估子代理执行失败（第 {attempt} 次）：{stage_reason}"
+                ));
+            }
         };
         if output.status != RunSubagentExecutionStatus::Completed {
-            return skip_semantic_assessment("评估子代理未正常完成（provider 失败或预算耗尽）");
+            let detail = summarize_salience_skip_detail(&output.summary);
+            return skip_semantic_assessment(format!(
+                "评估子代理未正常完成（第 {attempt} 次，status={:?}，budget_exhausted={}）：{detail}",
+                output.status, output.budget_exhausted
+            ));
         }
         outcome = completed_semantic_assessment(output.summary.trim(), envelope);
         // 只在输出被判无效时重试：模型偶发不守格式，重试比重写提示更便宜。
@@ -188,6 +197,21 @@ pub(super) fn assess_semantic_salience(
         ));
     }
     outcome
+}
+
+fn summarize_salience_skip_detail(raw: &str) -> String {
+    let redacted = yino_agent_runtime::redact_agent_context_text(raw);
+    let compact = redacted.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.is_empty() {
+        return "无摘要".to_owned();
+    }
+    let max_chars = 120;
+    if compact.chars().count() <= max_chars {
+        compact
+    } else {
+        let prefix: String = compact.chars().take(max_chars).collect();
+        format!("{prefix}…")
+    }
 }
 
 /// 本地零 Token 前置快筛：判断本轮是否有必要调用快速模型做语义显著度评估。

@@ -9,7 +9,9 @@ use yino_rustls_provider::ensure_rustls_crypto_provider;
 
 #[path = "provider.rs"]
 mod provider_plan;
+mod breaker;
 
+pub use breaker::classify_embedding_failure;
 pub use provider_plan::{
     MEMORY_EMBEDDING_ARK_MULTIMODAL_PATH, MEMORY_EMBEDDING_DASHSCOPE_PATH,
     MEMORY_EMBEDDING_OPENAI_PATH, MEMORY_EMBEDDING_PROVIDER_DASHSCOPE,
@@ -163,6 +165,19 @@ pub fn memory_query_embedding_with_images(
     let Some((model, provider)) = resolve_embedding_model(config) else {
         return finish(fallback_report("memory embedding model missing", None));
     };
+    let breaker_key = format!(
+        "{}:{}",
+        model.name,
+        provider.base_url.trim_end_matches('/')
+    );
+    if let Err(remaining_secs) =
+        breaker::global_breaker().allow(&breaker_key, std::time::Instant::now())
+    {
+        return finish(fallback_report(
+            "embedding circuit open",
+            Some(format!("cooldown {remaining_secs}s")),
+        ));
+    }
     let images: &[String] = if image_urls.iter().any(|url| !url.trim().is_empty()) {
         if multimodal_embedding_provider_supported(&provider.protocol) {
             image_urls
@@ -202,8 +217,16 @@ pub fn memory_query_embedding_with_images(
         return finish(fallback_report("embedding request plan invalid", None));
     };
     let body = match send_post(&plan, timeout) {
-        Ok(body) => body,
+        Ok(body) => {
+            breaker::global_breaker().record_success(&breaker_key);
+            body
+        }
         Err(error) => {
+            breaker::global_breaker().record_failure(
+                &breaker_key,
+                &error,
+                std::time::Instant::now(),
+            );
             return finish(fallback_report(
                 "embedding provider unavailable",
                 Some(error),

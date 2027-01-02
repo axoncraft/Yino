@@ -65,7 +65,7 @@ fn run_cron_loop(
         // 这是「无终态」形态的兜底信号：卡死时必须能从日志看出卡在哪个 job、挂了多久。
         for (job_id, elapsed_seconds, stall_seconds) in pool.stalled_runs() {
             yino_logger::warning(&format!(
-                "Cron 任务在途超时未收口: job={job_id} 已运行 {elapsed_seconds}s（超过任务类型告警阈值 {stall_seconds}s）"
+                "Cron 执行槽位滞留未收口: job={job_id} 占槽 {elapsed_seconds}s（超过工作槽位告警阈值 {stall_seconds}s；Agent 总耗时由 in-flight 跟踪）"
             ));
         }
         thread::sleep(Duration::from_millis(CRON_TICK_INTERVAL_MS));

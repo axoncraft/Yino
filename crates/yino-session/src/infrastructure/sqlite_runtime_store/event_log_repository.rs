@@ -4,6 +4,9 @@
 //! 写入顺序固定为「先控制面事务、后文件追加」：崩溃时最多出现"水位大于文件尾"，
 //! 恢复逻辑据此回退水位并补一条 `session_recovered`。
 
+use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
+
 use rusqlite::{OptionalExtension, params};
 
 use super::SqliteRuntimeStore;
@@ -411,18 +414,96 @@ fn interaction_channel(
     store: &SqliteRuntimeStore,
     interaction_id: Option<&str>,
 ) -> Result<Option<String>, RuntimeStoreError> {
+    Ok(interaction_channel_timed(store, interaction_id)?.channel)
+}
+
+/// `inbox` 来源渠道缓存上限：只缓存命中值（入库后不可变），FIFO 淘汰控制内存。
+const INTERACTION_CHANNEL_CACHE_CAPACITY: usize = 2_048;
+
+#[derive(Debug, Default)]
+pub(super) struct InteractionChannelCache {
+    entries: HashMap<String, String>,
+    order: VecDeque<String>,
+}
+
+impl InteractionChannelCache {
+    fn get(&self, interaction_id: &str) -> Option<String> {
+        self.entries.get(interaction_id).cloned()
+    }
+
+    fn insert(&mut self, interaction_id: &str, channel: &str) {
+        if self.entries.contains_key(interaction_id) {
+            return;
+        }
+        while self.entries.len() >= INTERACTION_CHANNEL_CACHE_CAPACITY {
+            let Some(oldest) = self.order.pop_front() else {
+                self.entries.clear();
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        let key = interaction_id.to_owned();
+        self.entries.insert(key.clone(), channel.to_owned());
+        self.order.push_back(key);
+    }
+}
+
+/// 单次来源渠道解析结果与分段耗时（区分缓存命中、取连接与 SQL 执行）。
+#[derive(Debug, Default)]
+pub(super) struct ChannelLookup {
+    pub(super) channel: Option<String>,
+    pub(super) cache_hit: bool,
+    pub(super) acquire_ms: u128,
+    pub(super) query_ms: u128,
+}
+
+pub(super) fn interaction_channel_timed(
+    store: &SqliteRuntimeStore,
+    interaction_id: Option<&str>,
+) -> Result<ChannelLookup, RuntimeStoreError> {
     let Some(interaction_id) = interaction_id else {
-        return Ok(None);
+        return Ok(ChannelLookup::default());
     };
-    // 纯读查询走只读快照池：不与事件写事务、投影写事务争抢进程内单写者门。
-    store.with_snapshot_connection(|connection| {
-        connection
-            .query_row(
-                "SELECT CASE WHEN TRIM(client)='' THEN source_channel ELSE client END FROM inbox WHERE interaction_id=?1",
-                params![interaction_id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
+    if let Some(cached) = store
+        .interaction_channel_cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(interaction_id)
+    {
+        return Ok(ChannelLookup {
+            channel: Some(cached),
+            cache_hit: true,
+            acquire_ms: 0,
+            query_ms: 0,
+        });
+    }
+    // 纯读查询走只读快照池：拆开取连接与 SQL 计时，便于定位长尾在建连还是磁盘 I/O。
+    let acquire_started = Instant::now();
+    let connection = store.snapshot_connection()?;
+    let acquire_ms = acquire_started.elapsed().as_millis();
+    let query_started = Instant::now();
+    let value = connection
+        .query_row(
+            "SELECT CASE WHEN TRIM(client)='' THEN source_channel ELSE client END FROM inbox WHERE interaction_id=?1",
+            params![interaction_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| RuntimeStoreError::Storage(error.to_string()))?;
+    let query_ms = query_started.elapsed().as_millis();
+    drop(connection);
+    if let Some(channel) = value.as_deref() {
+        store
+            .interaction_channel_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(interaction_id, channel);
+    }
+    Ok(ChannelLookup {
+        channel: value,
+        cache_hit: false,
+        acquire_ms,
+        query_ms,
     })
 }
 

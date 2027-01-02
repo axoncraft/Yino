@@ -288,16 +288,20 @@ pub(super) fn mirror_session_started(
                     detail,
                 )) => {
                     yino_logger::warning(&format!(
-                        "Thread {} 遗留轮次 {} 已收口，补合成工具结果 {synthetic_results} 条",
+                        "Thread {}（session={}，prev_active={}）遗留轮次 {} 已收口，补合成工具结果 {synthetic_results} 条",
                         record.thread_id,
+                        record.session_id,
+                        activation.active_turn_id.as_deref().unwrap_or("-"),
                         turn_ids.join(", ")
                     ));
                     repaired_detail = detail;
                 }
                 Ok((TurnRepairOutcome::Balanced, detail)) => repaired_detail = detail,
                 Err(error) => yino_logger::warning(&format!(
-                    "Thread {} 遗留轮次收口失败，仍尝试开始新轮：{error}",
-                    record.thread_id
+                    "Thread {}（session={}，prev_active={}）遗留轮次收口失败，仍尝试开始新轮：{error}",
+                    record.thread_id,
+                    record.session_id,
+                    activation.active_turn_id.as_deref().unwrap_or("-")
                 )),
             }
         }

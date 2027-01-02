@@ -23,9 +23,8 @@ use yino_geolocation::{
 };
 
 use crate::location_cache::{
-    DaemonLocationCache, L2FlightAcquire, acquire_or_wait_l2_flight, insert_l2,
-    invalidate_daemon_backoff_and_capability, lookup_l2, make_l2_key,
-    probe_native_capability_cached, read_daemon_l1_if_fresh, record_env_file_loaded,
+    DaemonLocationCache, L2FlightAcquire, acquire_or_wait_l2_flight, insert_l2, lookup_l2,
+    make_l2_key, probe_native_capability_cached, read_daemon_l1_if_fresh, record_env_file_loaded,
     should_reload_env_file, snapshot_daemon_status, store_daemon_l1,
 };
 
@@ -454,7 +453,7 @@ pub(crate) fn refresh_daemon_location(
     runtime_root: &Path,
     config_path: &Path,
 ) -> Result<DaemonLocationStatusView, String> {
-    invalidate_daemon_backoff_and_capability();
+    crate::location_cache::invalidate_daemon_backoff_and_capability_with_reason("manual_refresh");
     let loaded = ConfigLoader::load_from_path(config_path)
         .map_err(|error| format!("读取配置失败：{error:?}"))?;
     let (provider, _, key) = resolve_provider_and_key(&loaded.config, config_path, None, true)?;

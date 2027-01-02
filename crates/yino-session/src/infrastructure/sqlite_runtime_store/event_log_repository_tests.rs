@@ -251,3 +251,24 @@ fn concurrent_appends_keep_the_sequence_contiguous() {
         "控制面水位必须等于落盘末号"
     );
 }
+
+#[test]
+fn interaction_channel_cache_hits_evicts_fifo_and_skips_missing_rows() {
+    let mut cache = InteractionChannelCache::default();
+    for index in 0..INTERACTION_CHANNEL_CACHE_CAPACITY {
+        cache.insert(&format!("ix-{index}"), "app");
+    }
+    assert_eq!(cache.get("ix-0").as_deref(), Some("app"));
+    cache.insert("ix-overflow", "feishu");
+    assert_eq!(cache.get("ix-0"), None, "达到上限后应按 FIFO 淘汰最早条目");
+    assert_eq!(cache.get("ix-1").as_deref(), Some("app"));
+    assert_eq!(cache.get("ix-overflow").as_deref(), Some("feishu"));
+
+    let (store, _session_id, _host) = fixture();
+    let first = interaction_channel_timed(&store, Some("ix-missing")).expect("查缺失行不应报错");
+    assert_eq!(first.channel, None);
+    assert!(!first.cache_hit);
+    let second = interaction_channel_timed(&store, Some("ix-missing")).expect("二次查询");
+    assert_eq!(second.channel, None);
+    assert!(!second.cache_hit, "缺失结果不得缓存，避免误固化内部轮次");
+}

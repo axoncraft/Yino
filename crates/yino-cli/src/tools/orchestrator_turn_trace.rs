@@ -82,7 +82,7 @@ pub(super) fn execute_turn_trace(
     if receipt_ref.is_none() && trace_id.is_none() && explicit_session.is_none() {
         return failed_tool_input_receipt(
             tool_call,
-            "builtin.turn_trace 必须给出 receipt_ref、trace_id 或 session_id 加 sequence 之一",
+            "builtin.turn_trace 必须给出 trace_id 或 session_id 加 sequence（可叠加 receipt_ref）",
         );
     }
 
@@ -111,9 +111,9 @@ pub(super) fn execute_turn_trace(
         ),
     };
 
-    // 跨会话一律拒绝：只允许读当前会话自己的轮次。daemon 与远端通道共用同一份归档，
-    // 不加归属校验就等于把别人的工具原文开放给任意调用方。
-    if session_id != context.session_id {
+    // 跨会话一律拒绝；唯一例外是运行侧内务子代理（self_iteration_*）按控制面库
+    // 权威归属回读其所属根会话的反思证据轨迹。
+    if !turn_trace_session_allowed(config_path, context, &session_id) {
         return failed_tool_receipt(
             tool_call,
             format!("builtin.turn_trace 拒绝跨会话引用：{session_id} 不是当前会话"),
@@ -163,6 +163,44 @@ pub(super) fn execute_turn_trace(
         "receipts": receipts,
     });
     completed_tool_receipt(tool_call, payload.to_string(), None, false)
+}
+
+/// 判断当前调用上下文是否允许读取 `target_session_id` 的轮次轨迹。
+///
+/// 普通主会话与委派子代理只允许读自身会话；运行侧内务反思子代理运行时拥有独立
+/// ULID 子会话，需凭控制面库里的权威归属（`kind=subagent`、`agent_path` 属于
+/// `self_iteration_*` 且 `root_session_id == target_session_id`）回读其所属根会话。
+fn turn_trace_session_allowed(
+    config_path: &std::path::Path,
+    context: &ToolOrchestratorContext,
+    target_session_id: &str,
+) -> bool {
+    if target_session_id == context.session_id {
+        return true;
+    }
+    if !crate::run_commands::run_thread_children::is_internal_agent_path(
+        context.current_agent_path.as_str(),
+    ) {
+        return false;
+    }
+    let Ok(current) = yino_domain::DaemonSessionId::new(context.session_id.clone()) else {
+        return false;
+    };
+    let Ok(store) = crate::session_commands::open_control_store(config_path) else {
+        return false;
+    };
+    let Ok(record) = yino_session::RuntimeStore::get_session(&store, &current) else {
+        return false;
+    };
+    record.kind == yino_session::SessionKind::Subagent
+        && record
+            .root_session_id
+            .as_ref()
+            .is_some_and(|root| root.as_str() == target_session_id)
+        && record
+            .agent_path
+            .as_deref()
+            .is_some_and(crate::run_commands::run_thread_children::is_internal_agent_path)
 }
 
 /// 解析 `trace:<session>:<sequence>`；非约定格式返回 `None`，不做猜测。
@@ -468,6 +506,84 @@ mod turn_trace_tests {
             .map(|root| root.join("data"));
 
         assert!(resolved.is_ok(), "归档根必须能由 config_path 推出");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn seed_subagent_context(
+        root: &std::path::Path,
+        root_session: &str,
+        agent_path: &str,
+    ) -> (PathBuf, ToolOrchestratorContext) {
+        use yino_session::RuntimeStore;
+        let config_path = root.join("runtime").join("config.toml");
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        let store = crate::session_commands::open_control_store(&config_path)
+            .expect("open control store");
+        let root_id = yino_domain::DaemonSessionId::new(root_session.to_owned()).unwrap();
+        store.create_session(&root_id, "/workspace", 1).unwrap();
+        let child = store
+            .resolve_subagent_session(&yino_session::SubagentSessionRequest {
+                root_session_id: root_id,
+                agent_path: agent_path.to_owned(),
+                cwd: "/workspace".to_owned(),
+                now_ms: 2,
+            })
+            .expect("seed subagent session");
+        let mut ctx = trace_context(Some(config_path.clone()));
+        ctx.session_id = child.session_id.as_str().to_owned();
+        ctx.current_agent_path = AgentPath::parse(agent_path).unwrap();
+        (config_path, ctx)
+    }
+
+    #[test]
+    fn internal_self_iteration_subagent_allows_only_owning_root_session() {
+        let root = temp_root("internal-owner");
+        let root_session = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let other_session = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        let (config_path, ctx) =
+            seed_subagent_context(&root, root_session, "/root/self_iteration_memory_update");
+
+        assert!(turn_trace_session_allowed(&config_path, &ctx, root_session));
+        assert!(!turn_trace_session_allowed(
+            &config_path,
+            &ctx,
+            other_session
+        ));
+
+        let receipt = execute_turn_trace(
+            &trace_call(serde_json::json!({
+                "trace_id": format!("trace:{root_session}:0"),
+                "receipt_ref": "receipt:1"
+            })),
+            &ctx,
+        );
+        assert!(
+            !receipt.summary.contains("拒绝跨会话引用"),
+            "内务反思子代理回读所属根会话不应被跨会话拦截，实际回执：{}",
+            receipt.summary
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn normal_subagent_still_rejects_parent_root_session() {
+        let root = temp_root("normal-subagent");
+        let root_session = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let (config_path, ctx) = seed_subagent_context(&root, root_session, "/root/review");
+
+        assert!(!turn_trace_session_allowed(
+            &config_path,
+            &ctx,
+            root_session
+        ));
+        let receipt = execute_turn_trace(
+            &trace_call(serde_json::json!({
+                "trace_id": format!("trace:{root_session}:0"),
+            })),
+            &ctx,
+        );
+        assert_eq!(receipt.status, "failed");
+        assert!(receipt.summary.contains("拒绝跨会话引用"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

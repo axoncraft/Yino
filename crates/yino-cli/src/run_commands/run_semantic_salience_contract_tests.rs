@@ -6,7 +6,7 @@ use yino_agent_runtime::{
 
 use super::{
     parse_semantic_assessment, semantic_salience_output_schema,
-    should_skip_semantic_salience_locally,
+    should_skip_semantic_salience_locally, summarize_salience_skip_detail,
 };
 
 fn empty_completed_envelope(user_msg: &str) -> TurnOutcomeEnvelope {
@@ -154,4 +154,16 @@ fn style_candidate_requires_style_in_candidate_types() {
         yino_agent_runtime::ReflectionTier::Skip,
         "纯风格偏好不走记忆反思通道"
     );
+}
+
+#[test]
+fn summarize_salience_skip_detail_compacts_and_truncates() {
+    assert_eq!(summarize_salience_skip_detail("  \n\t  "), "无摘要");
+    let compact = summarize_salience_skip_detail("第一行\n  第二行\t内容");
+    assert_eq!(compact, "第一行 第二行 内容");
+
+    let long_raw = "错".repeat(150);
+    let truncated = summarize_salience_skip_detail(&long_raw);
+    assert!(truncated.ends_with('…'));
+    assert_eq!(truncated.chars().count(), 121);
 }

@@ -37,17 +37,17 @@ pub(crate) fn turn_trace_tool_definition() -> ToolDefinition {
             ToolSchemaField::new(
                 TURN_TRACE_RECEIPT_REF_FIELD,
                 ToolSchemaFieldKind::NonBlankString,
-                "精确回取单条工具回执的引用，与 trace_id、session_id 加 sequence 三选一。最省，优先用它。",
+                "精确回取单条工具回执的引用（如 receipt:3）；必须与 trace_id 或 session_id 加 sequence 同给，单独传会被拒绝。",
             ),
             ToolSchemaField::new(
                 TURN_TRACE_TRACE_ID_FIELD,
                 ToolSchemaFieldKind::NonBlankString,
-                "按轨迹 ID 取整轮的工具回执切片，与 receipt_ref、session_id 加 sequence 三选一。",
+                "按轨迹 ID 定位单轮切片（如 trace:7:18）；可单独传入取整轮，也可叠加 receipt_ref 精确取单条。",
             ),
             ToolSchemaField::new(
                 TURN_TRACE_SESSION_ID_FIELD,
                 ToolSchemaFieldKind::NonBlankString,
-                "按会话 ID 定位，必须与 sequence 同时给出；与 receipt_ref、trace_id 三选一。",
+                "按会话 ID 定位，必须与 sequence 同时给出；可叠加 receipt_ref 精确取单条。",
             ),
             ToolSchemaField::new(
                 TURN_TRACE_SEQUENCE_FIELD,
@@ -68,6 +68,7 @@ pub(crate) fn turn_trace_tool_definition() -> ToolDefinition {
     schema.input_schema["examples"] = serde_json::json!([
         {
             "intent": "核对构建命令的实际输出",
+            "trace_id": "trace:7:18",
             "receipt_ref": "receipt:3",
         },
         {
@@ -81,7 +82,7 @@ pub(crate) fn turn_trace_tool_definition() -> ToolDefinition {
         namespace: crate::AGENT_TOOL_NAMESPACE.to_owned(),
         name: TURN_TRACE_TOOL_NAME.to_owned(),
         description:
-            "按引用回取单轮工具回执的原文，用来核对这一轮到底执行了什么。轮次记录只保存摘要与 outputRef 指针，完整原文在归档文件里，本工具负责按引用定位并返回，因此不受轮次摘要长度限制。三种寻址按优先级 receipt_ref、trace_id、session_id 加 sequence 取其一，同时给出多组时只取优先级最高的一组，不合并。跨 owner 或跨会话的引用一律拒绝；引用不存在或已超出保留窗口时明确报错，不返回空数组冒充成功。intent 是每次调用必填的一句话目的，写法见该字段描述；漏填会让整条调用被判为参数非法。"
+            "按引用回取单轮工具回执的原文，用来核对这一轮到底执行了什么。轮次记录只保存摘要与 outputRef 指针，完整原文在归档文件里，本工具负责按引用定位并返回，因此不受轮次摘要长度限制。三种寻址组合：trace_id 整轮、trace_id 加 receipt_ref 单条，或 session_id 加 sequence（可叠加 receipt_ref）；单独传 receipt_ref 会被拒绝，同时给出 trace_id 与 session_id 时以 trace_id 为准。跨 owner 或跨会话的引用一律拒绝（运行侧内务反思子代理可回读所属根会话轨迹）；引用不存在或已超出保留窗口时明确报错，不返回空数组冒充成功。intent 是每次调用必填的一句话目的，写法见该字段描述；漏填会让整条调用被判为参数非法。"
                 .to_owned(),
         schema,
         enabled: true,

@@ -16,7 +16,10 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use yino_config::setup::{EnvKeyChange, SETUP_SECRET_PRESENT, render_env_from, secret_status};
-use yino_config::{set_provider_credential, write_with_backup};
+use yino_config::{
+    ConfigLoader, DEFAULT_AMAP_API_KEY_ENV, DEFAULT_TENCENT_API_KEY_ENV,
+    DEFAULT_TENCENT_SECRET_KEY_ENV, set_provider_credential, write_with_backup,
+};
 use yino_daemon::{GatewayHttpResponse, GatewayHttpRouteHandler};
 
 /// 密钥写入路由。
@@ -111,7 +114,11 @@ impl SecretsHttpAdapter {
         }
         match self.apply(&name, value) {
             Ok(configured) => {
-                crate::location_cache::invalidate_daemon_backoff_and_capability();
+                if is_location_secret_env(&self.config_path, &name) {
+                    crate::location_cache::invalidate_daemon_backoff_and_capability_with_reason(
+                        "secret_changed",
+                    );
+                }
                 if let Some(callback) = self.on_changed.as_deref() {
                     callback();
                 }
@@ -218,6 +225,24 @@ fn query_value(query: Option<&str>, key: &str) -> Option<String> {
 /// 只有错误码的响应。
 fn error(status: u16, code: &str) -> GatewayHttpResponse {
     GatewayHttpResponse::json(status, &json!({ "error": code }))
+}
+
+/// 判断变更的环境变量是否属于位置服务的密钥配置项。
+fn is_location_secret_env(config_path: &std::path::Path, name: &str) -> bool {
+    if let Ok(loaded) = ConfigLoader::load_from_path(config_path) {
+        let location = &loaded.config.location;
+        return [
+            location.amap_api_key_env.trim(),
+            location.tencent_api_key_env.trim(),
+            location.tencent_secret_key_env.trim(),
+        ]
+        .into_iter()
+        .any(|env| !env.is_empty() && env == name);
+    }
+    matches!(
+        name,
+        DEFAULT_AMAP_API_KEY_ENV | DEFAULT_TENCENT_API_KEY_ENV | DEFAULT_TENCENT_SECRET_KEY_ENV
+    )
 }
 
 /// 带中文原因的响应。

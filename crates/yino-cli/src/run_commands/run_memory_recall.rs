@@ -124,6 +124,7 @@ pub(super) fn prepare_memory_recall_for_run(
                 dropped_by_budget: 0,
                 compacted_count: 0,
                 saved_tokens: 0,
+                fallback_reason: Some("orchestrator_unavailable".to_owned()),
             },
         );
         return skipped("memory orchestrator unavailable");
@@ -222,7 +223,7 @@ pub(super) fn prepare_memory_recall_for_run(
         &scope,
         &scoped_records,
         embedding_status,
-        reason,
+        reason.clone(),
     );
     event.tool_guidance.extend(palace_route_guidance);
 
@@ -254,6 +255,9 @@ pub(super) fn prepare_memory_recall_for_run(
             dropped_by_budget: budget.dropped_by_budget,
             compacted_count: budget.compacted_count,
             saved_tokens: budget.saved_tokens,
+            fallback_reason: (status != MEMORY_RECALL_STATUS_HYBRID)
+                .then(|| crate::runtime_memory_metrics::sanitize_fallback_reason(reason.as_deref()))
+                .flatten(),
         },
     );
 

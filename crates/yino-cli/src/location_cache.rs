@@ -27,6 +27,8 @@ const LOCATION_CACHE_FILE: &str = "location-cache.json";
 pub(crate) const DAEMON_HARD_FAILURE_BACKOFF_MS: u64 = 30 * 60 * 1_000;
 /// 软失败（定位超时、逆地理编码网络错误）退避窗口：5 分钟。
 pub(crate) const DAEMON_SOFT_FAILURE_BACKOFF_MS: u64 = 5 * 60 * 1_000;
+/// 网关位置采集失败 WARN 去重窗口：30 分钟内至多上报一条 WARN，避免抖动/配置重置刷屏。
+pub(crate) const DAEMON_WARN_DEDUP_WINDOW_MS: u64 = 30 * 60 * 1_000;
 /// 连续软失败退避：5 → 10 → 20 → 30 分钟，封顶与硬失败窗口一致。
 pub(crate) fn soft_failure_backoff_ms(streak: u32) -> u64 {
     let doublings = streak.saturating_sub(1).min(3);
@@ -48,6 +50,8 @@ pub(crate) struct DaemonFailureOutcome {
     pub(crate) streak: u32,
     pub(crate) backoff_ms: u64,
     pub(crate) first_in_streak: bool,
+    /// 是否应按 WARN 级别上报（连击首条且未命中时间窗去重）。
+    pub(crate) should_warn: bool,
 }
 /// 原生定位权限/服务可用性探测缓存有效期：5 分钟。
 const CAPABILITY_PROBE_TTL_MS: u64 = 5 * 60 * 1_000;
@@ -126,6 +130,7 @@ struct LocationRuntimeState {
     last_daemon_note: Option<String>,
     daemon_failure_until_ms: Option<u64>,
     daemon_failure_streak: u32,
+    last_daemon_warn_at_ms: Option<u64>,
     capability_cache: Option<(NativeCapabilityStatus, u64)>,
 }
 
@@ -226,6 +231,7 @@ fn lock_state(runtime_root: &Path) -> std::sync::MutexGuard<'_, LocationRuntimeS
         guard.last_daemon_note = None;
         guard.daemon_failure_until_ms = None;
         guard.daemon_failure_streak = 0;
+        guard.last_daemon_warn_at_ms = None;
         guard.capability_cache = None;
     }
     guard
@@ -416,6 +422,18 @@ pub(crate) fn record_daemon_failure(
     kind: DaemonFailureKind,
     now_ms: u64,
 ) -> DaemonFailureOutcome {
+    record_daemon_failure_with_warn(runtime_root, note, kind, now_ms, true)
+}
+
+/// 记录网关定位失败并更新退避；仅 `allow_warn=true` 时允许消耗 WARN 去重窗，
+/// 避免预期内仅记 DEBUG 的过滤事件静默压制后续真实故障告警。
+pub(crate) fn record_daemon_failure_with_warn(
+    runtime_root: &Path,
+    note: String,
+    kind: DaemonFailureKind,
+    now_ms: u64,
+    allow_warn: bool,
+) -> DaemonFailureOutcome {
     let mut guard = lock_state(runtime_root);
     let streak = guard.daemon_failure_streak.saturating_add(1);
     guard.daemon_failure_streak = streak;
@@ -423,12 +441,20 @@ pub(crate) fn record_daemon_failure(
         DaemonFailureKind::Hard => DAEMON_HARD_FAILURE_BACKOFF_MS,
         DaemonFailureKind::Soft => soft_failure_backoff_ms(streak),
     };
+    let within_warn_window = guard
+        .last_daemon_warn_at_ms
+        .is_some_and(|at| now_ms.saturating_sub(at) < DAEMON_WARN_DEDUP_WINDOW_MS);
+    let should_warn = allow_warn && streak == 1 && !within_warn_window;
+    if should_warn {
+        guard.last_daemon_warn_at_ms = Some(now_ms);
+    }
     guard.last_daemon_note = Some(note);
     guard.daemon_failure_until_ms = Some(now_ms.saturating_add(backoff_ms));
     DaemonFailureOutcome {
         streak,
         backoff_ms,
         first_in_streak: streak == 1,
+        should_warn,
     }
 }
 
@@ -528,14 +554,26 @@ pub(crate) fn snapshot_daemon_status(
 
 /// 清除网关失败退避与系统能力探测缓存（配置/密钥变更或手动刷新前调用）。
 pub(crate) fn invalidate_daemon_backoff_and_capability() {
+    invalidate_daemon_backoff_and_capability_with_reason("unspecified");
+}
+
+/// 按明确原因清除网关失败退避与探测缓存；原本存在失败态时记录原因与旧计数。
+pub(crate) fn invalidate_daemon_backoff_and_capability_with_reason(reason: &str) {
     let mut guard = runtime_state()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prev_streak = guard.daemon_failure_streak;
+    let prev_until = guard.daemon_failure_until_ms;
     guard.daemon_failure_until_ms = None;
     guard.last_daemon_note = None;
     guard.daemon_failure_streak = 0;
     guard.capability_cache = None;
     drop(guard);
+    if prev_streak > 0 || prev_until.is_some() {
+        yino_logger::info(&format!(
+            "网关位置退避与失败计数已重置：reason={reason} 原连续失败={prev_streak} 原退避截止={prev_until:?}"
+        ));
+    }
     let mut env_guard = env_fingerprint_lock()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

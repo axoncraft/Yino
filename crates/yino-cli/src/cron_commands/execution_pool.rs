@@ -27,12 +27,14 @@ use crate::constants::DAEMON_TURN_WAIT_LIMIT;
 /// 每个槽位都持有一条独立的 Cron SQLite 连接与心跳线程。
 pub(super) const CRON_EXECUTION_WORKERS: usize = 4;
 
-/// 在途告警宽限：合法等待/墙钟预算耗尽后，再留两分钟给收口与落账。
+/// 工作槽位滞留告警宽限：合法等待/墙钟预算耗尽后，再留两分钟给移交、收口与落账。
 const STALL_WARN_GRACE_MS: u64 = 2 * 60 * 1_000;
-/// Agent 任务在途告警阈值：前台等待上限加宽限。
+/// Agent 工作槽位滞留告警阈值：前台等待上限加宽限。
+/// 注意：这不是 Agent 回合总耗时上限；到期后 `execute_and_persist` 会转为 `Deferred` 释放槽位，
+/// 后续长任务总时长由 `inflight.rs` 独立跟踪。
 const AGENT_RUNNING_STALL_WARN_MS: u64 =
     DAEMON_TURN_WAIT_LIMIT.as_secs() * 1_000 + STALL_WARN_GRACE_MS;
-/// 无 Agent 脚本任务在途告警阈值：脚本 30 分钟墙钟上限加宽限。
+/// 无 Agent 脚本任务工作槽位滞留告警阈值：脚本 30 分钟墙钟上限加宽限。
 const NO_AGENT_RUNNING_STALL_WARN_MS: u64 =
     super::script::DEFAULT_TIMEOUT.as_secs() * 1_000 + STALL_WARN_GRACE_MS;
 
